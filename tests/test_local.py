@@ -261,3 +261,32 @@ def test_exemple_nantes():
     assert n["eur"][a][local.CLES.index("depenses_fonctionnement")] > 3e8
     geo = _json(LOCAL / "geo" / "44.json")["communes"]["44109"]
     assert geo["epci"] == "244400404" and geo["region"] == "52"
+
+
+# --- Subventions votees : une collectivite sans ligne lue garde sa derniere version publiee (issue #3) ---------------
+
+
+def test_decisions_collectivite_sans_ligne_lue_garde_sa_version_publiee(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "OUT", tmp_path)
+    publie = {"collectivite": {"type": "epci", "code": "243100633", "siren": "243100633", "nom": "SICOVAL"},
+              "annees": {"inconnue": {"lignes": 1, "montant_eur": 10.0, "fichiers": ["inconnue.json"]}},
+              "lignes_source": 1, "total_source_eur": 10.0, "deliberations_par_annee": {"2024": 5}}
+    annee = {"annee": "inconnue", "lignes": [["x"]]}
+    ancien = {"243100633": {"index.json": json.dumps(publie).encode(), "inconnue.json": json.dumps(annee).encode()},
+              "999999999": {"index.json": json.dumps({"annees": {}}).encode()},        # delibérations seules : rien à garder
+              "111111111": {"index.json": json.dumps(publie).encode()}}                 # absente du référentiel : ignorée
+    sirens = {"243100633": ("epci", "243100633"), "999999999": ("commune", "1")}
+    couverts = {"commune": set(), "epci": set(), "departement": set(), "region": set()}
+    resume = {}
+    # nouveau passage : seuls des comptes de délibérations pour cette collectivité
+    local.dump(tmp_path / "decisions" / "243100633" / "index.json", {"deliberations_par_annee": {"2024": 7}})
+    out = local.conserver_publie(ancien, {}, {}, sirens, couverts, resume)
+    assert out == ["243100633"] and couverts["epci"] == {"243100633"}
+    d = tmp_path / "decisions" / "243100633"
+    assert json.loads((d / "inconnue.json").read_text(encoding="utf-8")) == annee
+    idx = json.loads((d / "index.json").read_text(encoding="utf-8"))
+    assert list(idx["annees"]) == ["inconnue"] and idx["deliberations_par_annee"] == {"2024": 7}   # délibérations du jour
+    assert "conservee" in idx and resume["243100633"]["conservee"] is True
+    assert resume["243100633"]["annees"] == ["inconnue"] and not (tmp_path / "decisions" / "999999999").exists()
+    # une collectivité lue à ce passage n'est jamais touchée
+    assert local.conserver_publie(ancien, {}, {"243100633": []}, sirens, couverts, {}) == []
