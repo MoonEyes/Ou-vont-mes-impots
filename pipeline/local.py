@@ -1086,7 +1086,53 @@ def deliberations_subventions(con) -> dict:
     return {"subventions": res, "comptes": comptes}
 
 
+def lire_publie(d: Path) -> dict[str, dict[str, bytes]]:
+    """Version publiée de decisions/ : SIREN -> {nom de fichier: octets}, avant que l'arbre soit vidé."""
+    res: dict[str, dict[str, bytes]] = {}
+    if d.exists():
+        for dossier in sorted(x for x in d.iterdir() if x.is_dir()):
+            res[dossier.name] = {f.name: f.read_bytes() for f in sorted(dossier.glob("*.json"))}
+    return res
+
+
+def conserver_publie(ancien: dict[str, dict[str, bytes]], ancien_index: dict, par_att: dict, sirens_coll: dict,
+                     couverts: dict, resume: dict) -> list[str]:
+    """Une collectivité dont les subventions étaient publiées et dont aucune ligne n'est lue à ce passage (jeu absent
+    de l'entrepôt ou de la source) garde sa dernière version publiée : mêmes fichiers d'années, index d'avant ; seuls
+    les comptes de délibérations de ce passage, s'ils existent, remplacent ceux d'avant. Même principe que la
+    restauration d'une étape en échec par pipeline/tout.py, appliqué à la collectivité (un jeu absent ne retire pas
+    ses lignes du site). Renvoie les SIREN conservés."""
+    conserves = []
+    for att, fichiers in sorted(ancien.items()):
+        if att in par_att or att not in sirens_coll or "index.json" not in fichiers:
+            continue
+        ancien_idx = json.loads(fichiers["index.json"].decode("utf-8"))
+        if not ancien_idx.get("annees"):
+            continue   # collectivité qui n'avait que des délibérations : rien à conserver
+        base = OUT / "decisions" / att
+        for nom, octets in fichiers.items():
+            if nom != "index.json":
+                (base / nom).parent.mkdir(parents=True, exist_ok=True)
+                (base / nom).write_bytes(octets)
+        actuel = charger(base / "index.json") or {}
+        idx = {**ancien_idx, **{k: actuel[k] for k in ("deliberations_subventions", "deliberations_par_annee")
+                                if k in actuel},
+               "conservee": "Aucune ligne de subvention lue à ce passage pour cette collectivité (jeu absent de "
+                            "l'entrepôt ou de la source) : dernière version publiée conservée."}
+        dump(base / "index.json", idx)
+        typ, code = sirens_coll[att]
+        couverts[typ].add(code)
+        resume[att] = {**(ancien_index.get("collectivites", {}).get(att) or {
+            "type": typ, "code": code, "nom": (ancien_idx.get("collectivite") or {}).get("nom"),
+            "lignes": ancien_idx.get("lignes_source", 0), "annees": sorted(ancien_idx["annees"]),
+            "total_eur": ancien_idx.get("total_source_eur", 0.0)}), "conservee": True}
+        conserves.append(att)
+    return conserves
+
+
 def decisions(con, sirens_coll: dict, g: dict) -> dict:
+    ancien = lire_publie(OUT / "decisions")
+    ancien_index = charger(OUT / "decisions" / "index.json") or {}
     vider_arbre(OUT / "decisions")
     brutes, vus = [], set()
     for cle, p in sources_scdl():
@@ -1209,6 +1255,10 @@ def decisions(con, sirens_coll: dict, g: dict) -> dict:
             "deliberations_par_annee": dict(sorted(ans.items()))})
         resume.setdefault(att, {"type": typ, "code": code, "lignes": 0, "annees": [], "total_eur": 0.0,
                                 "deliberations_seulement": True})
+    conserves = conserver_publie(ancien, ancien_index, par_att, sirens_coll, couverts, resume)
+    if conserves:
+        print(f"  decisions : {len(conserves)} collectivites sans ligne lue, derniere version publiee conservee",
+              file=sys.stderr)
     # Denominateur = communes des 101 departements couverts (hors collectivites d'outre-mer 975 a 989, sans budget publie ici).
     totaux = {"commune": sum(1 for c in g["communes"] if c.get("codeDepartement") in g["departements"]), "epci": len(g["epcis"]), "departement": len(g["departements"]),
               "region": len(g["regions"])}
@@ -1226,7 +1276,8 @@ def decisions(con, sirens_coll: dict, g: dict) -> dict:
         "regle": "Beneficiaires nommes : personnes morales seulement (SIRENE). Personnes physiques, entrepreneurs "
                  "individuels et lignes sans SIREN de personne morale : montants agreges, jamais nommes.",
         "limites": limites_decisions(couv)})
-    return {"attribuants": len(par_att), **{t: couv[t]["couvertes_subventions"] for t in couv}}
+    return {"attribuants": len(par_att), "conservees": len(conserves),
+            **{t: couv[t]["couvertes_subventions"] for t in couv}}
 
 
 def _milliers(n: int) -> str:

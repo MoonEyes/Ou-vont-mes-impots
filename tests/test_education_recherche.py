@@ -238,6 +238,18 @@ def test_cout_par_etudiant_calcule_avec_sa_formule():
     assert ligne[12] is True and ligne[2] is None
 
 
+def test_uai_multiples_separes_par_virgule_ou_point_virgule():
+    """Issue #3 : la source colle parfois plusieurs UAI avec « ; » ; le schéma attend une liste d'UAI valides."""
+    assert er.liste_uai("0912456A;0753465J") == ["0753465J", "0912456A"]
+    assert er.liste_uai("0440984F, 0753465J ;0912456A") == ["0440984F", "0753465J", "0912456A"]
+    assert er.liste_uai("0440984F,0440984F") == ["0440984F"]
+    assert er.liste_uai("0440984f") == ["0440984F"] and er.liste_uai("mal formé;;") == [] and er.liste_uai(None) == []
+    ligne = _effectif(2023, "a", "R52", 100)
+    ligne["etablissement_id_uai"] = "0912456A;0753465J"
+    etu = er.construire_etudiants([ligne], er.construire_collectivites([]), {})
+    assert etu["etablissements"][0][1] == ["0753465J", "0912456A"]
+
+
 def test_aucune_absence_comptee_zero_unitaire():
     assert er.somme([]) is None and er.somme([None, None]) is None and er.somme([None, 0.0]) == 0.0
     assert er.ajoute(None, None) is None and er.ajoute(None, 2) == 2 and er.ajoute(1, None) == 1

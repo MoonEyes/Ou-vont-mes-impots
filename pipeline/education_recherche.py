@@ -784,6 +784,12 @@ def uai_propre(v) -> str | None:
     return u if UAI_RE.match(u) else None
 
 
+def liste_uai(v) -> list[str]:
+    """UAI d'un établissement : la source les sépare par « , » ou « ; » ; chacun doit être bien formé (uai_propre),
+    sans doublon, triés. Un identifiant mal formé est écarté, comme ailleurs dans ce module."""
+    return sorted({u for x in re.split(r"[,;]", v or "") if (u := uai_propre(x))})
+
+
 def lire_annuaire(con) -> dict[str, dict]:
     """UAI -> fiche (première ligne par UAI dans l'ordre du SIRET : choix déterministe pour les UAI répétés)."""
     lignes = lire(con, "annuaire", BRUT / "edrech_annuaire_education.parquet")
@@ -1154,7 +1160,7 @@ def construire_etudiants(lignes: list[dict], collectivites: dict, rattachement: 
         code_reg = _code(r["etablissement_id_region"], "R")
         e = etab.setdefault(r["etablissement_id_paysage"], {"eff": [None] * len(annees), "sans": [None] * len(annees),
                                                             "double": [None] * len(annees)})
-        e.update({"id": r["etablissement_id_paysage"], "uai": sorted(u for u in (r["etablissement_id_uai"] or "").split(",") if u),
+        e.update({"id": r["etablissement_id_paysage"], "uai": liste_uai(r["etablissement_id_uai"]),
                   "nom": r["etablissement_lib"], "type": r["etablissement_type"],
                   "typologie": r["etablissement_typologie"], "code_commune": r["etablissement_code_commune"],
                   "commune": r["etablissement_commune"], "departement": code_dep,
