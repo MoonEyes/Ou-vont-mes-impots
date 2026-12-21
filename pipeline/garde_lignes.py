@@ -123,11 +123,19 @@ def comptes_courants() -> dict[str, int]:
     return par_axe(fichiers_courants())
 
 
+def _nommable(chemin: str) -> bool:
+    """Faux pour un chemin qui traverse une zone restreinte (`_restreint`) : ses noms peuvent être ceux de personnes
+    physiques et ne sont jamais affichés."""
+    return not any("_restreint" in partie for partie in chemin.split("/"))
+
+
 def detail_pertes(a: str, avant: dict[str, int], apres: dict[str, int], n: int = 5) -> list[str]:
-    """Les `n` fichiers de l'axe `a` qui perdent le plus de lignes (diagnostic : ne change aucun verdict)."""
+    """Les `n` fichiers de l'axe `a` qui perdent le plus de lignes (diagnostic : ne change aucun verdict). Un fichier
+    d'une zone restreinte est compté mais pas nommé."""
     pertes = sorted(((avant[c] - apres.get(c, 0), c) for c in avant if axe(c) == a and avant[c] > apres.get(c, 0)),
                     key=lambda t: (-t[0], t[1]))
-    return [f"{c} : {avant[c]} -> {apres.get(c, 0)} (-{p})" for p, c in pertes[:n]]
+    return [f"{c if _nommable(c) else '[chemin restreint, non nommé]'} : {avant[c]} -> {apres.get(c, 0)} (-{p})"
+            for p, c in pertes[:n]]
 
 
 def autorisations(aujourdhui: date | None = None) -> dict[str, dict]:

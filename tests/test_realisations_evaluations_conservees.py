@@ -73,3 +73,81 @@ def test_index_garde_les_annees_publiees_sans_notes_collectees():
     neuf = r.index_evaluations([NEB24], {NEB24["url"]: {"statut": 200}}, publie)
     assert neuf == {"notes_execution_trouvees": 1, "annees": [2024], "liens_verifies": 1}
     assert r.index_evaluations([NEB24], {}, publie)["liens_verifies"] == 962     # aucune vérification faite
+
+
+# --- Relecture du 21/12 sur #5 (points 1 et 2) et mutation survivante ------------------------------------------------
+
+
+def test_neb_publiee_hors_candidats_non_pdf_n_est_pas_reintroduite():
+    """Point 1 : une NEB publiée dont la vérification dit statut 200 mais pdf False est retirée, y compris quand
+    elle n'est plus candidate (neb vide)."""
+    v = {NEB24["url"]: {"statut": 200, "pdf": False}}
+    assert r.bloc_evaluations("149", META, [], [], v, publie={"liens": [LIEN24]})["liens"] == []
+    assert r.bloc_evaluations("149", META, [NEB24], [], v, publie={"liens": [LIEN24]})["liens"] == []
+    v = {NEB24["url"]: {"statut": 200}}                      # pdf absent = pas un PDF établi
+    assert r.bloc_evaluations("149", META, [], [], v, publie={"liens": [LIEN24]})["liens"] == []
+
+
+def test_neb_publiee_hors_candidats_pdf_ok_ou_non_verifiee_reste_reprise():
+    publie = {"liens": [LIEN24]}
+    for v in ({NEB24["url"]: {"statut": 200, "pdf": True}}, {NEB24["url"]: {"statut": None}}, {}):
+        assert urls(r.bloc_evaluations("149", META, [], [], v, publie=publie)) == [NEB24["url"]]
+
+
+def test_publication_non_neb_conserve_sa_regle():
+    """La règle pdf ne vaut que pour une NEB : une publication du flux garde la sienne (statut 200 suffit)."""
+    v = {PUB["url"]: {"statut": 200, "pdf": False}}
+    b = r.bloc_evaluations("149", META, [], [], v, publie={"liens": [PUB]}, rss_absent=True)
+    assert urls(b) == [PUB["url"]]
+    b = r.bloc_evaluations("149", META, [], [], v, publie={"liens": [PUB]}, rss_absent=False)
+    assert urls(b) == []
+
+
+def test_publication_du_flux_presente_sans_verification_garde_la_version_publiee():
+    """Mutation survivante : le flux RSS est présent et rattache la publication au programme, mais sa vérification
+    est absente ou nulle : le lien publié est repris ; un 404 explicite le retire ; sans publié, il est écarté."""
+    cand = {"titre": "t", "url": PUB["url"], "programme": "149"}
+    publie = {"liens": [PUB]}
+    for verifs in ({}, {PUB["url"]: {"statut": None}}):
+        b = r.bloc_evaluations("149", META, [], [cand], verifs, publie=publie, rss_absent=False)
+        assert b["liens"] == [PUB] and b["liens_ecartes_non_verifies"] == 0
+        b = r.bloc_evaluations("149", META, [], [cand], verifs, publie=None, rss_absent=False)
+        assert b["liens"] == [] and b["liens_ecartes_non_verifies"] == 1
+    b = r.bloc_evaluations("149", META, [], [cand], {PUB["url"]: {"statut": 404}}, publie=publie)
+    assert b["liens"] == []
+    autre = {**cand, "programme": "150"}                      # candidat d'un autre programme : ignoré ici
+    b = r.bloc_evaluations("149", META, [], [autre], {}, publie=publie, rss_absent=False)
+    assert b["liens"] == []
+
+
+PUBLIE_INDEX = {"notes_execution_trouvees": 693, "annees": [2020, 2021, 2022], "liens_verifies": 9}
+
+
+def test_index_distingue_absence_de_verification_et_echec_explicite():
+    """Point 2 : 9 publiés ; 404/410 -> 0 ; statut absent -> 9 ; avec ou sans NEB résolues."""
+    echecs = ({NEB24["url"]: {"statut": 404}}, {NEB24["url"]: {"statut": 410}},
+              {"a": {"statut": 404}, "b": {"statut": 410}})
+    absents = ({}, {NEB24["url"]: {"statut": None, "erreur": "ConnectTimeout"}})
+    for neb in ([], [NEB24]):
+        for v in echecs:
+            assert r.index_evaluations(neb, v, PUBLIE_INDEX)["liens_verifies"] == 0
+        for v in absents:
+            assert r.index_evaluations(neb, v, PUBLIE_INDEX)["liens_verifies"] == 9
+    # un échec explicite mêlé à des vérifications absentes : aucun 200, donc 0 vérifié (pas de reprise de l'ancien)
+    mixte = {"a": {"statut": 404}, "b": {"statut": None}}
+    assert r.index_evaluations([NEB24], mixte, PUBLIE_INDEX)["liens_verifies"] == 0
+    # un seul 200 : le compte est celui du passage
+    assert r.index_evaluations([NEB24], {"a": {"statut": 200}, "b": {"statut": 404}}, PUBLIE_INDEX)["liens_verifies"] == 1
+
+
+def test_index_echec_explicite_sans_note_garde_les_autres_champs_historiques():
+    b = r.index_evaluations([], {NEB24["url"]: {"statut": 404}}, PUBLIE_INDEX)
+    assert b == {**PUBLIE_INDEX, "liens_verifies": 0}
+    assert PUBLIE_INDEX["liens_verifies"] == 9                # le publié n'est pas modifié en place
+    assert r.index_evaluations([], {NEB24["url"]: {"statut": None}}, PUBLIE_INDEX) == PUBLIE_INDEX
+
+
+def test_index_les_annees_resolues_ne_prouvent_pas_la_disponibilite():
+    """Une NEB résolue (année connue) dont la vérification est absente ne retire rien et ne change pas le compteur."""
+    b = r.index_evaluations([NEB24], {}, PUBLIE_INDEX)
+    assert b == {"notes_execution_trouvees": 1, "annees": [2024], "liens_verifies": 9}

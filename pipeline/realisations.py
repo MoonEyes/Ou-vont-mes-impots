@@ -992,8 +992,11 @@ def bloc_evaluations(p: str, meta: dict, neb: list[dict], rss: list[dict], verif
     deja = {x["url"] for x in liens}
     annees_neb = {n["annee"] for n in neb}
     for u, l in publies.items():
-        if u in deja or verifs.get(u, {}).get("statut") not in (None, 200):
+        v = verifs.get(u, {})
+        if u in deja or v.get("statut") not in (None, 200):
             continue   # déjà repris, ou échec explicite de la vérification
+        if l.get("type") != "publication" and v.get("statut") == 200 and not v.get("pdf"):
+            continue   # une note (NEB) qui répond 200 sans être un PDF est un échec explicite, candidate ou non
         if l.get("type") == "publication":
             garde = rss_absent
         else:
@@ -1023,13 +1026,24 @@ def evaluations_publiees() -> tuple[dict[str, dict], dict | None]:
     return par_prog, index
 
 
+ECHECS_EXPLICITES = (404, 410)
+
+
 def index_evaluations(neb: list[dict], verifs: dict, publie: dict | None = None) -> dict:
-    """Bloc `evaluations` de l'index : repris tel que publié si aucune note n'a été collectée ; le nombre de liens
-    vérifiés est repris si aucune vérification n'a abouti."""
+    """Bloc `evaluations` de l'index. Le nombre de liens vérifiés distingue l'absence de vérification (statut nul :
+    ccomptes.fr injoignable, collecte tuée) d'un échec constaté (404, 410) : sans aucun statut explicite, le compteur
+    publié est repris ; avec un échec explicite et aucun lien vérifié, il tombe à 0, notes collectées ou non. Sans
+    note collectée, les autres champs publiés sont repris tels quels. Les années des notes résolues ne prouvent pas
+    que les pages d'un millésime sont complètes : elles ne servent pas ici à écarter une note."""
+    statuts = [v.get("statut") for v in verifs.values()]
+    ok = sum(1 for s in statuts if s == 200)
+    echec = any(s in ECHECS_EXPLICITES for s in statuts)
     if not neb and publie:
-        return dict(publie)
-    ok = sum(1 for v in verifs.values() if v.get("statut") == 200)
-    if not ok and publie:
+        repris = dict(publie)
+        if echec and not ok:
+            repris["liens_verifies"] = 0
+        return repris
+    if not ok and publie and not echec:
         ok = publie.get("liens_verifies", 0)
     return {"notes_execution_trouvees": len(neb), "annees": sorted({n["annee"] for n in neb}), "liens_verifies": ok}
 
