@@ -70,6 +70,8 @@ export interface Scrutin {
   article: string | null
   amendement: string | null
   rattachement: Rattachement
+  /** Passage du texte voté qui modifie cet impôt, présent seulement quand le texte en modifie aussi d’autres (le vote touche l’impôt en partie). */
+  en_partie?: string
   resultat: string
   votants: number
   pour: number
@@ -140,7 +142,7 @@ interface DepFichier {
   circonscriptions: { numero: number; deputes: { depute: string; nom: string | null; debut: string | null; fin: string | null; votes: VoteDepute[] }[] }[]
 }
 interface ScrutinsListe {
-  scrutins: { numero: number; date: string; texte: string; lecture: string | null; objet: string; impots: string[]; resultat: string; url: string }[]
+  scrutins: { numero: number; date: string; texte: string; lecture: string | null; objet: string; impots: string[]; impots_en_partie?: string[]; resultat: string; url: string }[]
 }
 
 /** Identifiant de l’Assemblée sans nom dans son fichier des acteurs (aucun nom n’est retiré par le site). */
@@ -191,11 +193,18 @@ export function tableauGroupes(s: Scrutin, regle: string): string {
     .join('')}</tbody></table></div>`
 }
 
+/** « Touche cet impôt en partie » : dit en texte (jamais par la couleur seule), avec le passage officiel qui concerne l’impôt. */
+const enPartie = (passage: string | undefined) =>
+  passage
+    ? `<p class="aide" data-en-partie><strong>Touche cet impôt en partie.</strong> Le texte voté modifie aussi d’autres règles. Passage qui concerne cet impôt : <q data-passage>${h(passage)}</q></p>`
+    : ''
+
 function scrutinHtml(s: Scrutin, d: Impot): string {
-  return `<details class="qav-scrutin" data-scrutin="${s.numero}"><summary>${h(dateFr(s.date))} · scrutin n° ${h(String(s.numero))} : ${h(s.resultat)}</summary>
+  return `<details class="qav-scrutin" data-scrutin="${s.numero}"><summary>${h(dateFr(s.date))} · scrutin n° ${h(String(s.numero))} : ${h(s.resultat)}${s.en_partie ? ' · touche cet impôt en partie' : ''}</summary>
 <p>${lienSiUrl(s.url, `Sur ${s.objet}`)}</p>
 <p>Décompte publié : ${entier(s.votants)} votants, ${entier(s.pour)} pour, ${entier(s.contre)} contre, ${entier(s.abstentions)} abstentions, ${entier(s.non_votants)} non-votants.</p>
 ${preuve(s.rattachement)}
+${enPartie(s.en_partie)}
 ${tableauGroupes(s, d.regle_ordre_groupes)}
 <button type="button" class="bouton" data-nominatif="${s.numero}">Voir le vote de chaque député</button>
 <div class="qav-nominatif" aria-live="polite"></div>
@@ -270,7 +279,7 @@ export function rendreDepute(x: DepFichier['circonscriptions'][number]['deputes'
       const v = par.get(s.numero)
       const pos = v && v[1] ? POSITIONS[v[1]] : SANS_POSITION
       const notes = [v && v[2] ? 'par délégation' : '', v && v[4] ? `mise au point : souhaitait voter ${POSITIONS[v[4]] ?? v[4]}` : ''].filter(Boolean).join(' ; ')
-      return `<tr><th scope="row">${h(dateFr(s.date))}</th><td>${lienSiUrl(s.url, `n° ${s.numero} : ${s.objet}`)}</td><td>${h(s.impots.map((i) => impots.get(i) ?? i).join(', '))}</td><td>${h(pos)}${notes ? ` (${h(notes)})` : ''}</td><td>${h(v?.[3] ?? '')}</td></tr>`
+      return `<tr><th scope="row">${h(dateFr(s.date))}</th><td>${lienSiUrl(s.url, `n° ${s.numero} : ${s.objet}`)}</td><td>${h(s.impots.map((i) => `${impots.get(i) ?? i}${s.impots_en_partie?.includes(i) ? ' (en partie)' : ''}`).join(', '))}</td><td>${h(pos)}${notes ? ` (${h(notes)})` : ''}</td><td>${h(v?.[3] ?? '')}</td></tr>`
     })
     .join('')
   return `<h4>${h(qui)}</h4>

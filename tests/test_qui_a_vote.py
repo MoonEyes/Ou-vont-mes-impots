@@ -428,16 +428,26 @@ def test_remplacer_une_annee_une_date_un_taux_ou_un_montant_n_est_jamais_une_coo
     "Au premier alinéa du A du I de l’article L. 136-4 du code de la sécurité sociale, la référence : « 73 E » est "
     "remplacée par la référence : « 73 F ».",
     "Au II de l’article 1384 C bis, la référence : « 1383 » est remplacée par la référence : « 1384 ».",
-    "À la première phrase du quatrième alinéa du I de l’article 194, après la référence : « 4 », sont insérés les "
-    "mots : « ou du deuxième alinéa du 5 ».",
+    "Au II de l’article 1384 C bis, après la référence : « 1383 », est insérée la référence : « 1383 A ».",
+    "Au II de l’article 1384 C bis, les références : « 1383 et 1383 A » sont supprimées.",
 ])
 def test_une_vraie_coordination_de_reference_reste_ecartee(alinea):
     assert Q.role_alinea(alinea) == "coordination"
     assert Q.citations_modifiees([alinea]) == []
 
 
-# Scrutin 8740 (amendement Rixain, imposition distincte des couples) : le fond est l'article 6 du CGI (foyer fiscal),
-# hors des bases légales de l'impôt sur le revenu (193 à 197...) ; l'article 194 n'y reçoit qu'une référence ajoutée.
+def test_inserer_des_mots_apres_une_reference_est_une_modification_de_redaction():
+    """La référence n'est ici que le repère (« après la référence : « 4 »,») : ce qui est inséré, ce sont des mots qui
+    étendent la règle à un nouveau cas (scrutin 8740, article 194). Ce n'est pas la mise à jour d'une référence."""
+    alinea = ("À la première phrase du quatrième alinéa du I de l’article 194, après la référence : « 4 », sont "
+              "insérés les mots : « ou du deuxième alinéa du 5 ».")
+    assert Q.role_alinea(alinea) == "modifie"
+    assert Q.citations_modifiees(["I. – Le code général des impôts est ainsi modifié :", alinea]) == [("CGI", "194")]
+
+
+# Alinéas réels (textes publics de l'Assemblée). Scrutin 8740 (amendement Rixain, imposition distincte des couples) :
+# le fond est l'article 6 du CGI (foyer fiscal), hors des bases de l'impôt sur le revenu, mais le texte modifie aussi
+# l'article 194 (quotient familial), qui en fait partie : le vote touche l'impôt en partie.
 AMDT_RIXAIN = [
     "I. – Le code général des impôts est ainsi modifié :",
     "1° L’article 6 est ainsi modifié :",
@@ -447,8 +457,8 @@ AMDT_RIXAIN = [
     "mots : « ou du deuxième alinéa du 5 ».",
 ]
 # Scrutin 4071 (article 27 du PLF 2026) : le fond est la neutralisation des valeurs locatives (1518 A quinquies,
-# 1518 A quinquies A, 1518 A sexies), hors des bases de la taxe foncière (1380 à 1391, 1518 bis) ; les deux seuls
-# articles de ces bases (1382-0, 1388-0) ne reçoivent qu'une mention de rédaction.
+# 1518 A quinquies A, 1518 A sexies) ; les articles 1382-0 et 1388-0 des bases de la taxe foncière y sont modifiés
+# (mention de rédaction) : le vote touche la taxe foncière en partie.
 ARTICLE_27_PLF_2026 = [
     "I. – Le code général des impôts est ainsi modifié :",
     "A. – Le 2° du II de l’article 1382-0 est complété par les mots : « dans sa rédaction résultant de l’article 63 de "
@@ -462,35 +472,82 @@ ARTICLE_27_PLF_2026 = [
     "G. – Le III de l’article 1518 A sexies est remplacé par les dispositions suivantes :",
     "H. – La section VI bis est abrogée.",
 ]
+# Scrutin 3462 (amendement Wauquiez) : exclut les heures supplémentaires de l'assiette de la CSG (III de l'article
+# L. 136-1-1) et coordonne trois articles hors de la CSG (L. 241-17, L. 241-18, L. 241-18-1).
+AMDT_878 = [
+    "I. – Le code de la sécurité sociale est ainsi modifié :",
+    "1° Le III de l’article L. 136-1-1 est complété par un 9° ainsi rédigé :",
+    "« 9° a) Les rémunérations versées aux salariés au titre des heures supplémentaires de travail ; »",
+    "2° L’article L. 241-17 est ainsi modifié :",
+    "a) Le premier alinéa du I est complété par les mots : « les rémunérations mentionnées aux a à j du 9° du III de "
+    "l’article L. 136-1-1 » ;",
+    "3° À la fin du second alinéa du I de l’article L. 241-18 et au second alinéa du I de l’article L. 241-18-1, les "
+    "mots : « aux 1° à 3° du I de l’article L. 241-17 » sont remplacés par les mots : « aux a à c du 9° du III de "
+    "l’article L. 136-1-1 ».",
+    "II. – La perte de recettes pour les organismes de sécurité sociale est compensée à due concurrence par la "
+    "majoration de l’accise sur les tabacs prévue au chapitre IV du titre Ier du livre III du code des impositions "
+    "sur les biens et services.",
+]
 
 
-def test_decisions_8740_et_4071_un_texte_dont_le_fond_est_hors_des_bases_n_est_pas_relie():
-    assert ("CGI", "194") not in Q.citations_modifiees(AMDT_RIXAIN)         # simple référence ajoutée
-    ok, motif = Q.objet_de_l_impot("impot_revenu", AMDT_RIXAIN)
+def test_decision_du_21_12_un_vote_qui_modifie_vraiment_un_article_de_l_impot_est_rattache():
+    """Décision de Benjamin (21/12/2026) : plus de seuil du tiers. 3462, 8740, 4071 et 4663 sont rattachés."""
+    for impot, alineas in (("csg", AMDT_878), ("impot_revenu", AMDT_RIXAIN), ("taxe_fonciere", ARTICLE_27_PLF_2026),
+                           ("csg", ARTICLE_42)):
+        ok, motif = Q.objet_de_l_impot(impot, alineas)
+        assert ok, (impot, motif)
+
+
+def test_en_partie_donne_le_passage_qui_modifie_l_impot_et_se_tait_quand_le_texte_ne_porte_que_sur_lui():
+    p = Q.en_partie_de_l_impot("csg", AMDT_878)
+    assert p and "L. 136-1-1" in p and "L. 241-17" not in p
+    p = Q.en_partie_de_l_impot("impot_revenu", AMDT_RIXAIN)
+    assert p and "article 194" in p and "article 6" not in p
+    p = Q.en_partie_de_l_impot("taxe_fonciere", ARTICLE_27_PLF_2026)
+    assert p and "1382-0" in p and "1388-0" in p and "1516" not in p
+    p = Q.en_partie_de_l_impot("csg", ARTICLE_42)
+    assert p and "L. 136-8" in p and "168-7" not in p
+    # tout le texte porte sur l'impôt : pas de mention
+    assert Q.en_partie_de_l_impot("csg", ["I. – L’article L. 136-8 du code de la sécurité sociale est ainsi modifié :",
+                                          "1° Le II est complété par un 3° ainsi rédigé :"]) is None
+    # aucune disposition de l'impôt modifiée : pas de rattachement, donc pas de passage
+    assert Q.en_partie_de_l_impot("csg", AMDT_690) is None
+
+
+def test_le_passage_est_borne_et_ne_contient_que_du_texte_officiel():
+    long = ["I. – Le code général des impôts est ainsi modifié :"] + [
+        f"{n}° À l’article 197, le mot : « a » est remplacé par le mot : « b », {'x' * 120} ;" for n in range(1, 6)
+    ] + ["II. – L’article 1 du code général des impôts est abrogé."]
+    p = Q.en_partie_de_l_impot("impot_revenu", long)
+    assert p and len(p) <= 420 and "\u2014" not in p
+
+
+def test_les_vraies_coordinations_et_les_renvois_restent_ecartes_quel_que_soit_le_reste_du_texte():
+    ok, motif = Q.objet_de_l_impot("impot_revenu", ["I. – Le code général des impôts est ainsi modifié :",
+                                                    "1° L’article 6 est abrogé ;",
+                                                    "2° À l’article 194, la référence : « 4 » est remplacée par la "
+                                                    "référence : « 5 »."])
     assert not ok and "renvoi ou une coordination" in motif
-    ok, motif = Q.objet_de_l_impot("taxe_fonciere", ARTICLE_27_PLF_2026)
-    assert not ok and "2 sur 7" in motif and "accessoire" in motif
 
 
-def test_scrutin_4663_un_alinea_accessoire_dans_un_article_sur_autre_chose_ne_suffit_pas():
-    assert ("CSS", "L. 136-8") in Q.citations_modifiees(ARTICLE_42)   # modifié, mais 1 disposition sur 12
-    ok, motif = Q.objet_de_l_impot("csg", ARTICLE_42)
-    assert not ok and "1 sur 12" in motif and "accessoire" in motif
-
-
-def test_un_texte_qui_porte_sur_l_impot_reste_retenu():
+def test_un_texte_qui_porte_sur_l_impot_reste_retenu_et_sans_mention():
     amdt = ["I. – L’article L. 136-8 du code de la sécurité sociale est ainsi modifié :",
             "1° Le II est complété par un 3° ainsi rédigé :", "« 3° Un taux de 0,25 % s’applique. »",
             "II. – La perte de recettes est compensée à due concurrence par une taxe additionnelle."]
-    assert Q.objet_de_l_impot("csg", amdt)[0]
-    # un tiers des dispositions modifiées suffit ; en dessous, c'est accessoire (limite à 1 sur 3 comprise)
-    trois = ["I. – Le code de la sécurité sociale est ainsi modifié :", "1° L’article L. 136-1 est abrogé ;",
-             "2° L’article L. 241-1 est abrogé ;", "3° L’article L. 241-2 est abrogé ;"]
-    assert Q.objet_de_l_impot("csg", trois)[0]
-    assert not Q.objet_de_l_impot("csg", trois + ["4° L’article L. 241-3 est abrogé ;"])[0]
-    # aucun article de code de l'impôt : pas un vote sur lui, même sans renvoi
+    assert Q.objet_de_l_impot("csg", amdt)[0] and Q.en_partie_de_l_impot("csg", amdt) is None
+    # aucun article de code de l'impôt modifié : pas un vote sur lui, même sans renvoi
     ok, motif = Q.objet_de_l_impot("csg", ["L’article L. 241-1 du code de la sécurité sociale est abrogé."])
     assert not ok and "aucune disposition" in motif
+
+
+def test_aucune_regle_du_tiers_ni_disposition_accessoire():
+    """Un seul article de l'impôt parmi beaucoup d'autres suffit : le vote est rattaché, jamais écarté pour accessoire."""
+    beaucoup = ["I. – Le code de la sécurité sociale est ainsi modifié :", "1° L’article L. 136-1 est abrogé ;"] + [
+        f"{n}° L’article L. 241-{n} est abrogé ;" for n in range(2, 40)]
+    ok, motif = Q.objet_de_l_impot("csg", beaucoup)
+    assert ok and "accessoire" not in motif
+    assert Q.en_partie_de_l_impot("csg", beaucoup)
+    assert "tiers" not in Q.METHODE and "accessoire" not in Q.METHODE
 
 
 def test_intitule_officiel_qui_nomme_l_impot_suffit():
@@ -502,8 +559,9 @@ def test_intitule_officiel_qui_nomme_l_impot_suffit():
     assert Q.impots_du_vote(vise, ["Supprimer cet article."], art) == (vise, {})
     # sans intitulé : l'objet de l'article visé est jugé comme celui d'un texte voté
     art_div = {"rattachement": {"impot_revenu": {"methode": "code_cite"}}, "alineas": ARTICLE_42}
-    assert Q.impots_du_vote({"csg": {"methode": "article_vise", "preuves": []}}, ["Supprimer cet article."],
-                            art_div)[0] == {}
+    gardes, refus = Q.impots_du_vote({"csg": {"methode": "article_vise", "preuves": []}}, ["Supprimer cet article."],
+                                     art_div)
+    assert refus == {} and "L. 136-8" in gardes["csg"]["en_partie"]          # l'article ne touche la CSG qu'en partie
 
 
 def _scrutin(num, **kw):
@@ -511,7 +569,7 @@ def _scrutin(num, **kw):
             "objet": f"scrutin {num}", "article": None, "amendement_numero": None, **kw}
 
 
-def test_retenir_scrutins_ecarte_les_scrutins_dont_l_impot_n_est_pas_l_objet():
+def test_retenir_scrutins_ecarte_les_renvois_et_marque_les_votes_en_partie():
     uid = "PRJLANR5L17B2141"
     textes = {uid: {"cle": "PLFSS 2026", "lecture": "nouvelle lecture", "articles": {
         "42": {"intitule": None, "alineas": ARTICLE_42}, "6": {"intitule": None, "alineas": [
@@ -527,9 +585,12 @@ def test_retenir_scrutins_ecarte_les_scrutins_dont_l_impot_n_est_pas_l_objet():
            _scrutin(8999, texte="PLFSS 2027", amendement_numero="690")]
     retenus, ecartes, retraits = Q.retenir_scrutins(
         scr, {"PLFSS 2026": ["PRJLANR5L17B0325", uid], "PLFSS 2027": [uid]}, textes, ratt, {("PLFSS 2027", "690"): [amdt]})
-    assert [(s["numero"], s["impots"]) for s in retenus] == [(4500, ["csg"])]
-    assert [e["numero"] for e in ecartes] == [4663, 8999] and all(e["motif"] for e in ecartes)
-    assert [(r["numero"], r["impot"]) for r in retraits] == [(4663, "csg"), (8999, "csg")]
+    assert [(s["numero"], s["impots"]) for s in retenus] == [(4663, ["csg"]), (4500, ["csg"])]
+    en_partie = {s["numero"]: s.get("en_partie") for s in retenus}
+    assert en_partie[4663] and "L. 136-8" in en_partie[4663]["csg"]     # 1 disposition sur 12 : en partie
+    assert en_partie[4500] is None                                       # le texte ne porte que sur la CSG
+    assert [e["numero"] for e in ecartes] == [8999] and all(e["motif"] for e in ecartes)
+    assert [(r["numero"], r["impot"]) for r in retraits] == [(8999, "csg")]
     assert "scrutin" not in amdt          # l'amendement d'un scrutin écarté n'est pas rattaché à un scrutin publié
 
 
@@ -700,3 +761,42 @@ def test_candidats_nationaux_nommes_comme_les_autres():
         votants = {pa for s in v["votes"].values() for g in s["groupes"]
                    for k in ("pour", "contre", "abstention", "non_votant") for pa in g[k]}
         assert all(v["deputes"][pa] for pa in votants), x["id"]
+
+
+# --- Mention « touche cet impôt en partie » : champ `en_partie` du contrat (21/12/2026) ---------------------------------
+
+
+def test_impots_du_vote_porte_le_passage_dans_le_rattachement_retenu():
+    cible = {"csg": {"methode": "code_cite", "preuves": ["article L. 136-1-1 du code de la sécurité sociale"]}}
+    gardes, refus = Q.impots_du_vote(cible, AMDT_878)
+    assert refus == {} and "L. 136-1-1" in gardes["csg"]["en_partie"]
+    assert {k: v for k, v in gardes["csg"].items() if k != "en_partie"} == cible["csg"]
+    assert "en_partie" not in cible["csg"]            # le rattachement candidat n'est jamais modifié sur place
+    # un intitulé officiel qui nomme l'impôt : l'objet est déclaré, pas de mention
+    nomme = {"csg": {"methode": "intitule", "preuves": ["intitulé officiel : « CSG »"]}}
+    assert Q.impots_du_vote(nomme, AMDT_878) == (nomme, {})
+
+
+def test_contrat_declare_en_partie_dans_les_schemas_et_la_doc():
+    sch = ROOT / "docs" / "schemas"
+    impot = json.loads((sch / "qui_a_vote_impot.schema.json").read_text(encoding="utf-8"))
+    sc = impot["properties"]["scrutins"]["items"]
+    en_partie = {k: v for k, v in sc["properties"]["en_partie"].items() if k != "description"}
+    assert en_partie == {"type": "string", "minLength": 10, "maxLength": 450}
+    assert "en_partie" not in sc["required"]                       # optionnel : compatible avec l'existant
+    liste = json.loads((sch / "qui_a_vote_scrutins.schema.json").read_text(encoding="utf-8"))
+    ip = liste["properties"]["scrutins"]["items"]["properties"]["impots_en_partie"]
+    assert ip["type"] == "array" and ip["items"] == {"type": "string"}
+    assert "impots_en_partie" not in liste["properties"]["scrutins"]["items"]["required"]
+    doc = (ROOT / "docs" / "contrat_interface.md").read_text(encoding="utf-8")
+    assert "`en_partie`" in doc and "`impots_en_partie[]`" in doc and "touche cet impôt en partie" in doc.lower()
+
+
+@pytestmark_donnees
+def test_donnees_publiees_en_partie_coherent_si_present():
+    """Quand `en_partie` est publié : seulement sur un scrutin retenu pour cet impôt, jamais vide."""
+    ids = {s["numero"]: s for s in charger("scrutins.json")["scrutins"]}
+    for x in charger("index.json")["impots"]:
+        for s in charger(x["fichier"])["scrutins"]:
+            if "en_partie" in s:
+                assert s["en_partie"].strip() and x["id"] in ids[s["numero"]].get("impots_en_partie", [x["id"]])

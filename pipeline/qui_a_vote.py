@@ -179,10 +179,12 @@ METHODE = (
     "article dont toutes les dispositions relèvent de cet impôt (article visé). Les alinéas de gage (« à due "
     "concurrence ») et le texte inséré entre guillemets ne comptent pas ; un article qui porte sur la destination du "
     "produit (affectation, fraction, compensation) n'est pas relié. Un vote n'est présenté comme un vote sur un "
-    "impôt que si le texte voté porte d'abord sur lui : au moins une de ses dispositions de code est modifiée (un "
-    "simple renvoi ou la coordination d'une référence ne compte pas ; créer un article, ou remplacer une année, une "
-    "date, un taux ou un montant, est une modification) et elles forment au moins le tiers des "
-    "dispositions de code que le texte modifie, sauf si l'intitulé officiel de l'article nomme l'impôt. Un article "
+    "impôt que si le texte voté modifie vraiment un article de cet impôt (liste « bases légales ») : une disposition "
+    "de code de l'impôt y est créée, complétée ou remplacée (une valeur, une année, un taux, une rédaction de fond), "
+    "si peu qu'elle pèse dans le texte ; un simple renvoi ou la coordination d'une référence ne compte pas. Quand le "
+    "texte modifie aussi d'autres dispositions de code que celles de l'impôt, le vote porte la mention « touche cet "
+    "impôt en partie » avec le passage concerné ; un intitulé officiel de l'article qui nomme l'impôt suffit, sans "
+    "cette mention. Un article "
     "dont le texte n'a pas été retrouvé n'est pas relié : rien n'est attribué par déduction.")
 AVERTISSEMENTS = [
     "Un vote sur un article n'est pas un vote sur l'impôt entier : l'article ne modifie qu'une partie des règles de "
@@ -344,7 +346,12 @@ def citations(alineas: list[str]) -> list[tuple[str, str]]:
 # L. 136-1 »). Seule la modification porte sur l'article cité (issue #6, scrutins 4663 et 8999).
 VERBE_MODIFICATION = re.compile(r"\b(?:modifi|compl[ée]t|abrog|r[ée]tabli|ins[ée]r|rempla|supprim|r[ée]dig|substitu|"
                                 r"port[ée]e?s?\s+à|relev[ée]|major[ée]|minor[ée]|abaiss|cr[ée]é)", re.I)
-COORDINATION = re.compile(r"\br[ée]f[ée]rences?\b[^.]*?\b(?:rempla|supprim|ins[ée]r|substitu|compl[ée]t)", re.I)
+COORDINATION = re.compile(r"\br[ée]f[ée]rences?\b[^.]*?\b(?:rempla|supprim|ins[ée]r|substitu|compl[ée]t)|"
+                          r"\b(?:ins[ée]r|ajout)\w*[\s,]+(?:la|les|une|des)\s+r[ée]f[ée]rences?\b", re.I)
+# « après la référence : « 4 », sont insérés les mots : « ou du deuxième alinéa du 5 » » : la référence n'est que le
+# repère de l'insertion ; ce qui est inséré, ce sont des mots qui étendent la règle (modification de rédaction, pas la
+# mise à jour d'une référence). Le repère est retiré avant de chercher une coordination.
+REPERE = re.compile(r"\b(?:apr[èe]s|avant)\s+(?:la|les)\s+r[ée]f[ée]rences?\s*:?\s*« »", re.I)
 # Remplacer une année, une date, un taux ou un montant change le fond (une exonération prolongée de 2026 à 2030, un
 # taux relevé) : ce n'est jamais la coordination d'une référence, même quand l'alinéa dit « la référence à l'année ».
 VALEUR_REFERENCE = re.compile(r"\br[ée]f[ée]rences?\s+(?:à|au|aux|de|des|du)\s+(?:l['’]\s*|la\s+|le\s+|les\s+)?"
@@ -364,7 +371,7 @@ def role_alinea(alinea: str) -> str:
     l = re.sub(r"[\u2010\u2011]", "-", alinea).replace("\u00a0", " ").replace("\u202f", " ")
     hors_guillemets = re.sub(r"«[^»]*»", " ", l)
     sans_citation = hors_guillemets.replace("«", " ")
-    if COORDINATION.search(re.sub(r"«[^»]*»", "« »", l)) and not remplace_une_valeur(l):
+    if COORDINATION.search(REPERE.sub(" ", re.sub(r"«[^»]*»", "« »", l))) and not remplace_une_valeur(l):
         return "coordination"
     if VERBE_MODIFICATION.search(sans_citation) or hors_guillemets.rstrip().endswith(":"):
         return "modifie"
@@ -378,22 +385,45 @@ def citations_modifiees(alineas: list[str]) -> list[tuple[str, str]]:
     return list(dict.fromkeys((c, a) for c, a, k in _citations_par_alinea(alineas) if roles[k] == "modifie"))
 
 
-def objet_de_l_impot(impot: str, alineas: list[str]) -> tuple[bool, str]:
-    """Le texte voté porte-t-il PRINCIPALEMENT sur cet impôt ? (bool, motif).
-
-    Principal : au moins une disposition de code de l'impôt est modifiée (pas seulement citée en renvoi ni coordonnée),
-    et elles forment au moins le tiers des dispositions de code modifiées par le texte. Un alinéa accessoire dans un
-    article qui porte sur autre chose, ou une coordination de référence, ne fait pas du vote un vote sur l'impôt."""
+def _modifications_de_l_impot(impot: str, alineas: list[str]) -> tuple[list, list, list[int]]:
+    """(dispositions de code modifiées par le texte, celles de l'impôt, indices des alinéas qui modifient l'impôt)."""
     bases = next(x["bases"] for x in IMPOTS if x["id"] == impot)
-    mod = citations_modifiees(alineas)
+    roles = [role_alinea(l) for l in alineas]
+    cits = [(c, a, k) for c, a, k in _citations_par_alinea(alineas) if roles[k] == "modifie"]
+    mod = list(dict.fromkeys((c, a) for c, a, _ in cits))
     pert = [(c, a) for c, a in mod if any(f(c, a) for f in bases)]
+    ks = sorted({k for c, a, k in cits if (c, a) in pert})
+    return mod, pert, ks
+
+
+def objet_de_l_impot(impot: str, alineas: list[str]) -> tuple[bool, str]:
+    """Le texte voté modifie-t-il vraiment un article de cet impôt ? (bool, motif).
+
+    Oui dès qu'au moins une disposition de code de l'impôt est modifiée (créée, complétée, remplacée : valeur, année,
+    taux ou rédaction de fond), si peu qu'elle pèse dans le texte (décision du propriétaire du 21/12/2026 : plus de
+    seuil). Non si l'impôt n'apparaît que dans un renvoi ou dans la coordination d'une référence, ou n'apparaît pas.
+    Quand le texte modifie aussi d'autres dispositions de code, `en_partie_de_l_impot` donne le passage concerné."""
+    mod, pert, _ = _modifications_de_l_impot(impot, alineas)
     if not pert:
+        bases = next(x["bases"] for x in IMPOTS if x["id"] == impot)
         cite = any(any(f(c, a) for f in bases) for c, a in citations(alineas))
         return False, ("l'impôt n'apparaît que dans un renvoi ou une coordination de référence" if cite
                        else "aucune disposition de code de cet impôt n'est modifiée")
-    if 3 * len(pert) < len(mod):
-        return False, f"disposition accessoire : {len(pert)} sur {len(mod)} dispositions de code modifiées"
     return True, f"{len(pert)} sur {len(mod)} dispositions de code modifiées"
+
+
+LONGUEUR_PASSAGE = 400
+
+
+def en_partie_de_l_impot(impot: str, alineas: list[str]) -> str | None:
+    """Passage du texte qui modifie l'impôt, quand le texte modifie aussi d'autres dispositions de code (l'impôt n'en
+    est qu'une partie) ; None si toutes les dispositions modifiées sont celles de l'impôt, ou si aucune ne l'est.
+    Le passage est celui des alinéas officiels qui modifient une disposition de l'impôt, bornés en longueur."""
+    mod, pert, ks = _modifications_de_l_impot(impot, alineas)
+    if not pert or len(pert) == len(mod):
+        return None
+    t = " ".join(re.sub(r"\s+", " ", alineas[k]).strip() for k in ks)
+    return t if len(t) <= LONGUEUR_PASSAGE else t[:LONGUEUR_PASSAGE].rsplit(" ", 1)[0] + " […]"
 
 
 def impots_cites(cits: list[tuple[str, str]]) -> dict[str, list[str]]:
@@ -409,26 +439,30 @@ def impots_cites(cits: list[tuple[str, str]]) -> dict[str, list[str]]:
 
 def impots_du_vote(cible: dict[str, dict], alineas: list[str], article: dict | None = None
                    ) -> tuple[dict[str, dict], dict[str, str]]:
-    """Filtre un rattachement candidat : ne garde que les impôts dont le texte voté est l'objet principal.
+    """Filtre un rattachement candidat : ne garde que les impôts dont le texte voté modifie vraiment un article.
 
     `cible` : {impôt: rattachement} candidat ; `alineas` : alinéas du texte voté (article, ou dispositif de
     l'amendement) ; `article` : pour un amendement rattaché par l'article qu'il vise, {"alineas", "rattachement"} de
     cet article. Un intitulé officiel qui nomme l'impôt suffit (c'est l'objet déclaré de l'article) ; sinon voir
-    `objet_de_l_impot`. Renvoie (retenus, {impôt écarté: motif})."""
+    `objet_de_l_impot`. Un impôt retenu dont le texte ne fait qu'une partie reçoit la clé `en_partie` (le passage,
+    voir `en_partie_de_l_impot`) dans une COPIE du rattachement. Renvoie (retenus, {impôt écarté: motif})."""
     gardes, refus = {}, {}
     for i, r in cible.items():
+        lus = alineas
         if r["methode"] == "article_vise":
             ra = (article or {}).get("rattachement", {}).get(i, {})
             if "intitule" in ra.get("methode", ""):
-                ok, motif = True, "intitulé officiel de l'article visé"
+                ok, motif, lus = True, "intitulé officiel de l'article visé", None
             else:
-                ok, motif = objet_de_l_impot(i, (article or {}).get("alineas", []))
+                lus = (article or {}).get("alineas", [])
+                ok, motif = objet_de_l_impot(i, lus)
         elif "intitule" in r["methode"]:
-            ok, motif = True, "intitulé officiel"
+            ok, motif, lus = True, "intitulé officiel", None
         else:
             ok, motif = objet_de_l_impot(i, alineas)
         if ok:
-            gardes[i] = r
+            passage = en_partie_de_l_impot(i, lus) if lus is not None else None
+            gardes[i] = {**r, "en_partie": passage} if passage else r
         else:
             refus[i] = motif
     return gardes, refus
@@ -854,9 +888,10 @@ def amendements_senat() -> list[dict]:
 
 def retenir_scrutins(scr: list[dict], docs: dict, textes: dict, rattach_articles: dict, index_amdt: dict
                      ) -> tuple[list[dict], list[dict], list[dict]]:
-    """Scrutins retenus : sur un article rattaché ou un amendement rattaché, pour les impôts dont le texte voté est
-    l'objet principal (`impots_du_vote`). Renvoie (retenus, écartés pour objet, rattachements scrutin-impôt retirés).
-    Complète chaque scrutin retenu de `impots` (triés) et, selon le cas, de `document` et `amendement`."""
+    """Scrutins retenus : sur un article rattaché ou un amendement rattaché, pour les impôts dont un article est
+    vraiment modifié par le texte voté (`impots_du_vote`). Renvoie (retenus, écartés pour objet, rattachements scrutin-impôt retirés).
+    Complète chaque scrutin retenu de `impots` (triés), de `en_partie` ({impôt: passage}, seulement si le texte ne
+    touche l'impôt qu'en partie) et, selon le cas, de `document` et `amendement`."""
     retenus, ecartes_objet, retraits = [], [], []
     for s in scr:
         uid_docs = docs.get(s["texte"], [])
@@ -886,6 +921,8 @@ def retenir_scrutins(scr: list[dict], docs: dict, textes: dict, rattach_articles
         retraits += [{"numero": s["numero"], "impot": i, "motif": m} for i, m in sorted(refus.items())]
         if gardes:
             s["impots"] = sorted(gardes, key=[i["id"] for i in IMPOTS].index)
+            if any(g.get("en_partie") for g in gardes.values()):
+                s["en_partie"] = {i: g["en_partie"] for i, g in gardes.items() if g.get("en_partie")}
             retenus.append(s)
             if "amendement" in s:
                 s["amendement"]["scrutin"] = s["numero"]
@@ -1014,10 +1051,10 @@ def produire(sortie: Path = SORTIE) -> dict:
     for a in amdts:
         index_amdt[(a["texte"], a["numero"])].append(a)
 
-    # 3. scrutins retenus : sur un article rattaché ou un amendement rattaché, dont l'impôt est l'objet principal
+    # 3. scrutins retenus : sur un article ou un amendement rattaché, dont un article de l'impôt est vraiment modifié
     retenus, ecartes_objet, retraits = retenir_scrutins(scr, docs, textes, rattach_articles, index_amdt)
-    print(f"  {len(retenus)} scrutins retenus, {len(ecartes_objet)} écartés parce que l'impôt n'est pas l'objet "
-          f"principal du texte voté ({len(retraits)} rattachements scrutin-impôt retirés)", flush=True)
+    print(f"  {len(retenus)} scrutins retenus, {len(ecartes_objet)} écartés parce qu'aucun article de l'impôt "
+          f"n'y est vraiment modifié ({len(retraits)} rattachements scrutin-impôt retirés)", flush=True)
     for e in ecartes_objet:
         print(f"  écarté (objet) : scrutin {e['numero']} du {e['date']} ({e['motif']}) : {e['objet'][:140]}",
               flush=True)
@@ -1083,6 +1120,7 @@ def produire(sortie: Path = SORTIE) -> dict:
                         "amendement", "article": s["article"], "amendement": am["numero_long"] if am else None,
                         "rattachement": (am["rattachement"][iid] if am else
                                          rattach_articles[(s["document"], s["article"])][iid]),
+                        **({"en_partie": s["en_partie"][iid]} if iid in s.get("en_partie", {}) else {}),
                         "resultat": s["resultat"], **s["decompte"], "nominatif": s["nominatif"],
                         "groupes": gs, "url": s["url"]})
             votes[str(s["numero"])] = {"groupes": vg, "mises_au_point": [
@@ -1119,7 +1157,9 @@ def produire(sortie: Path = SORTIE) -> dict:
 
     # 5. scrutins retenus (tous impôts) et votes par circonscription
     liste = [{"numero": s["numero"], "date": s["date"], "texte": s["texte"], "lecture": s["lecture"],
-              "objet": s["objet"], "impots": s["impots"], "resultat": s["resultat"], "url": s["url"]}
+              "objet": s["objet"], "impots": s["impots"],
+              **({"impots_en_partie": sorted(s["en_partie"], key=s["impots"].index)} if s.get("en_partie") else {}),
+              "resultat": s["resultat"], "url": s["url"]}
              for s in sorted(retenus, key=lambda s: s["numero"])]
     dump(sortie / "scrutins.json", {**entete, "regle_ordre": "Scrutins par numéro (ordre chronologique).",
                                     "scrutins": liste})
@@ -1193,13 +1233,14 @@ def produire(sortie: Path = SORTIE) -> dict:
                f"{len(ecartes)} scrutins dont le libellé parle d'une loi financière sans que le texte puisse être "
                "nommé sans doute (loi spéciale, approbation des comptes, fin de gestion sous une autre graphie) sont "
                "écartés : un vote n'est jamais rangé sous un texte par approximation.",
-               f"{len(ecartes_objet)} scrutins sur une loi financière sont écartés parce qu'aucun impôt couvert n'est "
-               f"l'objet principal du texte voté, et {len(retraits)} rattachements d'un scrutin à un impôt sont "
-               "retirés pour la même raison (l'impôt n'apparaît que dans un renvoi ou une coordination de référence, "
-               "ou dans une disposition accessoire d'un article qui porte sur autre chose). Un vote n'est présenté "
-               "comme un vote sur un impôt que si le texte voté porte d'abord sur lui, c'est-à-dire sur un article de ses bases "
-               "légales : un texte dont le fond est un article hors de ces bases (le foyer fiscal, article 6 du code "
-               "général des impôts, par exemple) n'est pas relié à l'impôt.",
+               f"{len(ecartes_objet)} scrutins sur une loi financière sont écartés parce qu'aucun impôt couvert n'y est "
+               f"vraiment modifié, et {len(retraits)} rattachements d'un scrutin à un impôt sont retirés pour la même "
+               "raison (l'impôt n'apparaît que dans un renvoi ou une coordination de référence, ou aucune de ses "
+               "dispositions n'est modifiée). "
+               f"{sum(bool(s.get('en_partie')) for s in retenus)} scrutins retenus ne touchent l'impôt qu'en partie : "
+               "ils portent la mention « touche cet impôt en partie » et le passage concerné. Un texte dont le fond "
+               "est un article hors des bases légales (le foyer fiscal, article 6 du code général des impôts, par "
+               "exemple) n'est relié que par les dispositions de ces bases qu'il modifie, en partie.",
                "Un sous-amendement n'est rattaché à un impôt que par son propre dispositif ou par l'article qu'il vise, "
                "jamais par l'amendement qu'il modifie : s'il ne cite aucun article de code d'un impôt couvert, son vote "
                "est absent (absence prudente : ni pour ni contre un rattachement)."],
