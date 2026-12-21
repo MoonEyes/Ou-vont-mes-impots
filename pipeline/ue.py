@@ -547,11 +547,16 @@ def noms_a_resoudre(lignes: list[dict]) -> list[tuple[str, str | None, float]]:
     return sorted(out, key=lambda t: -t[2])
 
 
+def _noms_a_faire() -> tuple[list[tuple[str, str | None]], dict]:
+    """(noms Kohesio au-dessus du seuil pas encore dans le cache de résolution, cache)."""
+    cache = json.loads(CACHE_NOMS.read_text(encoding="utf-8")) if CACHE_NOMS.exists() else {}
+    return [(n, d) for n, d, eur in noms_a_resoudre(lire_kohesio())
+            if eur >= SEUIL_NOMS_EUR and cle_nom(n, d) not in cache], cache
+
+
 def resoudre_noms(budget_s: float = 480, paralleles: int = 20) -> int:
     from concurrent.futures import ThreadPoolExecutor
-    cache = json.loads(CACHE_NOMS.read_text(encoding="utf-8")) if CACHE_NOMS.exists() else {}
-    a_faire = [(n, d) for n, d, eur in noms_a_resoudre(lire_kohesio())
-               if eur >= SEUIL_NOMS_EUR and cle_nom(n, d) not in cache]
+    a_faire, cache = _noms_a_faire()
     debut = time.monotonic()
     verrou = threading.Lock()
     prochain = [time.monotonic()]
@@ -661,12 +666,35 @@ def lire_horizon() -> list[dict]:
     return out
 
 
-def resoudre_siren(budget_s: float = 480) -> int:
+def _sirens_a_resoudre() -> list[str]:
     fts, _ = lire_fts()
     sirens = [l["siren"] for l in sorted(fts, key=lambda l: -l["eur"]) if l["siren"] and not l["pac"]]
     sirens += [l["siren"] for l in sorted(lire_horizon(), key=lambda l: -l["eur"]) if l["siren"]]
     sirens += [l["li"][:9] for l in lire_kohesio() if sirene.siren_valide(l["li"][:9])]
-    _, restants = sirene.resoudre(sirens, budget_s=budget_s)
+    return sirens
+
+
+def noms_non_resolus() -> int:
+    return len(_noms_a_faire()[0])
+
+
+def siren_non_resolus() -> int:
+    cache = sirene.charger_cache()
+    return len([s for s in dict.fromkeys(_sirens_a_resoudre()) if sirene.siren_valide(s) and s not in cache])
+
+
+# Code de sortie de `produire` quand la résolution est incomplète : rien n'est écrit, pipeline/tout.py garde la
+# dernière version publiée (étape `ue`, `code_incomplet`). Une résolution partielle publiait des bénéficiaires
+# agrégés au lieu de nommés (run du 21/12/2026 : 5905 nommés contre 10314 publiés, 53 370 lignes en moins).
+CODE_INCOMPLET = 3
+
+
+def restants_resolution() -> int:
+    return noms_non_resolus() + siren_non_resolus()
+
+
+def resoudre_siren(budget_s: float = 480) -> int:
+    _, restants = sirene.resoudre(_sirens_a_resoudre(), budget_s=budget_s)
     print(f"SIREN FTS / Horizon / Kohesio : {restants} restants", file=sys.stderr)
     return restants
 
@@ -1048,6 +1076,11 @@ def main(argv=None) -> None:
             resoudre_noms(args.budget)
             resoudre_siren(args.budget)
         elif cmd == "produire":
+            restants = restants_resolution()
+            if restants:
+                print(f"résolution incomplète ({restants} noms ou SIREN restants) : rien n'est écrit, la dernière "
+                      "version publiée est gardée ; relancer `resoudre` (reprenable)", file=sys.stderr)
+                sys.exit(CODE_INCOMPLET)
             produire()
 
 

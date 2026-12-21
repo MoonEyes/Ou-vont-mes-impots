@@ -71,6 +71,8 @@ class Etape:
     collecter: tuple[tuple[str, ...], ...] = ()   # commandes réseau (reprenables, sans contournement)
     produire: tuple[tuple[str, ...], ...] = ()    # commandes de production (sans réseau sauf `local`)
     a_relancer: int | None = None                 # code de sortie « passage partiel, relancer » (local.py : 3)
+    code_incomplet: int | None = None             # code de sortie « entrée incomplète, rien écrit » : sorties gardées,
+                                                  # sans relance (ue.py : 3, résolution des noms et SIREN à finir)
     duree_estimee_s: int = 60                     # collecte comprise, cache chaud ; mesurée le 17/11/2026
     duree_max_s: int = 3600                       # garde-fou par commande
 
@@ -117,7 +119,7 @@ ETAPES: tuple[Etape, ...] = (
           collecter=(m("niches", "collecter"),), produire=(m("niches", "produire"),), duree_estimee_s=15),
     Etape("ue", "Union européenne (Kohesio, FTS, Horizon)", ("base",), ("site/data/ue",),
           collecter=(m("ue", "collecter"), m("ue", "resoudre", "--budget", "480")), produire=(m("ue", "produire"),),
-          duree_estimee_s=500),
+          code_incomplet=3, duree_estimee_s=500),
     Etape("dette", "Dette publique", ("base", "realisations", "secu"), ("site/data/dette",),
           collecter=(m("dette", "collecter"),), produire=(m("dette", "produire"),), duree_estimee_s=30),
     Etape("tracabilite", "Traçabilité de chaque euro", ("base", "beneficiaires", "vie_politique", "operateurs",
@@ -426,7 +428,10 @@ def lancer_etape(e: Etape, a: argparse.Namespace, fin_budget: float, trace_dir: 
                 if r["statut"] == "partiel":
                     break
                 if res.code != 0:
-                    if res.entree_absente and not res.reseau:
+                    if e.code_incomplet is not None and res.code == e.code_incomplet:
+                        r.update(statut="conserve", motif="entrée incomplète (résolution à finir, passages "
+                                                          "suivants) : " + (res.fin[-1:] or ["?"])[-1][:200])
+                    elif res.entree_absente and not res.reseau:
                         r.update(statut="conserve", motif="entrée absente de l'entrepôt data/lake : "
                                                           + res.entree_absente[-1][:300])
                     elif res.reseau:
