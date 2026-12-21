@@ -180,7 +180,8 @@ METHODE = (
     "concurrence ») et le texte inséré entre guillemets ne comptent pas ; un article qui porte sur la destination du "
     "produit (affectation, fraction, compensation) n'est pas relié. Un vote n'est présenté comme un vote sur un "
     "impôt que si le texte voté porte d'abord sur lui : au moins une de ses dispositions de code est modifiée (un "
-    "simple renvoi ou la coordination d'une référence ne compte pas) et elles forment au moins le tiers des "
+    "simple renvoi ou la coordination d'une référence ne compte pas ; créer un article, ou remplacer une année, une "
+    "date, un taux ou un montant, est une modification) et elles forment au moins le tiers des "
     "dispositions de code que le texte modifie, sauf si l'intitulé officiel de l'article nomme l'impôt. Un article "
     "dont le texte n'a pas été retrouvé n'est pas relié : rien n'est attribué par déduction.")
 AVERTISSEMENTS = [
@@ -218,6 +219,12 @@ MEME_CODE = re.compile(r"\barticles?\s+(" + LISTE + r")\s+(?:du|de ce)\s+(?:mêm
 NU = re.compile(r"\b(?:l['’]|les\s+|aux?\s+|des?\s+|de\s+l['’])?articles?\s+(" + LISTE + r")(?!\s*(?:du|de la|de l['’]|"
                 r"de|des)\s+(?:loi|ordonnance|décret|règlement|directive|présente?|code|traité|livre))", re.I)
 CONTEXTE = re.compile(CODE_RE + r"[^.;:«]*?\b(?:est|sont) ainsi (?:modifi|compl[ée]t|r[ée]dig)", re.I)
+# Alinéa qui CRÉE un article : « le B du I de la section 2 du code général des impôts est complété par un article
+# 1382 J ainsi rédigé », « il est inséré un article 1382 J ». Le code est celui du dernier « code » nommé avant
+# l'article dans la phrase, à défaut celui du bloc ; un autre code (construction, collectivités...) n'est pas relevé.
+CREATION = re.compile(r"\b(?:compl[ée]t[ée]e?s?\s+par|ins[ée]r[ée]e?s?|r[ée]tabli(?:e|s|es)?|ajout[ée]e?s?)\b"
+                      r"[^.:;«]*?\b(?:un|une|des|deux|trois)\s+articles?\s+(" + LISTE + r")"
+                      r"(?=\s+ainsi\s+r[ée]dig|\s*[:;.,]|\s*$)", re.I)
 SECTION = re.compile(r"^[IVX]+\.\s*[-–—]\s*")
 GAGE = re.compile(r"due concurrence|perte de recettes|charge (?:pour|résultant)|compens[ée]+s?\s+(?:à|par)", re.I)
 
@@ -270,6 +277,17 @@ def texte_brut(fragment_html: str) -> list[str]:
     return [l.strip() for l in s.split("\n") if l.strip()]
 
 
+def _code_de_la_creation(avant: str, ctx: str | None) -> str | None:
+    """Code où un article est créé : celui du dernier « code » nommé dans la phrase avant l'article s'il fait partie des
+    codes suivis, aucun s'il s'agit d'un autre code ; sans « code » dans la phrase, celui du bloc ouvert (ou aucun)."""
+    codes = list(re.finditer(r"\bcode\b", avant, re.I))
+    if not codes:
+        return ctx
+    dernier = codes[-1].start()
+    m = re.compile(CODE_RE, re.I).match(avant, dernier)
+    return code_de(m.group(1)) if m else None
+
+
 def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int]]:
     """[(code, article, indice de l'alinéa)] dans l'ordre de lecture, une entrée par alinéa citant (voir `citations`)."""
     out: list[tuple[str, str, int]] = []
@@ -294,6 +312,12 @@ def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int]]:
                 for a in _articles(m.group(1) or m.group(2)):
                     out.append((dernier, a, k))
             pris.append(m.span())
+        for m in CREATION.finditer(l):
+            c = _code_de_la_creation(l[:m.start(1)], ctx)
+            if c:
+                for a in _articles(m.group(1)):
+                    out.append((c, a, k))
+                pris.append(m.span(1))
         m = CONTEXTE.search(l)
         if m:
             ctx = code_de(m.group(1))
@@ -321,6 +345,18 @@ def citations(alineas: list[str]) -> list[tuple[str, str]]:
 VERBE_MODIFICATION = re.compile(r"\b(?:modifi|compl[ée]t|abrog|r[ée]tabli|ins[ée]r|rempla|supprim|r[ée]dig|substitu|"
                                 r"port[ée]e?s?\s+à|relev[ée]|major[ée]|minor[ée]|abaiss|cr[ée]é)", re.I)
 COORDINATION = re.compile(r"\br[ée]f[ée]rences?\b[^.]*?\b(?:rempla|supprim|ins[ée]r|substitu|compl[ée]t)", re.I)
+# Remplacer une année, une date, un taux ou un montant change le fond (une exonération prolongée de 2026 à 2030, un
+# taux relevé) : ce n'est jamais la coordination d'une référence, même quand l'alinéa dit « la référence à l'année ».
+VALEUR_REFERENCE = re.compile(r"\br[ée]f[ée]rences?\s+(?:à|au|aux|de|des|du)\s+(?:l['’]\s*|la\s+|le\s+|les\s+)?"
+                              r"(?:ann[ée]es?|dates?|taux|montants?|pourcentages?|seuils?|plafonds?)\b", re.I)
+VALEUR_CITEE = re.compile(r"^\s*(?:20\d{2}|\d{1,2}(?:er)?\s+[a-zéû]+\s+(?:19|20)\d{2}|"
+                          r"\d+(?:[ ,.]\d+)*\s*(?:%|€|euros?|pour cent|points?))\s*$", re.I)
+
+
+def remplace_une_valeur(alinea: str) -> bool:
+    """L'alinéa remplace une année, une date, un taux ou un montant (dit ou cité entre guillemets)."""
+    hors = re.sub(r"«[^»]*»", " ", alinea)
+    return bool(VALEUR_REFERENCE.search(hors) or any(VALEUR_CITEE.match(q) for q in re.findall(r"«([^»]*)»", alinea)))
 
 
 def role_alinea(alinea: str) -> str:
@@ -328,7 +364,7 @@ def role_alinea(alinea: str) -> str:
     l = re.sub(r"[\u2010\u2011]", "-", alinea).replace("\u00a0", " ").replace("\u202f", " ")
     hors_guillemets = re.sub(r"«[^»]*»", " ", l)
     sans_citation = hors_guillemets.replace("«", " ")
-    if COORDINATION.search(re.sub(r"«[^»]*»", "« »", l)):
+    if COORDINATION.search(re.sub(r"«[^»]*»", "« »", l)) and not remplace_une_valeur(l):
         return "coordination"
     if VERBE_MODIFICATION.search(sans_citation) or hors_guillemets.rstrip().endswith(":"):
         return "modifie"
@@ -1161,7 +1197,9 @@ def produire(sortie: Path = SORTIE) -> dict:
                f"l'objet principal du texte voté, et {len(retraits)} rattachements d'un scrutin à un impôt sont "
                "retirés pour la même raison (l'impôt n'apparaît que dans un renvoi ou une coordination de référence, "
                "ou dans une disposition accessoire d'un article qui porte sur autre chose). Un vote n'est présenté "
-               "comme un vote sur un impôt que si le texte voté porte d'abord sur lui.",
+               "comme un vote sur un impôt que si le texte voté porte d'abord sur lui, c'est-à-dire sur un article de ses bases "
+               "légales : un texte dont le fond est un article hors de ces bases (le foyer fiscal, article 6 du code "
+               "général des impôts, par exemple) n'est pas relié à l'impôt.",
                "Un sous-amendement n'est rattaché à un impôt que par son propre dispositif ou par l'article qu'il vise, "
                "jamais par l'amendement qu'il modifie : s'il ne cite aucun article de code d'un impôt couvert, son vote "
                "est absent (absence prudente : ni pour ni contre un rattachement)."],

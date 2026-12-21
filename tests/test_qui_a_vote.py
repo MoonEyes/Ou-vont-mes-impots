@@ -352,6 +352,126 @@ def test_scrutin_8999_une_coordination_de_reference_ne_fait_pas_un_vote_sur_la_c
     assert Q.impots_du_vote(cible, AMDT_690) == ({}, {"csg": motif})
 
 
+# Alinéas réels du scrutin 4997 (article 27 septies du PLF 2026, nouvelle lecture) : l'article CRÉE l'article 1382 J
+# (exonération de taxe foncière des serres). L'alinéa d'introduction ne dit pas « l'article 1382 J du code » : le code
+# est nommé plus tôt dans la phrase.
+ARTICLE_27_SEPTIES = [
+    "I. – Le B du I de la section 2 du chapitre Ier du titre Ier de la deuxième partie du livre Ier du code général "
+    "des impôts est complété par un article 1382 J ainsi rédigé :",
+    "« Art. 1382 J. – Les communes peuvent, par délibération prise dans les conditions définies à l’article 1639 A bis, "
+    "exonérer de taxe foncière sur les propriétés bâties les bâtiments mentionnés au a du 6° de l’article 1382. »",
+    "II. – Par dérogation au I de l’article 1639 A bis du code général des impôts, pour les impositions établies au "
+    "titre de 2026, les communes peuvent délibérer jusqu’au 28 février 2026, pour instituer l’exonération mentionnée à "
+    "l’article 1382 J du même code, dans sa rédaction résultant du I du présent article.",
+]
+# Scrutin 9373 (article 8 du PLF 2027) : prolonge de 2026 à 2030 des exonérations de taxe foncière. L'alinéa dit « la
+# référence à l'année : « 2026 » est remplacée par la référence à l'année : « 2030 » » : c'est un changement de fond.
+ARTICLE_8_PLF_2027 = [
+    "I. – Le code général des impôts est ainsi modifié :",
+    "1° La section V du chapitre II bis est complétée par un article 223 WF ter ainsi rédigé :",
+    "« Art. 223 WF ter. – Par dérogation aux II et III de l’article 223 WF, sont exclus du calcul du résultat : »",
+    "2° A la fin des premier et second alinéas du I ter de l’article 1384 A, au II de l’article 1384 C bis et à la fin "
+    "de la seconde phrase du premier alinéa de l’article 1384 D, la référence à l’année : « 2026 » est remplacée par "
+    "la référence à l’année : « 2030 ».",
+    "II. – A la première phrase du troisième alinéa de l’article L. 2335-3 du code général des collectivités "
+    "territoriales, la référence à l’année : « 2026 » est remplacée par la référence à l’année : « 2030 ».",
+]
+
+
+def test_scrutin_4997_un_alinea_qui_cree_un_article_modifie_cet_article():
+    assert ("CGI", "1382 J") in Q.citations_modifiees(ARTICLE_27_SEPTIES)
+    ok, motif = Q.objet_de_l_impot("taxe_fonciere", ARTICLE_27_SEPTIES)
+    assert ok, motif
+    # le renvoi du II (article 1639 A bis) reste un renvoi : il ne compte pas dans les dispositions modifiées
+    assert ("CGI", "1639 A bis") not in Q.citations_modifiees(ARTICLE_27_SEPTIES)
+
+
+@pytest.mark.parametrize("alinea", [
+    "Il est inséré, dans le code général des impôts, un article 1382 J ainsi rédigé :",
+    "Le chapitre Ier du code général des impôts est complété par un article 1382 J.",
+    "Le code général des impôts est complété par un article 1382 J ainsi rédigé :",
+])
+def test_creation_d_un_article_formulations(alinea):
+    assert Q.citations_modifiees([alinea]) == [("CGI", "1382 J")]
+
+
+def test_creation_d_un_article_d_un_autre_code_ou_d_une_loi_n_est_pas_du_code_de_l_impot():
+    assert Q.citations_modifiees(["Le code de la construction et de l’habitation est complété par un article "
+                                  "1382 J ainsi rédigé :"]) == []
+    assert Q.citations_modifiees(["La loi n° 2020-1721 est complétée par un article 12 de la présente loi."]) == []
+    # sans code nommé, ni dans la phrase ni dans le bloc : rien n'est attribué par déduction
+    assert Q.citations_modifiees(["Il est inséré un article 1382 J ainsi rédigé :"]) == []
+
+
+def test_scrutin_9373_remplacer_une_annee_est_une_modification_de_fond_pas_une_coordination():
+    assert Q.role_alinea(ARTICLE_8_PLF_2027[3]) == "modifie"
+    mod = Q.citations_modifiees(ARTICLE_8_PLF_2027)
+    assert {("CGI", "1384 A"), ("CGI", "1384 C bis"), ("CGI", "1384 D")} <= set(mod)
+    ok, motif = Q.objet_de_l_impot("taxe_fonciere", ARTICLE_8_PLF_2027)
+    assert ok, motif
+
+
+@pytest.mark.parametrize("alinea", [
+    "Au II de l’article 1384 C bis, la référence à l’année : « 2026 » est remplacée par la référence à l’année : « 2030 ».",
+    "Au II de l’article 1384 C bis, la référence : « 2026 » est remplacée par la référence : « 2030 ».",
+    "Au II de l’article 1384 C bis, la référence à la date : « 31 décembre 2026 » est remplacée par la référence à la "
+    "date : « 31 décembre 2028 ».",
+    "Au I de l’article 197, la référence au taux : « 11 % » est remplacée par la référence au taux : « 12 % ».",
+    "Au I de l’article 197, la référence : « 11 % » est remplacée par la référence : « 12 % ».",
+    "Au 2 de l’article 197, la référence au montant : « 1 000 € » est remplacée par la référence au montant : « 1 200 € ».",
+])
+def test_remplacer_une_annee_une_date_un_taux_ou_un_montant_n_est_jamais_une_coordination(alinea):
+    assert Q.role_alinea(alinea) == "modifie"
+
+
+@pytest.mark.parametrize("alinea", [
+    "Au premier alinéa du A du I de l’article L. 136-4 du code de la sécurité sociale, la référence : « 73 E » est "
+    "remplacée par la référence : « 73 F ».",
+    "Au II de l’article 1384 C bis, la référence : « 1383 » est remplacée par la référence : « 1384 ».",
+    "À la première phrase du quatrième alinéa du I de l’article 194, après la référence : « 4 », sont insérés les "
+    "mots : « ou du deuxième alinéa du 5 ».",
+])
+def test_une_vraie_coordination_de_reference_reste_ecartee(alinea):
+    assert Q.role_alinea(alinea) == "coordination"
+    assert Q.citations_modifiees([alinea]) == []
+
+
+# Scrutin 8740 (amendement Rixain, imposition distincte des couples) : le fond est l'article 6 du CGI (foyer fiscal),
+# hors des bases légales de l'impôt sur le revenu (193 à 197...) ; l'article 194 n'y reçoit qu'une référence ajoutée.
+AMDT_RIXAIN = [
+    "I. – Le code général des impôts est ainsi modifié :",
+    "1° L’article 6 est ainsi modifié :",
+    "a) Le 1 est complété par un alinéa ainsi rédigé :",
+    "« Les personnes mariées peuvent choisir, sur option, d’être soumises à une imposition distincte. » ;",
+    "2° À la première phrase du quatrième alinéa du I de l’article 194, après la référence : « 4 », sont insérés les "
+    "mots : « ou du deuxième alinéa du 5 ».",
+]
+# Scrutin 4071 (article 27 du PLF 2026) : le fond est la neutralisation des valeurs locatives (1518 A quinquies,
+# 1518 A quinquies A, 1518 A sexies), hors des bases de la taxe foncière (1380 à 1391, 1518 bis) ; les deux seuls
+# articles de ces bases (1382-0, 1388-0) ne reçoivent qu'une mention de rédaction.
+ARTICLE_27_PLF_2026 = [
+    "I. – Le code général des impôts est ainsi modifié :",
+    "A. – Le 2° du II de l’article 1382-0 est complété par les mots : « dans sa rédaction résultant de l’article 63 de "
+    "la loi de finances pour 2025 » ;",
+    "B. – Le 2° du II de l’article 1388-0 est complété par les mots : « dans sa rédaction résultant de l’article 63 de "
+    "la loi de finances pour 2025 » ;",
+    "C. – Au 3° du II de l’article 1468 bis, les mots : « du III » sont remplacés par les mots : « de l’article »;",
+    "D. – Au 2° du II de l’article 1516, le mot : « annuelle » est supprimé ;",
+    "E. – L’article 1518 A quinquies est ainsi modifié :",
+    "F. – Après l’article 1518 A quinquies, il est inséré un article 1518 A quinquies A ainsi rédigé :",
+    "G. – Le III de l’article 1518 A sexies est remplacé par les dispositions suivantes :",
+    "H. – La section VI bis est abrogée.",
+]
+
+
+def test_decisions_8740_et_4071_un_texte_dont_le_fond_est_hors_des_bases_n_est_pas_relie():
+    assert ("CGI", "194") not in Q.citations_modifiees(AMDT_RIXAIN)         # simple référence ajoutée
+    ok, motif = Q.objet_de_l_impot("impot_revenu", AMDT_RIXAIN)
+    assert not ok and "renvoi ou une coordination" in motif
+    ok, motif = Q.objet_de_l_impot("taxe_fonciere", ARTICLE_27_PLF_2026)
+    assert not ok and "2 sur 7" in motif and "accessoire" in motif
+
+
 def test_scrutin_4663_un_alinea_accessoire_dans_un_article_sur_autre_chose_ne_suffit_pas():
     assert ("CSS", "L. 136-8") in Q.citations_modifiees(ARTICLE_42)   # modifié, mais 1 disposition sur 12
     ok, motif = Q.objet_de_l_impot("csg", ARTICLE_42)
