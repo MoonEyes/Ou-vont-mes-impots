@@ -121,8 +121,8 @@ def test_lectures_et_etiquettes():
     assert Q.etiquette("premier") == "1" and Q.etiquette("8", " QUATER") == "8 quater"
     assert Q.lecture_scrutin("l'article 5 du projet de loi de finances pour 2026 (nouvelle lecture).") == \
         "nouvelle lecture"
-    assert Q.cle_texte("financement de la sécurité sociale", None, "2026") == "PLFSS 2026"
-    assert Q.cle_texte("finances", "de fin de gestion", "2025") == "PLFG 2025"
+    assert Q.classer_texte("projet de loi de financement de la sécurité sociale pour 2026") == "PLFSS 2026"
+    assert Q.classer_texte("projet de loi de finances de fin de gestion pour 2025") == "PLFG 2025"
 
 
 # --- Quel texte financier un scrutin vise-t-il ? (issue #6 : des scrutins PLFSS rangés en « PLF ») --------------------
@@ -187,14 +187,94 @@ def test_classer_texte_ecarte_ce_qu_il_ne_sait_pas_nommer(titre):
     assert Q.classer_texte(titre) is None
 
 
-def test_cle_texte_ne_range_jamais_un_inconnu_en_plf():
+def test_classer_texte_ne_range_jamais_un_inconnu_en_plf():
     # défaut d'origine : tout ce qui n'était pas « financement… » tombait dans « PLF »
-    assert Q.cle_texte("de financement de la sécurité sociale", None, "2026") == "PLFSS 2026"
-    assert Q.cle_texte("de financement de la sécurité sociale", " rectificative", "2022") == "PLFRSS 2022"
-    assert Q.cle_texte("Financement de la Sécurité sociale", None, 2026) == "PLFSS 2026"
-    assert Q.cle_texte("de finances", None, "2026") == "PLF 2026"
-    with pytest.raises(ValueError):
-        Q.cle_texte("approbation des comptes de la sécurité sociale", None, "2025")
+    assert Q.classer_texte("projet de loi de financement de la sécurité sociale pour 2026") == "PLFSS 2026"
+    assert Q.classer_texte("projet de loi de financement de la sécurité sociale rectificative pour 2022") == "PLFRSS 2022"
+    assert Q.classer_texte("Projet de loi de Financement de la Sécurité sociale pour 2026") == "PLFSS 2026"
+    assert Q.classer_texte("projet de loi de finances pour 2026") == "PLF 2026"
+    assert Q.classer_texte("projet de loi d'approbation des comptes de la sécurité sociale de l'année 2025") is None
+
+
+@pytest.mark.parametrize("titre,attendu", [
+    # un amendement sur un premier projet non reconnu qui mentionne ensuite un PLF : jamais classé d'après la 2e mention
+    ("l'amendement n° 5 du projet de loi relatif à la résilience, modifiant le projet de loi de finances pour 2026 "
+     "(première lecture)", None),
+    ("l'amendement n° 5 du projet de loi organique relatif aux lois de finances et du projet de loi de finances pour "
+     "2026", None),
+    # deux mentions de lois financières distinctes : ambigu, rejet
+    ("l'amendement n° 5 du projet de loi de finances pour 2026 et du projet de loi de financement de la sécurité "
+     "sociale pour 2026", None),
+    ("l'amendement n° 5 du projet de loi de finances pour 2025 et du projet de loi de finances pour 2026", None),
+    # la même loi nommée deux fois : pas d'ambiguïté
+    ("le sous-amendement n° 9 à l'amendement n° 5 du projet de loi de finances pour 2026 (première lecture), "
+     "projet de loi de finances pour 2026", "PLF 2026"),
+    # espaces multiples, insécables, tabulation, retours à la ligne
+    ("l'amendement n° 5 du  projet   de\u00a0loi de\tfinancement\nde la sécurité sociale pour 2026", "PLFSS 2026"),
+])
+def test_classer_texte_vise_le_premier_projet_de_loi(titre, attendu):
+    assert Q.classer_texte(titre) == attendu
+
+
+@pytest.mark.parametrize("titre,attendu", [
+    ("Projet de loi de finances pour 2026", "PLF 2026"),
+    ("Projet de loi de financement de la sécurité sociale pour 2026", "PLFSS 2026"),
+    ("Projet de loi de financement  de la sécurité   sociale pour 2026", "PLFSS 2026"),
+    ("Projet de loi de financement rectificative de la sécurité sociale pour 2022", "PLFRSS 2022"),
+    ("Projet de loi de financement de la sécurité sociale rectificative pour 2022", "PLFRSS 2022"),
+    ("Projet de loi de finances rectificative pour 2025", "PLFR 2025"),
+    ("Projet de loi de finances de fin de gestion pour 2024", "PLFG 2024"),
+    # intitulé exact : rien avant, rien après
+    ("Projet de loi de finances pour 2026 relatif à autre chose", None),
+    ("Rapport sur le projet de loi de finances pour 2026", None),
+    ("Projet de loi de finances ou de financement pour 2026", None),
+    ("Projet de loi portant approbation des comptes de la sécurité sociale pour 2025", None),
+    ("", None),
+])
+def test_classer_texte_intitule_exact(titre, attendu):
+    assert Q.classer_texte(titre, exact=True) == attendu
+
+
+def _zip_dossiers(chemin, titres: dict) -> None:
+    import zipfile
+    with zipfile.ZipFile(chemin, "w") as z:
+        for uid, titre in titres.items():
+            z.writestr(f"json/dossierParlementaire/{uid}.json", json.dumps(
+                {"dossierParlementaire": {"uid": uid, "titreDossier": {"titre": titre}}}))
+        z.writestr("json/autre/x.json", "{}")
+
+
+def test_dossiers_classe_comme_les_scrutins_y_compris_la_forme_rectificative(tmp_path, monkeypatch):
+    zip_ = tmp_path / "dossiers.zip"
+    _zip_dossiers(zip_, {
+        "DLR1": "Projet de loi de finances pour 2026",
+        "DLR2": "Projet de loi de financement de la sécurité sociale pour 2026",
+        "DLR3": "Projet de loi de financement rectificative de la sécurité sociale pour 2027",
+        "DLR4": "Projet de loi de financement de la sécurité sociale rectificative pour 2028",
+        "DLR5": "Projet  de loi de finances  de fin de gestion pour 2024",
+        "DLR6": "Projet de loi portant approbation des comptes de la sécurité sociale pour 2025",
+        "DLR7": "Projet de loi relatif à la résilience, et projet de loi de finances pour 2026",
+        "DLR8": "Projet de loi de finances pour 2026 et diverses dispositions",
+    })
+    monkeypatch.setattr(Q.D, "AN_DOSSIERS", zip_)
+    assert Q.dossiers() == {"DLR1": "PLF 2026", "DLR2": "PLFSS 2026", "DLR3": "PLFRSS 2027", "DLR4": "PLFRSS 2028",
+                            "DLR5": "PLFG 2024"}
+
+
+@pytest.mark.parametrize("intitule,attendu", [
+    ("Projet de loi de finances pour 2025", "PLF 2025"),
+    ("Projet de loi de financement de la sécurité sociale pour 2026", "PLFSS 2026"),
+    ("Projet de loi de financement rectificative de la sécurité sociale pour 2025", "PLFRSS 2025"),
+    ("Projet de loi de finances de fin de gestion pour 2024", "PLFG 2024"),   # fin de gestion 2024 : dans la période
+    ("Projet de loi de finances rectificative pour 2024", "PLFR 2024"),
+    ("Projet de loi de finances pour 2024", None),                            # avant la période du Sénat repris
+    ("Projet de loi de financement de la sécurité sociale pour 2024", None),
+    ("Projet de loi de finances pour 2025 (nouvelle lecture)", None),
+    ("Projet de loi portant approbation des comptes de la sécurité sociale pour 2025", None),
+    (None, None),
+])
+def test_texte_du_senat_aligne_sur_la_classification_commune(intitule, attendu):
+    assert Q.texte_senat_retenu(intitule) == attendu
 
 
 def test_scrutins_ecartes_sont_comptes_pas_avales(tmp_path, monkeypatch):
@@ -211,6 +291,126 @@ def test_scrutins_ecartes_sont_comptes_pas_avales(tmp_path, monkeypatch):
     # financier mais non reconnu : écarté et compté ; sans rapport avec les lois financières : ni l'un ni l'autre
     assert sorted(e["numero"] for e in ecartes) == [2, 3]
     assert all(e["motif"] for e in ecartes)
+
+
+def test_scrutin_au_libelle_a_espaces_multiples_est_lu_et_l_ambigu_ecarte(tmp_path, monkeypatch):
+    zip_ = tmp_path / "scrutins.zip"
+    _zip_scrutins(zip_, {
+        1: "l'amendement n° 224 de M. Guedj après l'article 8 du  projet   de\u00a0loi de financement  de la sécurité "
+           "sociale pour 2026 (première lecture).",
+        2: "l'amendement n° 5 du projet de loi relatif à la résilience, modifiant le projet de loi de finances pour "
+           "2026 (première lecture).",
+        3: "l'amendement n° 6 du projet de loi de finances pour 2026 et du projet de loi de financement de la sécurité "
+           "sociale pour 2026 (première lecture).",
+    })
+    monkeypatch.setattr(Q.D, "AN_SCRUTINS", zip_)
+    retenus, ecartes = Q.lire_scrutins()
+    assert [(s["numero"], s["texte"], s["amendement_numero"]) for s in retenus] == [(1, "PLFSS 2026", "224")]
+    assert sorted(e["numero"] for e in ecartes) == [2, 3]
+
+
+# --- Un vote n'est présenté comme un vote sur un impôt que si le texte voté porte d'abord sur lui (issue #6) ----------
+
+# Alinéas réels (textes publics de l'Assemblée) du scrutin 8999 : l'amendement 690 crée une provision fiscale
+# (article 73 F du CGI) ; la CSG n'y figure que par un renvoi, la mise à jour d'une référence.
+AMDT_690 = [
+    "I. – Après l’article 73 E du code général des impôts, il est inséré un article 73 F ainsi rédigé :",
+    "« Art. 73 F. – En cas d’affection de longue durée, les exploitants agricoles peuvent pratiquer une provision. »",
+    "II. – Au premier alinéa du A du I de l’article L. 136-4 du code de la sécurité sociale, la référence : « 73 E » "
+    "est remplacée par la référence : « 73 F ».",
+    "III. – La perte de recettes pour l’État est compensée à due concurrence par la création d’une taxe additionnelle.",
+]
+# Scrutin 4663 : l'article 42 (congé de naissance) ne touche L. 136-8 que par un alinéa, parmi 12 dispositions de code.
+ARTICLE_42 = (["V. – Le code de la sécurité sociale est ainsi modifié :",
+               "1° Au b du 1° du II de l’article L. 136-8, les mots : « de l’enfant » sont remplacés par les mots : "
+               "« et du congé supplémentaire de naissance » ;"]
+              + [f"{n}° L’article L. {c} est ainsi modifié : le mot « x » est remplacé par le mot « y » ;"
+                 for n, c in enumerate(("168-7", "168-10", "223-1", "330-1", "331-9", "333-3", "351-3", "531-9",
+                                        "532-2", "544-9", "623-2"), start=2)])
+
+
+def test_role_alinea_distingue_modification_coordination_et_renvoi():
+    assert Q.role_alinea(AMDT_690[2]) == "coordination"
+    assert Q.role_alinea(ARTICLE_42[1]) == "modifie"
+    assert Q.role_alinea("L’article 197 du code général des impôts est ainsi modifié :") == "modifie"
+    assert Q.role_alinea("II. – Le présent article s’applique aux cessions de terrains à bâtir définis au 1° du 2 de "
+                         "l’article 257 du code général des impôts à compter du 1er janvier 2026.") == "renvoi"
+    assert Q.role_alinea("Pour l’assiette de la contribution prévue à l’article L. 136-1 du code de la sécurité "
+                         "sociale, la déduction est réintégrée.") == "renvoi"
+    # un verbe de modification dans un texte inséré entre guillemets n'est pas une modification de l'article cité
+    assert Q.role_alinea("Le montant visé à l’article 197 du code général des impôts est « supprimé ».") == "renvoi"
+    # remplacer un taux n'est pas une coordination de référence
+    assert Q.role_alinea("Au I de l’article 197, le taux : « 11 % » est remplacé par le taux : « 12 % ».") == "modifie"
+
+
+def test_scrutin_8999_une_coordination_de_reference_ne_fait_pas_un_vote_sur_la_csg():
+    assert ("CSS", "L. 136-4") in Q.citations(AMDT_690)          # la citation existe : c'est son rôle qui compte
+    assert ("CSS", "L. 136-4") not in Q.citations_modifiees(AMDT_690)
+    ok, motif = Q.objet_de_l_impot("csg", AMDT_690)
+    assert not ok and "renvoi ou une coordination" in motif
+    cible = {"csg": {"methode": "code_cite", "preuves": ["article L. 136-4 du code de la sécurité sociale"]}}
+    assert Q.impots_du_vote(cible, AMDT_690) == ({}, {"csg": motif})
+
+
+def test_scrutin_4663_un_alinea_accessoire_dans_un_article_sur_autre_chose_ne_suffit_pas():
+    assert ("CSS", "L. 136-8") in Q.citations_modifiees(ARTICLE_42)   # modifié, mais 1 disposition sur 12
+    ok, motif = Q.objet_de_l_impot("csg", ARTICLE_42)
+    assert not ok and "1 sur 12" in motif and "accessoire" in motif
+
+
+def test_un_texte_qui_porte_sur_l_impot_reste_retenu():
+    amdt = ["I. – L’article L. 136-8 du code de la sécurité sociale est ainsi modifié :",
+            "1° Le II est complété par un 3° ainsi rédigé :", "« 3° Un taux de 0,25 % s’applique. »",
+            "II. – La perte de recettes est compensée à due concurrence par une taxe additionnelle."]
+    assert Q.objet_de_l_impot("csg", amdt)[0]
+    # un tiers des dispositions modifiées suffit ; en dessous, c'est accessoire (limite à 1 sur 3 comprise)
+    trois = ["I. – Le code de la sécurité sociale est ainsi modifié :", "1° L’article L. 136-1 est abrogé ;",
+             "2° L’article L. 241-1 est abrogé ;", "3° L’article L. 241-2 est abrogé ;"]
+    assert Q.objet_de_l_impot("csg", trois)[0]
+    assert not Q.objet_de_l_impot("csg", trois + ["4° L’article L. 241-3 est abrogé ;"])[0]
+    # aucun article de code de l'impôt : pas un vote sur lui, même sans renvoi
+    ok, motif = Q.objet_de_l_impot("csg", ["L’article L. 241-1 du code de la sécurité sociale est abrogé."])
+    assert not ok and "aucune disposition" in motif
+
+
+def test_intitule_officiel_qui_nomme_l_impot_suffit():
+    cible = {"impot_revenu": {"methode": "intitule", "preuves": ["intitulé officiel : « Indexation du barème »"]}}
+    assert Q.impots_du_vote(cible, ["Le barème est indexé."]) == (cible, {})
+    # amendement qui vise un article dont l'intitulé nomme l'impôt : l'objet déclaré de l'article suffit
+    vise = {"impot_revenu": {"methode": "article_vise", "preuves": ["amendement à l'article 2"]}}
+    art = {"rattachement": {"impot_revenu": {"methode": "intitule_et_code_cite"}}, "alineas": ["I. – L'article 197 est."]}
+    assert Q.impots_du_vote(vise, ["Supprimer cet article."], art) == (vise, {})
+    # sans intitulé : l'objet de l'article visé est jugé comme celui d'un texte voté
+    art_div = {"rattachement": {"impot_revenu": {"methode": "code_cite"}}, "alineas": ARTICLE_42}
+    assert Q.impots_du_vote({"csg": {"methode": "article_vise", "preuves": []}}, ["Supprimer cet article."],
+                            art_div)[0] == {}
+
+
+def _scrutin(num, **kw):
+    return {"numero": num, "date": "2025-12-05", "texte": "PLFSS 2026", "lecture": "nouvelle lecture",
+            "objet": f"scrutin {num}", "article": None, "amendement_numero": None, **kw}
+
+
+def test_retenir_scrutins_ecarte_les_scrutins_dont_l_impot_n_est_pas_l_objet():
+    uid = "PRJLANR5L17B2141"
+    textes = {uid: {"cle": "PLFSS 2026", "lecture": "nouvelle lecture", "articles": {
+        "42": {"intitule": None, "alineas": ARTICLE_42}, "6": {"intitule": None, "alineas": [
+            "I. – L’article L. 136-8 du code de la sécurité sociale est ainsi modifié :"]}}}}
+    ratt = {(uid, "42"): Q.rattacher(None, ARTICLE_42), (uid, "6"): Q.rattacher(None, textes[uid]["articles"]["6"]["alineas"])}
+    assert ratt[(uid, "42")]["csg"]["methode"] == "code_cite"          # le rattachement candidat existe bien
+    amdt = {"uid": "A1", "texte": "PLFSS 2027", "document": uid, "numero": "690", "date": "2025-12-05", "sort": "Adopté",
+            "article_vise": None, "dispositif": "<p>" + "</p><p>".join(AMDT_690) + "</p>"}
+    amdt["rattachement"] = {i: {"methode": "code_cite", "preuves": p} for i, p in
+                            Q.impots_cites(Q.citations(Q.texte_brut(amdt["dispositif"]))).items()}
+    assert "csg" in amdt["rattachement"]
+    scr = [_scrutin(4663, article="42"), _scrutin(4500, article="6"),
+           _scrutin(8999, texte="PLFSS 2027", amendement_numero="690")]
+    retenus, ecartes, retraits = Q.retenir_scrutins(
+        scr, {"PLFSS 2026": ["PRJLANR5L17B0325", uid], "PLFSS 2027": [uid]}, textes, ratt, {("PLFSS 2027", "690"): [amdt]})
+    assert [(s["numero"], s["impots"]) for s in retenus] == [(4500, ["csg"])]
+    assert [e["numero"] for e in ecartes] == [4663, 8999] and all(e["motif"] for e in ecartes)
+    assert [(r["numero"], r["impot"]) for r in retraits] == [(4663, "csg"), (8999, "csg")]
+    assert "scrutin" not in amdt          # l'amendement d'un scrutin écarté n'est pas rattaché à un scrutin publié
 
 
 def test_journal_archives_note_empreinte_taille_et_date(tmp_path, monkeypatch):

@@ -178,8 +178,11 @@ METHODE = (
     "officiel de l'article, dans le projet de loi déposé, nomme l'impôt, ou, pour un amendement, s'il porte sur un "
     "article dont toutes les dispositions relèvent de cet impôt (article visé). Les alinéas de gage (« à due "
     "concurrence ») et le texte inséré entre guillemets ne comptent pas ; un article qui porte sur la destination du "
-    "produit (affectation, fraction, compensation) n'est pas relié. Un article dont le texte n'a pas été retrouvé "
-    "n'est pas relié : rien n'est attribué par déduction.")
+    "produit (affectation, fraction, compensation) n'est pas relié. Un vote n'est présenté comme un vote sur un "
+    "impôt que si le texte voté porte d'abord sur lui : au moins une de ses dispositions de code est modifiée (un "
+    "simple renvoi ou la coordination d'une référence ne compte pas) et elles forment au moins le tiers des "
+    "dispositions de code que le texte modifie, sauf si l'intitulé officiel de l'article nomme l'impôt. Un article "
+    "dont le texte n'a pas été retrouvé n'est pas relié : rien n'est attribué par déduction.")
 AVERTISSEMENTS = [
     "Un vote sur un article n'est pas un vote sur l'impôt entier : l'article ne modifie qu'une partie des règles de "
     "l'impôt, et d'autres dispositions du même article peuvent porter sur autre chose.",
@@ -267,14 +270,11 @@ def texte_brut(fragment_html: str) -> list[str]:
     return [l.strip() for l in s.split("\n") if l.strip()]
 
 
-def citations(alineas: list[str]) -> list[tuple[str, str]]:
-    """Articles de code cités par un dispositif : [(code, article)] dans l'ordre, sans doublon.
-
-    Citation explicite (« l'article 197 du code général des impôts »), ou article nu dans un bloc ouvert par « Le code
-    X est ainsi modifié » (le bloc se ferme à la section suivante : « II. – »). Les alinéas de gage sont ignorés."""
-    out: dict[tuple[str, str], None] = {}
+def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int]]:
+    """[(code, article, indice de l'alinéa)] dans l'ordre de lecture, une entrée par alinéa citant (voir `citations`)."""
+    out: list[tuple[str, str, int]] = []
     ctx = None
-    for l in alineas:
+    for k, l in enumerate(alineas):
         l = re.sub(r"[\u2010\u2011]", "-", l).replace("\u00a0", " ").replace("\u202f", " ")
         if SECTION.match(l):
             ctx = None
@@ -286,13 +286,13 @@ def citations(alineas: list[str]) -> list[tuple[str, str]]:
         for m in EXPLICITE.finditer(l):
             c = code_de(m.group(2))
             for a in _articles(m.group(1)):
-                out[(c, a)] = None
+                out.append((c, a, k))
             pris.append(m.span())
             dernier = c
         for m in MEME_CODE.finditer(l):
             if dernier:
                 for a in _articles(m.group(1) or m.group(2)):
-                    out[(dernier, a)] = None
+                    out.append((dernier, a, k))
             pris.append(m.span())
         m = CONTEXTE.search(l)
         if m:
@@ -302,8 +302,62 @@ def citations(alineas: list[str]) -> list[tuple[str, str]]:
                 if any(s <= m.start() < e for s, e in pris):
                     continue
                 for a in _articles(m.group(1)):
-                    out[(ctx, a)] = None
-    return list(out)
+                    out.append((ctx, a, k))
+    return out
+
+
+def citations(alineas: list[str]) -> list[tuple[str, str]]:
+    """Articles de code cités par un dispositif : [(code, article)] dans l'ordre, sans doublon.
+
+    Citation explicite (« l'article 197 du code général des impôts »), ou article nu dans un bloc ouvert par « Le code
+    X est ainsi modifié » (le bloc se ferme à la section suivante : « II. – »). Les alinéas de gage sont ignorés."""
+    return list(dict.fromkeys((c, a) for c, a, _ in _citations_par_alinea(alineas)))
+
+
+# Rôle d'un alinéa qui cite un article : il le MODIFIE (verbe de modification, ou en-tête de bloc terminé par « : »),
+# il n'en fait qu'une COORDINATION de référence (« la référence : « 73 E » est remplacée par la référence : « 73 F » »)
+# ou un simple RENVOI (« le présent article s'applique aux terrains définis à l'article 257 », « mentionné à l'article
+# L. 136-1 »). Seule la modification porte sur l'article cité (issue #6, scrutins 4663 et 8999).
+VERBE_MODIFICATION = re.compile(r"\b(?:modifi|compl[ée]t|abrog|r[ée]tabli|ins[ée]r|rempla|supprim|r[ée]dig|substitu|"
+                                r"port[ée]e?s?\s+à|relev[ée]|major[ée]|minor[ée]|abaiss|cr[ée]é)", re.I)
+COORDINATION = re.compile(r"\br[ée]f[ée]rences?\b[^.]*?\b(?:rempla|supprim|ins[ée]r|substitu|compl[ée]t)", re.I)
+
+
+def role_alinea(alinea: str) -> str:
+    """« modifie », « coordination » ou « renvoi » : ce que fait un alinéa des articles de code qu'il cite."""
+    l = re.sub(r"[\u2010\u2011]", "-", alinea).replace("\u00a0", " ").replace("\u202f", " ")
+    hors_guillemets = re.sub(r"«[^»]*»", " ", l)
+    sans_citation = hors_guillemets.replace("«", " ")
+    if COORDINATION.search(re.sub(r"«[^»]*»", "« »", l)):
+        return "coordination"
+    if VERBE_MODIFICATION.search(sans_citation) or hors_guillemets.rstrip().endswith(":"):
+        return "modifie"
+    return "renvoi"
+
+
+def citations_modifiees(alineas: list[str]) -> list[tuple[str, str]]:
+    """Articles de code que le dispositif MODIFIE (au sens de `role_alinea`), sans doublon : une citation de renvoi ou
+    de coordination de référence n'en fait pas partie. Un article à la fois modifié et simplement cité reste modifié."""
+    roles = [role_alinea(l) for l in alineas]
+    return list(dict.fromkeys((c, a) for c, a, k in _citations_par_alinea(alineas) if roles[k] == "modifie"))
+
+
+def objet_de_l_impot(impot: str, alineas: list[str]) -> tuple[bool, str]:
+    """Le texte voté porte-t-il PRINCIPALEMENT sur cet impôt ? (bool, motif).
+
+    Principal : au moins une disposition de code de l'impôt est modifiée (pas seulement citée en renvoi ni coordonnée),
+    et elles forment au moins le tiers des dispositions de code modifiées par le texte. Un alinéa accessoire dans un
+    article qui porte sur autre chose, ou une coordination de référence, ne fait pas du vote un vote sur l'impôt."""
+    bases = next(x["bases"] for x in IMPOTS if x["id"] == impot)
+    mod = citations_modifiees(alineas)
+    pert = [(c, a) for c, a in mod if any(f(c, a) for f in bases)]
+    if not pert:
+        cite = any(any(f(c, a) for f in bases) for c, a in citations(alineas))
+        return False, ("l'impôt n'apparaît que dans un renvoi ou une coordination de référence" if cite
+                       else "aucune disposition de code de cet impôt n'est modifiée")
+    if 3 * len(pert) < len(mod):
+        return False, f"disposition accessoire : {len(pert)} sur {len(mod)} dispositions de code modifiées"
+    return True, f"{len(pert)} sur {len(mod)} dispositions de code modifiées"
 
 
 def impots_cites(cits: list[tuple[str, str]]) -> dict[str, list[str]]:
@@ -315,6 +369,33 @@ def impots_cites(cits: list[tuple[str, str]]) -> dict[str, list[str]]:
                 out.setdefault(imp["id"], []).append(f"article {a} du {CODES[c]}" if c != "CRDS" else
                                                      f"article {a} de l'{CODES[c]}")
     return out
+
+
+def impots_du_vote(cible: dict[str, dict], alineas: list[str], article: dict | None = None
+                   ) -> tuple[dict[str, dict], dict[str, str]]:
+    """Filtre un rattachement candidat : ne garde que les impôts dont le texte voté est l'objet principal.
+
+    `cible` : {impôt: rattachement} candidat ; `alineas` : alinéas du texte voté (article, ou dispositif de
+    l'amendement) ; `article` : pour un amendement rattaché par l'article qu'il vise, {"alineas", "rattachement"} de
+    cet article. Un intitulé officiel qui nomme l'impôt suffit (c'est l'objet déclaré de l'article) ; sinon voir
+    `objet_de_l_impot`. Renvoie (retenus, {impôt écarté: motif})."""
+    gardes, refus = {}, {}
+    for i, r in cible.items():
+        if r["methode"] == "article_vise":
+            ra = (article or {}).get("rattachement", {}).get(i, {})
+            if "intitule" in ra.get("methode", ""):
+                ok, motif = True, "intitulé officiel de l'article visé"
+            else:
+                ok, motif = objet_de_l_impot(i, (article or {}).get("alineas", []))
+        elif "intitule" in r["methode"]:
+            ok, motif = True, "intitulé officiel"
+        else:
+            ok, motif = objet_de_l_impot(i, alineas)
+        if ok:
+            gardes[i] = r
+        else:
+            refus[i] = motif
+    return gardes, refus
 
 
 EXCLUS_INTITULE = re.compile(r"fonds de compensation|fractions?\b|affect[ée]e?s?\b|affectation|r[ée]partition|"
@@ -396,33 +477,11 @@ def articles_du_texte(page_html: str) -> dict[str, dict]:
 
 # --- Lecture des sources de l'Assemblée -------------------------------------------------------------------------------
 
-TITRE_TEXTE = re.compile(r"^Projet de loi de (finances|financement de la s[ée]curit[ée] sociale)(?: (de fin de gestion|"
-                         r"rectificative))? pour (\d{4})$", re.I)
-
-
 def _normal(texte) -> str:
     """Minuscules, sans accents, apostrophes droites, espaces simples : une seule graphie à comparer."""
     t = unicodedata.normalize("NFKD", str(texte or ""))
     t = "".join(c for c in t if not unicodedata.combining(c)).lower().replace("’", "'").replace("`", "'")
     return re.sub(r"\s+", " ", t).strip()
-
-
-def cle_texte(nature: str, variante: str | None, annee: str | int) -> str:
-    """Clé du texte (« PLF 2026 », « PLFSS 2026 »…). Une nature ou une variante inconnue lève ValueError : rien n'est
-    jamais rangé par défaut dans « PLF » (défaut d'origine, issue #6 : le titre d'un scrutin porte « de financement »,
-    avec « de », et tombait dans « PLF »)."""
-    n = re.sub(r"^(?:de|du|d')\s*", "", _normal(nature))
-    v = _normal(variante)
-    if n == "financement" or n.startswith("financement de la securite sociale"):
-        if v and v not in ("rectificative", "de fin de gestion"):
-            raise ValueError(f"variante inconnue : {variante!r}")
-        return f"PLFSS {annee}" if not v else f"PLFRSS {annee}"
-    if n == "finances":
-        if not v:
-            return f"PLF {annee}"
-        if v in ("rectificative", "de fin de gestion"):
-            return f"{'PLFG' if 'fin' in v else 'PLFR'} {annee}"
-    raise ValueError(f"nature de texte inconnue : {nature!r} {variante or ''}".strip())
 
 
 # Lois financières reconnues dans un libellé (forme normalisée). Plus spécifique d'abord ; un libellé qui en nomme
@@ -440,12 +499,26 @@ SEMBLE_FINANCIER = re.compile(r"\bprojet de loi\b[^()]*?(?:\bfinances\b|\bfinanc
                               r"comptes|resultats de la gestion|securite sociale)")
 
 
-def classer_texte(titre: str | None) -> str | None:
+def classer_texte(titre: str | None, exact: bool = False) -> str | None:
     """Clé du texte financier nommé dans le libellé d'un scrutin ou d'un texte, ou None s'il n'en nomme pas
-    exactement un (on n'attribue pas un vote à un texte par approximation)."""
+    exactement un (on n'attribue pas un vote à un texte par approximation).
+
+    Le texte visé est le PREMIER « projet de loi » du libellé : un libellé dont le premier projet n'est pas une loi
+    financière reconnue (« projet de loi relatif à … », puis une mention d'un PLF plus loin) n'est pas classé d'après la
+    seconde mention. `exact` : le libellé tout entier doit être le titre d'un projet de loi financière (dossier
+    législatif, texte du Sénat), sans rien avant ni après."""
     n = _normal(titre)
-    cles = {f"{k} {m.group(1)}" for k, r in _LOIS_RE for m in r.finditer(n)}
-    return cles.pop() if len(cles) == 1 else None
+    if exact:
+        cles = {f"{k} {m.group(1)}" for k, r in _LOIS_RE for m in [r.fullmatch(n)] if m}
+        return cles.pop() if len(cles) == 1 else None
+    cles: dict[str, int] = {}
+    for k, r in _LOIS_RE:
+        for m in r.finditer(n):
+            cles.setdefault(f"{k} {m.group(1)}", m.start())
+    premier = n.find("projet de loi")
+    if len(cles) != 1 or premier < 0 or next(iter(cles.values())) != premier:
+        return None
+    return next(iter(cles))
 
 
 LIBELLE_TEXTE = {"PLF": "projet de loi de finances pour {a}", "PLFSS": "projet de loi de financement de la sécurité "
@@ -467,9 +540,9 @@ def dossiers() -> dict[str, str]:
             if "dossierParlementaire" not in n:
                 continue
             d = json.loads(z.read(n))["dossierParlementaire"]
-            m = TITRE_TEXTE.match(D.propre(d["titreDossier"]["titre"]))
-            if m:
-                out[d["uid"]] = cle_texte(m.group(1), m.group(2), m.group(3))
+            cle = classer_texte(D.propre(d["titreDossier"]["titre"]), exact=True)
+            if cle:
+                out[d["uid"]] = cle
     return out
 
 
@@ -679,6 +752,18 @@ def lire_scrutins() -> tuple[list[dict], list[dict]]:
 # --- Sénat (Ameli) ----------------------------------------------------------------------------------------------------
 
 
+def texte_senat_retenu(intitule: str | None) -> str | None:
+    """Clé du texte d'un intitulé du Sénat si c'est une loi financière de la période (PLF 2025 et suivants, fin de
+    gestion ou rectificative 2024 et suivantes), classée comme à l'Assemblée (`classer_texte`, intitulé exact)."""
+    cle = classer_texte(intitule, exact=True)
+    if not cle:
+        return None
+    nature, an = cle.split()
+    if int(an) < 2025 and not (nature in ("PLFG", "PLFR", "PLFRSS") and int(an) == 2024):
+        return None
+    return cle
+
+
 def amendements_senat() -> list[dict]:
     """Amendements adoptés en séance au Sénat sur les lois financières de la période (PLF 2025 et suivants, fin de
     gestion 2024 et suivantes, PLFSS 2025 et suivants). Auteur : premier signataire (nom, groupe)."""
@@ -695,14 +780,10 @@ def amendements_senat() -> list[dict]:
     com = {c["entid"]: D.propre(c["lib"]) for c in data["com_ameli"]}
     textes = {}
     for t in data["txt_ameli"]:
-        m = re.search(r"^Projet de loi de (finances|financement de la s[ée]curit[ée] sociale)(?: (de fin de gestion|"
-                      r"rectificative))? pour (\d{4})$", D.propre(t.get("int")), re.I)
-        if not m:
+        cle = texte_senat_retenu(D.propre(t.get("int")))
+        if not cle:
             continue
-        an = int(m.group(3))
-        if an < 2025 and not (m.group(2) and an == 2024):
-            continue
-        textes[t["id"]] = {"texte": cle_texte(m.group(1), m.group(2), m.group(3)), "num": t.get("num"),
+        textes[t["id"]] = {"texte": cle, "num": t.get("num"),
                            "session": (ses.get(t.get("sesinsid")) or {}).get("lil"),
                            "date": (t.get("datado") or t.get("datdep") or "")[:10] or None}
     auteurs = defaultdict(list)
@@ -733,6 +814,50 @@ def amendements_senat() -> list[dict]:
                     "cosignataires": max(len(aus) - 1, 0), "dispositif": a["dis"], "url": url,
                     "texte_ref": f"Sénat, texte n° {tx['num']} ({tx['session']})"})
     return out
+
+
+def retenir_scrutins(scr: list[dict], docs: dict, textes: dict, rattach_articles: dict, index_amdt: dict
+                     ) -> tuple[list[dict], list[dict], list[dict]]:
+    """Scrutins retenus : sur un article rattaché ou un amendement rattaché, pour les impôts dont le texte voté est
+    l'objet principal (`impots_du_vote`). Renvoie (retenus, écartés pour objet, rattachements scrutin-impôt retirés).
+    Complète chaque scrutin retenu de `impots` (triés) et, selon le cas, de `document` et `amendement`."""
+    retenus, ecartes_objet, retraits = [], [], []
+    for s in scr:
+        uid_docs = docs.get(s["texte"], [])
+        cible = alineas = article = None
+        if s["article"] is not None:
+            uid = next((u for u in uid_docs if s["lecture"] and lecture_de(uid_docs, u) == s["lecture"]), None)
+            if uid and (uid, s["article"]) in rattach_articles:
+                s["document"] = uid
+                cible = rattach_articles[(uid, s["article"])]
+                alineas = textes[uid]["articles"][s["article"]]["alineas"]
+        else:
+            cands = index_amdt.get((s["texte"], s["amendement_numero"]), [])
+            memes = [a for a in cands if a["date"] == s["date"]] or [
+                a for a in cands if s["lecture"] and lecture_de(uid_docs, a["document"]) == s["lecture"]]
+            if len(memes) == 1 and memes[0]["rattachement"]:
+                s["amendement"] = memes[0]
+                s["document"] = memes[0]["document"]
+                cible = memes[0]["rattachement"]
+                alineas = texte_brut(memes[0]["dispositif"])
+                vise = (memes[0]["document"], memes[0]["article_vise"])
+                if vise in rattach_articles:
+                    article = {"rattachement": rattach_articles[vise],
+                               "alineas": textes[vise[0]]["articles"][vise[1]]["alineas"]}
+        if not cible:
+            continue
+        gardes, refus = impots_du_vote(cible, alineas, article)
+        retraits += [{"numero": s["numero"], "impot": i, "motif": m} for i, m in sorted(refus.items())]
+        if gardes:
+            s["impots"] = sorted(gardes, key=[i["id"] for i in IMPOTS].index)
+            retenus.append(s)
+            if "amendement" in s:
+                s["amendement"]["scrutin"] = s["numero"]
+        else:
+            s.pop("amendement", None)
+            ecartes_objet.append({"numero": s["numero"], "date": s["date"], "objet": s["objet"],
+                                  "motif": "; ".join(f"{i} : {m}" for i, m in sorted(refus.items()))})
+    return retenus, ecartes_objet, retraits
 
 
 # --- Production -------------------------------------------------------------------------------------------------------
@@ -853,29 +978,13 @@ def produire(sortie: Path = SORTIE) -> dict:
     for a in amdts:
         index_amdt[(a["texte"], a["numero"])].append(a)
 
-    # 3. scrutins retenus : sur un article rattaché ou un amendement rattaché
-    retenus = []
-    for s in scr:
-        uid_docs = docs.get(s["texte"], [])
-        cible = None
-        if s["article"] is not None:
-            uid = next((u for u in uid_docs if s["lecture"] and lecture_de(uid_docs, u) == s["lecture"]), None)
-            if uid and (uid, s["article"]) in rattach_articles:
-                s["document"] = uid
-                cible = rattach_articles[(uid, s["article"])]
-        else:
-            cands = index_amdt.get((s["texte"], s["amendement_numero"]), [])
-            memes = [a for a in cands if a["date"] == s["date"]] or [
-                a for a in cands if s["lecture"] and lecture_de(uid_docs, a["document"]) == s["lecture"]]
-            if len(memes) == 1 and memes[0]["rattachement"]:
-                s["amendement"] = memes[0]
-                s["document"] = memes[0]["document"]
-                cible = memes[0]["rattachement"]
-                memes[0]["scrutin"] = s["numero"]
-        if cible:
-            s["impots"] = sorted(cible, key=[i["id"] for i in IMPOTS].index)
-            retenus.append(s)
-    print(f"  {len(retenus)} scrutins retenus", flush=True)
+    # 3. scrutins retenus : sur un article rattaché ou un amendement rattaché, dont l'impôt est l'objet principal
+    retenus, ecartes_objet, retraits = retenir_scrutins(scr, docs, textes, rattach_articles, index_amdt)
+    print(f"  {len(retenus)} scrutins retenus, {len(ecartes_objet)} écartés parce que l'impôt n'est pas l'objet "
+          f"principal du texte voté ({len(retraits)} rattachements scrutin-impôt retirés)", flush=True)
+    for e in ecartes_objet:
+        print(f"  écarté (objet) : scrutin {e['numero']} du {e['date']} ({e['motif']}) : {e['objet'][:140]}",
+              flush=True)
 
     # 4. amendements du Sénat adoptés, rattachés par code cité
     senat = amendements_senat()
@@ -916,7 +1025,7 @@ def produire(sortie: Path = SORTIE) -> dict:
                          "extrait": extrait(a["alineas"]),
                          "rattachement": r[iid],
                          "scrutins": [s["numero"] for s in retenus if s.get("document") == uid
-                                      and s["article"] == et]})
+                                      and s["article"] == et and iid in s["impots"]]})
         scs, votes = [], {}
         for s in sorted((s for s in retenus if iid in s["impots"]),
                         key=lambda s: (cle_tri_texte(s["texte"]), s["numero"])):
@@ -1047,7 +1156,15 @@ def produire(sortie: Path = SORTIE) -> dict:
                "Les cotisations sociales ne sont pas couvertes : leurs taux sont fixés par décret.",
                f"{len(ecartes)} scrutins dont le libellé parle d'une loi financière sans que le texte puisse être "
                "nommé sans doute (loi spéciale, approbation des comptes, fin de gestion sous une autre graphie) sont "
-               "écartés : un vote n'est jamais rangé sous un texte par approximation."],
+               "écartés : un vote n'est jamais rangé sous un texte par approximation.",
+               f"{len(ecartes_objet)} scrutins sur une loi financière sont écartés parce qu'aucun impôt couvert n'est "
+               f"l'objet principal du texte voté, et {len(retraits)} rattachements d'un scrutin à un impôt sont "
+               "retirés pour la même raison (l'impôt n'apparaît que dans un renvoi ou une coordination de référence, "
+               "ou dans une disposition accessoire d'un article qui porte sur autre chose). Un vote n'est présenté "
+               "comme un vote sur un impôt que si le texte voté porte d'abord sur lui.",
+               "Un sous-amendement n'est rattaché à un impôt que par son propre dispositif ou par l'article qu'il vise, "
+               "jamais par l'amendement qu'il modifie : s'il ne cite aucun article de code d'un impôt couvert, son vote "
+               "est absent (absence prudente : ni pour ni contre un rattachement)."],
            "recherche_publique": {"date": "2026-11-19", "trouvailles": [
                {"nom": "pipeline/decisions.py (ce dépôt)", "verdict": "réutilisable tel quel",
                 "detail": "lecteurs des zips de l'Assemblée et du dump Ameli"},
