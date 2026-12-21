@@ -246,6 +246,12 @@
               }
             }
           },
+          "en_partie": {
+            "description": "Optionnel : passage du texte voté qui modifie cet impôt, présent seulement quand le texte modifie aussi d'autres dispositions de code (le vote touche l'impôt en partie). Absent : l'impôt est l'objet du texte, ou son intitulé officiel le nomme.",
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 450
+          },
           "resultat": {
             "type": "string"
           },

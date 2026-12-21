@@ -74,6 +74,14 @@
               "type": "string"
             }
           },
+          "impots_en_partie": {
+            "description": "Optionnel : parmi `impots`, ceux que le texte voté ne touche qu'en partie (le passage est dans impot_<id>.json, champ `en_partie`).",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
           "resultat": {
             "type": "string"
           },

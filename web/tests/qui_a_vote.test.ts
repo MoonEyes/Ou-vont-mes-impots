@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { ROUTES } from '../src/main'
 import { afficher } from '../src/routeur'
 import { viderCache } from '../src/donnees'
-import { NOM_ABSENT, POSITIONS, rendreNominatif, SANS_POSITION, texteEnClair, type Impot, type Index } from '../src/ecrans/qui_a_vote'
+import { NOM_ABSENT, POSITIONS, rendreDepute, rendreNominatif, SANS_POSITION, texteEnClair, type Impot, type Index } from '../src/ecrans/qui_a_vote'
 import { choisirValeur, monterPage } from './aide-dom'
 import { valeurChoix } from '../src/composants/choix'
 
@@ -28,6 +28,18 @@ function servir() {
     const f = [join(PRIVE, chemin), join(FIXTURES, chemin)].find((c) => existsSync(c))
     if (!f) return new Response('introuvable', { status: 404 })
     return new Response(readFileSync(f, 'utf8'), { status: 200, headers: { 'content-type': 'application/json' } })
+  })
+}
+
+/** Sert les mêmes fichiers, après transformation éventuelle du JSON (ex. un scrutin porte `en_partie`). */
+function servirAvec(transformer: Record<string, (d: any) => unknown>) {
+  vi.stubGlobal('fetch', async (url: string) => {
+    const chemin = String(url).split('?')[0]
+    const f = [join(PRIVE, chemin), join(FIXTURES, chemin)].find((c) => existsSync(c))
+    if (!f) return new Response('introuvable', { status: 404 })
+    const t = Object.entries(transformer).find(([fin]) => chemin.endsWith(fin))
+    const corps = t ? JSON.stringify(t[1](JSON.parse(readFileSync(f, 'utf8')))) : readFileSync(f, 'utf8')
+    return new Response(corps, { status: 200, headers: { 'content-type': 'application/json' } })
   })
 }
 
@@ -59,6 +71,7 @@ function lexiqueNeutre(ou: string, racine: Element = main) {
   let x = (racine.textContent ?? '').replace(/\s+/g, ' ').replace(/[\w./:-]*\/[\w./-]+/g, ' ')
   // les extraits de textes officiels (articles, amendements) sont cités tels quels : hors du contrôle du lexique
   for (const d of racine.querySelectorAll('details:not(.qav-scrutin):not(.carte) > p')) x = x.split(norm(d.textContent ?? '')).join(' ')
+  for (const d of racine.querySelectorAll('q[data-passage]')) x = x.split(norm(d.textContent ?? '')).join(' ')
   for (const e of LEXIQUE.exceptions) x = x.split(e).join(' ')
   for (const r of LEXIQUE.regles) expect(x, `${ou} : ${r.raison}`).not.toMatch(borne(r.termes.join('|')))
   expect(racine.textContent, ou).not.toContain('—')
@@ -69,7 +82,7 @@ const PERSONNEL = /né le|née le|date de naissance|adresse|profession|patrimoin
  * n'est pas publié (elle cite « date de naissance », « adresse »…). */
 function texteRedige(racine: Element = main): string {
   const c = racine.cloneNode(true) as Element
-  for (const x of c.querySelectorAll('td, h4, h5, a, details:not(.qav-scrutin) > p, li > strong, li > p:first-child, ul > li')) x.remove()
+  for (const x of c.querySelectorAll('td, h4, h5, a, q[data-passage], details:not(.qav-scrutin) > p, li > strong, li > p:first-child, ul > li')) x.remove()
   // pied de page commun (« Signaler une erreur ») : « l’adresse de cette page » n’est pas une donnée personnelle
   return norm(c.textContent ?? '').split(norm(idx.regle_personnes)).join(' ').split('l’adresse de cette page').join(' ')
 }
@@ -200,6 +213,48 @@ describe('/decisions/qui-a-vote', () => {
     expect(texteRedige(zone)).not.toMatch(PERSONNEL)
     expect(texteRedige(zone)).not.toMatch(QUALIFICATIFS)
     lexiqueNeutre('ton député', zone)
+  })
+
+  it('un vote qui ne touche l’impôt qu’en partie le dit en toutes lettres, avec le passage, sans rien changer aux autres', async () => {
+    // Passage réel du scrutin 8740 (amendement 2247 de Mme Rixain, PLF 2027), publié dans `en_partie`.
+    const passage = '2° À la première phrase du quatrième alinéa du I de l’article 194, après la référence : « 4 », sont insérés les mots : « ou du deuxième alinéa du 5 ».'
+    const cible = ir.scrutins[0].numero
+    servirAvec({ 'impot_impot_revenu.json': (d) => ({ ...d, scrutins: d.scrutins.map((x: { numero: number }) => (x.numero === cible ? { ...x, en_partie: passage } : x)) }) })
+    await ecran(`#${CHEMIN}?impot=impot_revenu`)
+    await attendre(() => !!main.querySelector('details.qav-scrutin'))
+    const details = Array.from(main.querySelectorAll<HTMLElement>('details.qav-scrutin'))
+    const [avec, sans] = [details.find((d) => d.dataset.scrutin === String(cible))!, details.find((d) => d.dataset.scrutin !== String(cible))!]
+    // mention courte dans le résumé (visible sans ouvrir), mention et passage dans le détail, en texte et non par la couleur
+    expect(avec.querySelector('summary')!.textContent).toContain('touche cet impôt en partie')
+    const mention = avec.querySelector<HTMLElement>('[data-en-partie]')!
+    expect(norm(mention.textContent ?? '')).toContain('Touche cet impôt en partie')
+    expect(avec.querySelector('q[data-passage]')!.textContent).toBe(passage)
+    expect(avec.querySelector('[style*="color"]')).toBeNull()
+    // aucun changement pour les scrutins sans le champ : ni résumé, ni mention
+    expect(sans.querySelector('summary')!.textContent).not.toContain('en partie')
+    expect(sans.querySelector('[data-en-partie]')).toBeNull()
+    // le texte du passage vient du champ et n'est jamais interprété comme du HTML
+    servirAvec({ 'impot_impot_revenu.json': (d) => ({ ...d, scrutins: d.scrutins.map((x: object, i: number) => (i === 0 ? { ...x, en_partie: '<img src=x onerror=alert(1)> « a »' } : x)) }) })
+    await ecran(`#${CHEMIN}?impot=impot_revenu`)
+    await attendre(() => !!main.querySelector('q[data-passage]'))
+    expect(main.querySelector('q[data-passage] img')).toBeNull()
+    expect(main.querySelector('q[data-passage]')!.textContent).toBe('<img src=x onerror=alert(1)> « a »')
+    lexiqueNeutre('impôt en partie')
+    servir()
+  })
+
+  it('« Ton député » : l’impôt touché en partie est marqué « (en partie) » dans le tableau, les autres lignes sont inchangées', () => {
+    const base = { date: '2026-10-15', texte: 'PLF 2027', lecture: 'première lecture', resultat: 'adopté', url: 'https://www.assemblee-nationale.fr/dyn/17/scrutins/1' }
+    const lignes = [
+      { ...base, numero: 1, objet: 'l’amendement n° 1', impots: ['impot_revenu', 'csg'], impots_en_partie: ['csg'] },
+      { ...base, numero: 2, objet: 'l’article 2', impots: ['tva'] },
+    ]
+    const impots = new Map([['impot_revenu', 'Impôt sur le revenu'], ['csg', 'Contribution sociale généralisée (CSG)'], ['tva', 'Taxe sur la valeur ajoutée (TVA)']])
+    const html = rendreDepute({ depute: 'PA1', nom: 'Alice Martin', debut: '2024-07-08', fin: null, votes: [[1, 'pour', 0, 'Groupe A', null], [2, 'contre', 0, 'Groupe A', null]] }, lignes, impots)
+    const d = document.createElement('div')
+    d.innerHTML = html
+    const cellules = Array.from(d.querySelectorAll('tbody tr')).map((tr) => tr.children[2].textContent)
+    expect(cellules).toEqual(['Impôt sur le revenu, Contribution sociale généralisée (CSG) (en partie)', 'Taxe sur la valeur ajoutée (TVA)'])
   })
 
   it('lien venu de la recherche du site : ?dep=44&circo=1 ouvre la circonscription ; paramètres inconnus ignorés', async () => {
