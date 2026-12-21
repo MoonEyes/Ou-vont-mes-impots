@@ -71,8 +71,8 @@ def _git(*args: str, entree: bytes | None = None) -> bytes:
     return subprocess.run(["git", *args], cwd=ROOT, input=entree, capture_output=True, check=True).stdout
 
 
-def comptes_reference(base: str) -> dict[str, int]:
-    """Lignes par axe dans la révision `base` (git cat-file --batch, sans extraire l'arbre)."""
+def fichiers_reference(base: str) -> dict[str, int]:
+    """Lignes par fichier dans la révision `base` (git cat-file --batch, sans extraire l'arbre)."""
     lignes = _git("ls-tree", "-r", "-z", base, "--", *DOSSIERS).split(b"\0")
     objets = []
     for l in lignes:
@@ -83,28 +83,51 @@ def comptes_reference(base: str) -> dict[str, int]:
             objets.append((chemin.decode(), meta.split()[2].decode()))
     objets = [(c, o) for c, o in objets if c not in IGNORES and c.endswith((".json", ".csv", ".tsv"))]
     sortie = _git("cat-file", "--batch", entree="\n".join(o for _, o in objets).encode() + b"\n")
-    comptes: dict[str, int] = {}
+    fichiers: dict[str, int] = {}
     pos = 0
     for c, _ in objets:
         fin_entete = sortie.index(b"\n", pos)
         taille = int(sortie[pos:fin_entete].split()[2])
         contenu = sortie[fin_entete + 1:fin_entete + 1 + taille]
         pos = fin_entete + 1 + taille + 1
-        comptes[axe(c)] = comptes.get(axe(c), 0) + compter(contenu, c)
-    return comptes
+        fichiers[c] = compter(contenu, c)
+    return fichiers
 
 
-def comptes_courants() -> dict[str, int]:
-    comptes: dict[str, int] = {}
+def fichiers_courants() -> dict[str, int]:
+    fichiers: dict[str, int] = {}
     for d in DOSSIERS:
         base = ROOT / d
         if not base.exists():
             continue
         for f in base.rglob("*"):
-            c = str(f.relative_to(ROOT))
+            c = f.relative_to(ROOT).as_posix()
             if f.is_file() and c not in IGNORES and f.suffix in (".json", ".csv", ".tsv") and "_restreint" not in f.parts:
-                comptes[axe(c)] = comptes.get(axe(c), 0) + compter(f.read_bytes(), c)
+                fichiers[c] = compter(f.read_bytes(), c)
+    return fichiers
+
+
+def par_axe(fichiers: dict[str, int]) -> dict[str, int]:
+    comptes: dict[str, int] = {}
+    for c, n in fichiers.items():
+        comptes[axe(c)] = comptes.get(axe(c), 0) + n
     return comptes
+
+
+def comptes_reference(base: str) -> dict[str, int]:
+    """Lignes par axe dans la révision `base`."""
+    return par_axe(fichiers_reference(base))
+
+
+def comptes_courants() -> dict[str, int]:
+    return par_axe(fichiers_courants())
+
+
+def detail_pertes(a: str, avant: dict[str, int], apres: dict[str, int], n: int = 5) -> list[str]:
+    """Les `n` fichiers de l'axe `a` qui perdent le plus de lignes (diagnostic : ne change aucun verdict)."""
+    pertes = sorted(((avant[c] - apres.get(c, 0), c) for c in avant if axe(c) == a and avant[c] > apres.get(c, 0)),
+                    key=lambda t: (-t[0], t[1]))
+    return [f"{c} : {avant[c]} -> {apres.get(c, 0)} (-{p})" for p, c in pertes[:n]]
 
 
 def autorisations(aujourdhui: date | None = None) -> dict[str, dict]:
@@ -142,11 +165,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--base", default="HEAD", help="révision de référence (défaut : HEAD, la version publiée)")
     a = ap.parse_args(argv)
-    refus, admises = controler(comptes_reference(a.base), comptes_courants(), autorisations())
+    f_avant, f_apres = fichiers_reference(a.base), fichiers_courants()
+    refus, admises = controler(par_axe(f_avant), par_axe(f_apres), autorisations())
     for l in admises:
         print(f"perte admise : {l}")
     for l in refus:
         print(f"::error::perte de lignes refusée : {l}")
+        for d in detail_pertes(l.split(" : ", 1)[0], f_avant, f_apres):
+            print(f"    plus forte perte : {d}")
     if refus:
         print(f"{len(refus)} axe(s) perdent des lignes sans motif compté : publication refusée "
               f"(ajouter le motif et le nombre dans {AUTORISATIONS.relative_to(ROOT)} si la perte est voulue)")

@@ -944,11 +944,26 @@ def rss_rattachees(rss: list[dict], programmes: dict) -> list[dict]:
     return out
 
 
-def bloc_evaluations(p: str, meta: dict, neb: list[dict], rss: list[dict], verifs: dict) -> dict:
+def bloc_evaluations(p: str, meta: dict, neb: list[dict], rss: list[dict], verifs: dict, publie: dict | None = None,
+                     rss_absent: bool = False) -> dict:
+    """Liens d'évaluation de la Cour des comptes d'un programme.
+
+    Un lien n'est publié que vérifié (statut 200, PDF pour une note). Un échec explicite (404, pas un PDF) le retire.
+    Une vérification qui n'a pas pu se faire (statut absent ou nul : ccomptes.fr injoignable, collecte tuée avant la
+    fin) ne retire rien : le lien déjà publié (`publie`, le bloc du passage précédent) est repris, de même que celui
+    d'une année dont la page « Le budget de l'État en <année> » n'est pas dans le cache, ou d'une publication quand
+    le flux RSS est absent. Sinon un passage sans accès à ccomptes.fr vidait ces listes (run du 21/12/2026)."""
+    publies = {x["url"]: x for x in (publie or {}).get("liens", []) if x.get("url")}
     liens, non_verifies = [], 0
     for n in neb:
         if norm(sans_annee(n["titre"])) == norm(meta["mission"]):
             v = verifs.get(n["url"], {})
+            if v.get("statut") is None:
+                if n["url"] in publies:
+                    liens.append(publies[n["url"]])
+                else:
+                    non_verifies += 1
+                continue
             if v.get("statut") != 200 or not v.get("pdf"):
                 non_verifies += 1
                 continue
@@ -962,18 +977,61 @@ def bloc_evaluations(p: str, meta: dict, neb: list[dict], rss: list[dict], verif
         if r.get("programme") != p:
             continue
         v = verifs.get(r["url"], {})
+        if v.get("statut") is None:
+            if r["url"] in publies:
+                liens.append(publies[r["url"]])
+            else:
+                non_verifies += 1
+            continue
         if v.get("statut") != 200:
             non_verifies += 1
             continue
         liens.append({"type": "publication", "titre": r["titre"], "url": r["url"],
                       "rattachement": "titre contenant le nom exact du programme ou de la mission",
                       "verifie": True, "verifie_le": v["verifie_le"], "statut_http": 200})
+    deja = {x["url"] for x in liens}
+    annees_neb = {n["annee"] for n in neb}
+    for u, l in publies.items():
+        if u in deja or verifs.get(u, {}).get("statut") not in (None, 200):
+            continue   # déjà repris, ou échec explicite de la vérification
+        if l.get("type") == "publication":
+            garde = rss_absent
+        else:
+            garde = l.get("annee_execution") not in annees_neb
+        if garde:
+            liens.append(l)
     liens.sort(key=lambda x: -(x.get("annee_execution") or 0))
     return {"liens": liens, "source": f"{CC} (pages « Le budget de l'État en <année> », flux {CC}/fr/rss/publications)",
             "liens_ecartes_non_verifies": non_verifies,
             "note": None if liens else (
                 f"Aucune publication de la Cour des comptes rattachable de façon fiable à la mission « {meta['mission']} »"
                 " ou au programme (titre contenant le nom exact) : champ vide.")}
+
+
+def evaluations_publiees() -> tuple[dict[str, dict], dict | None]:
+    """Blocs `evaluations` du passage précédent (site/data/realisations/<programme>.json) et de l'index."""
+    par_prog, index = {}, None
+    for f in SORTIE.glob("*.json"):
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if f.stem == "index":
+            index = doc.get("evaluations")
+        elif isinstance(doc.get("evaluations"), dict):
+            par_prog[f.stem] = doc["evaluations"]
+    return par_prog, index
+
+
+def index_evaluations(neb: list[dict], verifs: dict, publie: dict | None = None) -> dict:
+    """Bloc `evaluations` de l'index : repris tel que publié si aucune note n'a été collectée ; le nombre de liens
+    vérifiés est repris si aucune vérification n'a abouti."""
+    if not neb and publie:
+        return dict(publie)
+    ok = sum(1 for v in verifs.values() if v.get("statut") == 200)
+    if not ok and publie:
+        ok = publie.get("liens_verifies", 0)
+    return {"notes_execution_trouvees": len(neb), "annees": sorted({n["annee"] for n in neb}), "liens_verifies": ok}
 
 
 # --- Production -----------------------------------------------------------------------------------------------------
@@ -999,8 +1057,10 @@ def produire() -> dict:
     f2030p = SITE / "beneficiaires" / "france2030.json"
     f2030 = json.loads(f2030p.read_text(encoding="utf-8")) if f2030p.exists() else None
     neb = notes_execution()
-    rss = rss_rattachees(publications_rss(), meta)
+    rss_brut = publications_rss()
+    rss = rss_rattachees(rss_brut, meta)
     verifs = charger_verifications()
+    ev_publiees, ev_index_publie = evaluations_publiees()
 
     SORTIE.mkdir(parents=True, exist_ok=True)
     for f in SORTIE.glob("*.json"):
@@ -1027,7 +1087,7 @@ def produire() -> dict:
                                "sens_souhaite": i["sens_souhaite"]["valeur"],
                                "methode": i["sens_souhaite"]["methode"]})
         real = bloc_realisations(p, f2030)
-        ev = bloc_evaluations(p, meta[p], neb, rss, verifs)
+        ev = bloc_evaluations(p, meta[p], neb, rss, verifs, ev_publiees.get(p), rss_absent=not rss_brut)
         obj = {
             "millesime": "Exécution 2010-2025 selon disponibilité (voir chaque année) ; performance : RAP et PAP 2015 à 2025",
             "source": " ; ".join(sorted({PLRG[a]["source"] for a in plrg} | {PERF_SRC[k] for k, *_ in PERF})),
@@ -1073,9 +1133,7 @@ def produire() -> dict:
         "reculs_les_plus_marques": reculs[:20],
         "reculs_criteres": "Indicateurs en %, valeurs entre 0 et 100, hors indicateurs de contexte, dernière valeur 2024 "
                            "ou 2025, sens souhaité publié (colonne evolution du RAP 2025), classés par baisse en points.",
-        "evaluations": {"notes_execution_trouvees": len(neb),
-                        "annees": sorted({n["annee"] for n in neb}),
-                        "liens_verifies": sum(1 for v in verifs.values() if v.get("statut") == 200)},
+        "evaluations": index_evaluations(neb, verifs, ev_index_publie),
     }
     dump(SORTIE / "index.json", index)
     return index["couverture"]

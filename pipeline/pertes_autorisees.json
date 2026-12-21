@@ -1,4 +1,11 @@
 {
  "note": "Pertes de lignes admises par axe pour le prochain passage (pipeline/garde_lignes.py). Une entrée : axe, lignes_max, motif en clair, jusqu_au (AAAA-MM-JJ). Vide par défaut.",
- "pertes": []
+ "pertes": [
+  {
+   "axe": "dette",
+   "lignes_max": 9,
+   "motif": "Eurostat a révisé gov_10dd_ggd le 2026-11-18 : les 9 écarts Eurostat/BCE de dette/detenteurs.json (8 par détenteur 2023-2025, 1 total détenteurs/encours 2025, seuil 0,5 Md) n'existent plus, les deux sources s'alignent (recalcul des fonctions detenteurs() et ecart_detenteurs_encours() sur les sources du 2026-12-21 : 0 écart, encours.json inchangé à 10 écarts). Refs #3",
+   "jusqu_au": "2026-12-28"
+  }
+ ]
 }
