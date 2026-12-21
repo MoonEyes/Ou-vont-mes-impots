@@ -1,4 +1,30 @@
 {
- "note": "Pertes de lignes admises par axe pour le prochain passage (pipeline/garde_lignes.py). Une entrée : axe, lignes_max, motif en clair, jusqu_au (AAAA-MM-JJ). Vide par défaut.",
- "pertes": []
+ "note": "Pertes de lignes admises pour le prochain passage (pipeline/garde_lignes.py). `pertes` : ancien format, jusqu'à N lignes sur tout un axe (axe, lignes_max, motif, jusqu_au), vide par défaut. `exceptions_exactes` : fichiers nommés, nombre de lignes perdues EXACT par fichier, tout ou rien, aucune perte ailleurs dans l'axe (axe, motif, preuve, jusqu_au inclus, fichiers).",
+ "pertes": [],
+ "exceptions_exactes": [
+  {
+   "axe": "dette",
+   "motif": "Eurostat a révisé gov_10dd_ggd le 18/11/2026 : les 9 écarts Eurostat/BCE de detenteurs.json n'existent plus (recalcul du 21/12 : 0 écart contre 9 publiés, encours.json inchangé à 10)",
+   "preuve": "issue #3, décision de Benjamin du 21/12/2026 : https://github.com/MoonEyes/Ou-vont-mes-impots/issues/3#issuecomment-7924944365 ; recalcul : PR #5, https://github.com/MoonEyes/Ou-vont-mes-impots/issues/3#issuecomment-7923884632",
+   "jusqu_au": "2026-12-28",
+   "fichiers": {"site/data/dette/detenteurs.json": 9}
+  },
+  {
+   "axe": "prestations",
+   "motif": "la source CNAF est plus complète : le code 99 a ses 12 mois en 2021, 6 entrées quittent codes_mois_manquants (90 vers 84)",
+   "preuve": "issue #3, décision de Benjamin du 21/12/2026 : https://github.com/MoonEyes/Ou-vont-mes-impots/issues/3#issuecomment-7924944365 ; enquête : https://github.com/MoonEyes/Ou-vont-mes-impots/issues/3#issuecomment-7924815860",
+   "jusqu_au": "2026-12-28",
+   "fichiers": {"site/data/prestations/index.json": 6}
+  },
+  {
+   "axe": "subventions",
+   "motif": "règle changée par 4ea11658 (19/11, option B) sans régénérer les données : le top 50 et les listes noms_usage de deux fichiers changent, aucun montant perdu (rejeu avec l'ancien code : 1783)",
+   "preuve": "issue #3, décision de Benjamin du 21/12/2026 : https://github.com/MoonEyes/Ou-vont-mes-impots/issues/3#issuecomment-7924944365 ; enquête : https://github.com/MoonEyes/Ou-vont-mes-impots/issues/3#issuecomment-7924815860",
+   "jusqu_au": "2026-12-28",
+   "fichiers": {
+    "site/data/subventions/attribuants/subv_culture_adsv.json": 11,
+    "site/data/subventions/attribuants/subv_culture_festivals_p131.json": 1
+   }
+  }
+ ]
 }

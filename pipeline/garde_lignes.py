@@ -12,8 +12,22 @@ Une perte n'est admise que si pipeline/pertes_autorisees.json la couvre :
     {"pertes": [{"axe": "local", "lignes_max": 1200, "motif": "...", "jusqu_au": "2026-12-31"}]}
 
 `lignes_max` est le nombre de lignes que l'axe peut perdre à ce passage, `motif` le dit en clair (source qui retire
-des données, correction d'un doublon...) ; une autorisation périmée (`jusqu_au` passé) ne compte plus. Bibliothèque
-standard seulement.
+des données, correction d'un doublon...) ; une autorisation périmée (`jusqu_au` passé) ne compte plus.
+
+Format étroit, « exception exacte » (clé `exceptions_exactes`, issue #3) : des fichiers nommés, chacun avec le nombre
+de lignes perdues EXACT (égalité, pas un maximum) :
+
+    {"exceptions_exactes": [{"axe": "dette", "motif": "...", "preuve": "...", "jusqu_au": "2026-12-28",
+                             "fichiers": {"site/data/dette/detenteurs.json": 9}}]}
+
+Pour un axe couvert par une exception valide, le contrôle se fait fichier par fichier et remplace celui de l'axe :
+- chaque fichier nommé existe avant et après ;
+- tous perdent exactement leur nombre (« tout ou rien ») ; si aucun ne perd rien, l'exception est dormante (les
+  données publiées ont déjà les valeurs basses : rien à admettre, rien à refuser) ; tout autre cas est refusé ;
+- aucun autre fichier de l'axe ne perd une ligne ou ne disparaît, même si une hausse ailleurs compense ;
+- `jusqu_au` est inclus, jugé à la date de Paris (la plus tardive des deux dates, UTC ou Paris : la plus stricte
+  pour la fin) ; une entrée incomplète, périmée ou incohérente ne vaut rien et un avertissement l'annonce.
+Un axe sans exception valide garde exactement le contrôle général ci-dessus. Bibliothèque standard seulement.
 """
 from __future__ import annotations
 
@@ -23,7 +37,7 @@ import io
 import json
 import subprocess
 import sys
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -153,6 +167,101 @@ def autorisations(aujourdhui: date | None = None) -> dict[str, dict]:
     return sortie
 
 
+CHAMPS_EXACTS = {"axe", "motif", "preuve", "jusqu_au", "fichiers"}
+
+
+def maintenant() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def jour_exception(quand: datetime) -> date:
+    """Date retenue pour juger `jusqu_au` : celle de Paris (jamais antérieure à celle d'UTC). Sans base de fuseaux
+    horaires, repli sur UTC+2 (jamais plus tôt que Paris), donc une fin d'exception jamais allongée."""
+    if quand.tzinfo is None:
+        raise ValueError("heure sans fuseau")
+    try:
+        from zoneinfo import ZoneInfo
+        paris = quand.astimezone(ZoneInfo("Europe/Paris")).date()
+    except Exception:
+        paris = quand.astimezone(timezone(timedelta(hours=2))).date()
+    return max(paris, quand.astimezone(timezone.utc).date())
+
+
+def _exception_valide(e) -> tuple[dict | None, str]:
+    if not isinstance(e, dict):
+        return None, "entrée qui n'est pas un objet"
+    inconnus = set(e) - CHAMPS_EXACTS
+    if inconnus:
+        return None, f"champ(s) non admis {sorted(inconnus)} (aucun maximum ni seuil par axe)"
+    for k in ("axe", "motif", "preuve"):
+        if not isinstance(e.get(k), str) or not e[k].strip():
+            return None, f"« {k} » absent ou vide"
+    try:
+        fin = date.fromisoformat(e.get("jusqu_au"))
+    except (TypeError, ValueError):
+        return None, "« jusqu_au » absent ou pas une date AAAA-MM-JJ"
+    nom = e["axe"] if "/" in e["axe"] else f"site/data/{e['axe']}"
+    f = e.get("fichiers")
+    if not isinstance(f, dict) or not f:
+        return None, "« fichiers » absent ou vide"
+    for c, n in f.items():
+        if not c.startswith(nom + "/") or c.endswith("/"):
+            return None, f"« {c} » n'est pas un fichier de l'axe {nom}"
+        if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
+            return None, f"nombre de lignes de « {c} » : entier strictement positif attendu"
+    return {"axe": nom, "motif": e["motif"], "preuve": e["preuve"], "fin": fin, "fichiers": dict(f)}, ""
+
+
+def exceptions_exactes(doc: dict, quand: datetime | None = None) -> tuple[list[dict], list[str]]:
+    """(exceptions valides et non périmées, avertissements sur les entrées écartées pour défaut de forme).
+
+    Une exception périmée est écartée sans avertissement : elle a simplement cessé de valoir."""
+    jour = jour_exception(quand or maintenant())
+    valides, avertissements = [], []
+    for i, e in enumerate(doc.get("exceptions_exactes", [])):
+        v, erreur = _exception_valide(e)
+        if v is None:
+            avertissements.append(f"exception exacte n°{i + 1} ignorée : {erreur}")
+        elif jour <= v["fin"]:
+            valides.append(v)
+    return valides, avertissements
+
+
+def controler_exact(avant: dict[str, int], apres: dict[str, int],
+                    exceptions: list[dict]) -> tuple[list[str], list[str], set[str]]:
+    """(refus, pertes admises, axes jugés ici) : contrôle fichier par fichier des axes couverts par une exception
+    exacte. Les axes jugés ici ne passent plus par `controler`."""
+    refus, admises, axes = [], [], set()
+    for e in exceptions:
+        a = e["axe"]
+        axes.add(a)
+        nommes = e["fichiers"]
+        manque = [c for c in sorted(nommes) if c not in avant or c not in apres]
+        for c in manque:
+            refus.append(f"{a} : fichier {c} absent {'de la référence' if c not in avant else 'après le passage'} "
+                         f"(exception exacte : présence avant et après exigée)")
+        ailleurs = [(c, avant[c], apres.get(c, 0)) for c in sorted(avant)
+                    if axe(c) == a and c not in nommes and apres.get(c, 0) < avant[c]]
+        for c, av, ap in ailleurs:
+            qui = c if _nommable(c) else "[chemin restreint, non nommé]"
+            refus.append(f"{a} : {qui} perd {av - ap} ligne(s) ({av} -> {ap}) alors que l'exception ne nomme "
+                         f"que {', '.join(sorted(nommes))}")
+        if manque:
+            continue
+        pertes = {c: avant[c] - apres[c] for c in nommes}
+        if all(pertes[c] == n for c, n in nommes.items()):
+            detail = ", ".join(f"{c} : -{n}" for c, n in sorted(nommes.items()))
+            if not ailleurs:
+                admises.append(f"{a} : {detail}, admis (exception exacte jusqu'au {e['fin'].isoformat()}) : "
+                               f"{e['motif']} [preuve : {e['preuve']}]")
+        elif not all(p <= 0 for p in pertes.values()):
+            for c, n in sorted(nommes.items()):
+                if pertes[c] != n:
+                    refus.append(f"{a} : {c} {avant[c]} -> {apres[c]} (perte {pertes[c]}) ; l'exception exacte "
+                                 f"n'admet que -{n} sur chaque fichier nommé, tout écart est refusé")
+    return refus, admises, axes
+
+
 def controler(avant: dict[str, int], apres: dict[str, int], permis: dict[str, dict]) -> tuple[list[str], list[str]]:
     """(refus, pertes admises) ; une perte au-delà de lignes_max est refusée."""
     refus, admises = [], []
@@ -174,7 +283,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", default="HEAD", help="révision de référence (défaut : HEAD, la version publiée)")
     a = ap.parse_args(argv)
     f_avant, f_apres = fichiers_reference(a.base), fichiers_courants()
-    refus, admises = controler(par_axe(f_avant), par_axe(f_apres), autorisations())
+    doc = json.loads(AUTORISATIONS.read_text(encoding="utf-8")) if AUTORISATIONS.exists() else {}
+    exactes, avertissements = exceptions_exactes(doc, maintenant())
+    for w in avertissements:
+        print(f"::warning::{w}")
+    refus_e, admises_e, axes_e = controler_exact(f_avant, f_apres, exactes)
+    a_avant = {k: v for k, v in par_axe(f_avant).items() if k not in axes_e}
+    refus, admises = controler(a_avant, par_axe(f_apres), autorisations())
+    refus, admises = refus_e + refus, admises_e + admises
     for l in admises:
         print(f"perte admise : {l}")
     for l in refus:
