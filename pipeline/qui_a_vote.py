@@ -38,6 +38,7 @@ de la règle 2.11) ; rien d'autre n'est écrit sur lui.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import io
 import json
@@ -47,6 +48,7 @@ import time
 import unicodedata
 import zipfile
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -398,12 +400,52 @@ TITRE_TEXTE = re.compile(r"^Projet de loi de (finances|financement de la s[ée]c
                          r"rectificative))? pour (\d{4})$", re.I)
 
 
+def _normal(texte) -> str:
+    """Minuscules, sans accents, apostrophes droites, espaces simples : une seule graphie à comparer."""
+    t = unicodedata.normalize("NFKD", str(texte or ""))
+    t = "".join(c for c in t if not unicodedata.combining(c)).lower().replace("’", "'").replace("`", "'")
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def cle_texte(nature: str, variante: str | None, annee: str | int) -> str:
-    if nature.lower().startswith("financement"):
-        return f"PLFSS {annee}" if not variante else f"PLFRSS {annee}"
-    if variante:
-        return f"{'PLFG' if 'fin' in variante.lower() else 'PLFR'} {annee}"
-    return f"PLF {annee}"
+    """Clé du texte (« PLF 2026 », « PLFSS 2026 »…). Une nature ou une variante inconnue lève ValueError : rien n'est
+    jamais rangé par défaut dans « PLF » (défaut d'origine, issue #6 : le titre d'un scrutin porte « de financement »,
+    avec « de », et tombait dans « PLF »)."""
+    n = re.sub(r"^(?:de|du|d')\s*", "", _normal(nature))
+    v = _normal(variante)
+    if n == "financement" or n.startswith("financement de la securite sociale"):
+        if v and v not in ("rectificative", "de fin de gestion"):
+            raise ValueError(f"variante inconnue : {variante!r}")
+        return f"PLFSS {annee}" if not v else f"PLFRSS {annee}"
+    if n == "finances":
+        if not v:
+            return f"PLF {annee}"
+        if v in ("rectificative", "de fin de gestion"):
+            return f"{'PLFG' if 'fin' in v else 'PLFR'} {annee}"
+    raise ValueError(f"nature de texte inconnue : {nature!r} {variante or ''}".strip())
+
+
+# Lois financières reconnues dans un libellé (forme normalisée). Plus spécifique d'abord ; un libellé qui en nomme
+# deux différentes, ou aucune exactement, n'est pas classé.
+LOIS_FINANCIERES = (
+    ("PLFRSS", r"financement rectificative de la securite sociale"),
+    ("PLFRSS", r"financement de la securite sociale rectificative"),
+    ("PLFSS", r"financement de la securite sociale"),
+    ("PLFG", r"finances de fin de gestion"),
+    ("PLFR", r"finances rectificative"),
+    ("PLF", r"finances"),
+)
+_LOIS_RE = [(k, re.compile(rf"\bprojet de loi (?:de|du) {m} pour (\d{{4}})\b")) for k, m in LOIS_FINANCIERES]
+SEMBLE_FINANCIER = re.compile(r"\bprojet de loi\b[^()]*?(?:\bfinances\b|\bfinancement\b|fin de gestion|approbation des "
+                              r"comptes|resultats de la gestion|securite sociale)")
+
+
+def classer_texte(titre: str | None) -> str | None:
+    """Clé du texte financier nommé dans le libellé d'un scrutin ou d'un texte, ou None s'il n'en nomme pas
+    exactement un (on n'attribue pas un vote à un texte par approximation)."""
+    n = _normal(titre)
+    cles = {f"{k} {m.group(1)}" for k, r in _LOIS_RE for m in r.finditer(n)}
+    return cles.pop() if len(cles) == 1 else None
 
 
 LIBELLE_TEXTE = {"PLF": "projet de loi de finances pour {a}", "PLFSS": "projet de loi de financement de la sécurité "
@@ -537,10 +579,6 @@ def acteurs() -> tuple[dict, dict, dict, dict]:
     return noms, groupes, mandats, deps
 
 
-TITRE_SCRUTIN = re.compile(r"projet de loi (de finances|de financement de la s[ée]curit[ée] sociale)( de fin de gestion|"
-                           r" rectificative)? pour (\d{4})", re.I)
-
-
 def lecture_scrutin(titre: str) -> str | None:
     m = re.search(r"\(([^()]*(?:lecture|commission mixte paritaire)[^()]*)\)\.?\s*$", titre)
     if not m:
@@ -564,18 +602,32 @@ def votants(bloc) -> list[tuple[str, str | None, bool]]:
 
 
 def scrutins_an() -> list[dict]:
+    """Scrutins retenus de `lire_scrutins` (sans la liste des écartés)."""
+    return lire_scrutins()[0]
+
+
+def lire_scrutins() -> tuple[list[dict], list[dict]]:
     """Scrutins publics sur les lois financières : objet, lecture, article ou amendement visé, décomptes publiés,
-    listes nominatives par groupe, mises au point."""
-    out = []
+    listes nominatives par groupe, mises au point. Renvoie aussi les scrutins dont le libellé parle d'une loi
+    financière sans que le texte puisse être nommé sans doute (écartés, avec le motif) : un vote attribué au mauvais
+    texte est pire qu'un vote absent."""
+    out, ecartes = [], []
     with zipfile.ZipFile(D.AN_SCRUTINS) as z:
         for n in sorted(z.namelist()):
             s = json.loads(z.read(n))["scrutin"]
             titre = D.propre((s.get("objet") or {}).get("libelle") or s.get("titre"))
-            m = TITRE_SCRUTIN.search(titre)
-            if not m:
+            cle = classer_texte(titre)
+            if cle is None:
+                if SEMBLE_FINANCIER.search(_normal(titre)):
+                    ecartes.append({"numero": int(s["numero"]), "date": s["dateScrutin"], "objet": titre.rstrip("."),
+                                    "motif": "texte financier non reconnu sans ambiguïté dans le libellé"})
                 continue
-            cle = cle_texte(m.group(1), (m.group(2) or "").strip() or None, m.group(3))
-            debut = titre[:m.start()]
+            mp = re.search(r"projet de loi", titre, re.I)
+            if mp is None:   # graphie qui n'a pu être normalisée qu'en partie : doute, on écarte
+                ecartes.append({"numero": int(s["numero"]), "date": s["dateScrutin"], "objet": titre.rstrip("."),
+                                "motif": "position du texte introuvable dans le libellé"})
+                continue
+            debut = titre[:mp.start()]
             article = amdt = None
             ma = re.search(r"(?:sous-)?amen[a-z]*ment n[°o]\s*([A-Z]*-?\d+)", debut, re.I)
             if ma:
@@ -621,7 +673,7 @@ def scrutins_an() -> list[dict]:
                         "nominatif": s.get("modePublicationDesVotes") == "DecompteNominatif",
                         "groupes": groupes, "mises_au_point": mises,
                         "url": URL_SCRUTIN.format(n=s["numero"])})
-    return sorted(out, key=lambda x: x["numero"])
+    return sorted(out, key=lambda x: x["numero"]), sorted(ecartes, key=lambda x: x["numero"])
 
 
 # --- Sénat (Ameli) ----------------------------------------------------------------------------------------------------
@@ -714,12 +766,40 @@ def nom_fr(s: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(c) != "Mn")
 
 
+def journal_archives(fichiers=None) -> list[dict]:
+    """Journal de production : pour chaque archive lue, son nom, sa taille, son sha256 et la date de sa collecte
+    (manifeste de l'entrepôt, sinon date de dernière modification du fichier, dite « fichier »). Sert à expliquer un
+    écart entre deux passages : la même archive donne le même résultat (issue #6). Rien n'est écrit dans site/data."""
+    fichiers = fichiers or (D.AN_SCRUTINS, D.AN_AMDTS, D.AN_DOSSIERS, ACTEURS, D.SENAT_AMELI)
+    try:
+        manifeste = json.loads((LAKE / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifeste = {}
+    collectes = {Path(f["chemin"]).name: (ent or {}).get("collecte_le") for ent in manifeste.values()
+                 if isinstance(ent, dict) for f in ent.get("fichiers", []) if isinstance(f, dict) and f.get("chemin")}
+    out = []
+    for f in fichiers:
+        f = Path(f)
+        h = hashlib.sha256()
+        with f.open("rb") as fh:
+            for bloc in iter(lambda: fh.read(1 << 20), b""):
+                h.update(bloc)
+        mtime = datetime.fromtimestamp(f.stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        out.append({"archive": f.name, "octets": f.stat().st_size, "sha256": h.hexdigest(),
+                    "collecte_le": collectes.get(f.name) or mtime, "date_selon": "manifeste" if collectes.get(f.name)
+                    else "fichier"})
+    return out
+
+
 def produire(sortie: Path = SORTIE) -> dict:
     for f in (D.AN_AMDTS, D.AN_SCRUTINS, D.AN_DOSSIERS, D.SENAT_AMELI, ACTEURS):
         if not f.exists():
             raise SystemExit(f"sources absentes de data/lake : {f.relative_to(ROOT)} (absente : lancer collecter, "
                              "python pipeline/qui_a_vote.py collecter ; zips de l'étape decisions)")
     t0 = time.time()
+    for j in journal_archives():
+        print(f"  journal : archive {j['archive']} lue, collectée le {j['collecte_le']} (selon {j['date_selon']}), "
+              f"{j['octets']} octets, sha256 {j['sha256']}", flush=True)
     noms, groupes, mandats, deps = acteurs()
 
     def nom_publie(pa: str | None) -> str | None:
@@ -728,8 +808,11 @@ def produire(sortie: Path = SORTIE) -> dict:
     dos = dossiers()
     amdts, docs = amendements_an(dos, noms, groupes)
     print(f"  {len(amdts)} amendements de séance lus ({time.time() - t0:.0f} s)", flush=True)
-    scr = scrutins_an()
-    print(f"  {len(scr)} scrutins sur des articles ou amendements des lois financières", flush=True)
+    scr, ecartes = lire_scrutins()
+    print(f"  {len(scr)} scrutins sur des articles ou amendements des lois financières, {len(ecartes)} écartés "
+          "(texte financier non reconnu sans ambiguïté)", flush=True)
+    for e in ecartes:
+        print(f"  écarté : scrutin {e['numero']} du {e['date']} ({e['motif']}) : {e['objet'][:140]}", flush=True)
 
     # 1. articles des textes examinés en séance, rattachés aux impôts
     textes = {}
@@ -961,7 +1044,10 @@ def produire(sortie: Path = SORTIE) -> dict:
                "19/11/2026) : non repris.",
                "Amendements de séance publique seulement (les amendements adoptés en commission ne modifient pas le "
                "texte examiné en séance pour les lois financières).",
-               "Les cotisations sociales ne sont pas couvertes : leurs taux sont fixés par décret."],
+               "Les cotisations sociales ne sont pas couvertes : leurs taux sont fixés par décret.",
+               f"{len(ecartes)} scrutins dont le libellé parle d'une loi financière sans que le texte puisse être "
+               "nommé sans doute (loi spéciale, approbation des comptes, fin de gestion sous une autre graphie) sont "
+               "écartés : un vote n'est jamais rangé sous un texte par approximation."],
            "recherche_publique": {"date": "2026-11-19", "trouvailles": [
                {"nom": "pipeline/decisions.py (ce dépôt)", "verdict": "réutilisable tel quel",
                 "detail": "lecteurs des zips de l'Assemblée et du dump Ameli"},

@@ -125,6 +125,112 @@ def test_lectures_et_etiquettes():
     assert Q.cle_texte("finances", "de fin de gestion", "2025") == "PLFG 2025"
 
 
+# --- Quel texte financier un scrutin vise-t-il ? (issue #6 : des scrutins PLFSS rangés en « PLF ») --------------------
+
+
+def _zip_scrutins(chemin, objets: dict) -> None:
+    """Zip minimal au format de l'Assemblée : un scrutin par {numero: libellé de l'objet}."""
+    import zipfile
+    with zipfile.ZipFile(chemin, "w") as z:
+        for num, objet in objets.items():
+            z.writestr(f"json/VTANR5L17V{num}.json", json.dumps({"scrutin": {
+                "numero": str(num), "dateScrutin": "2025-11-06", "objet": {"libelle": objet},
+                "sort": {"code": "rejeté"}, "modePublicationDesVotes": "DecompteNominatif",
+                "syntheseVote": {"nombreVotants": "10", "suffragesExprimes": "10",
+                                 "decompte": {"pour": "4", "contre": "6", "abstentions": "0", "nonVotants": "0"}}}}))
+
+
+# Titre réel du scrutin 3472 (Assemblée nationale, 06/11/2025), amendement 224 au PLFSS 2026.
+TITRE_3472 = ("l'amendement n° 224 de M. Guedj après l'article 8 du projet de loi de financement de la sécurité "
+              "sociale pour 2026 (première lecture).")
+
+
+def test_scrutin_plfss_reel_ne_devient_pas_un_plf(tmp_path, monkeypatch):
+    zip_ = tmp_path / "scrutins.zip"
+    _zip_scrutins(zip_, {3472: TITRE_3472})
+    monkeypatch.setattr(Q.D, "AN_SCRUTINS", zip_)
+    (s,) = Q.scrutins_an()
+    assert s["texte"] == "PLFSS 2026" and s["amendement_numero"] == "224" and s["lecture"] == "première lecture"
+
+
+@pytest.mark.parametrize("titre,attendu", [
+    ("projet de loi de finances pour 2026", "PLF 2026"),
+    ("Projet de loi de finances pour 2026", "PLF 2026"),
+    ("projet de loi de financement de la sécurité sociale pour 2026", "PLFSS 2026"),
+    ("PROJET DE LOI DE FINANCEMENT DE LA SÉCURITÉ SOCIALE POUR 2026", "PLFSS 2026"),
+    ("projet de loi de financement de la securite sociale pour 2026", "PLFSS 2026"),
+    ("projet de loi de financement de la sécurité  sociale pour 2026", "PLFSS 2026"),
+    ("projet de loi du financement de la sécurité sociale pour 2026", "PLFSS 2026"),
+    ("projet de loi de finances rectificative pour 2025", "PLFR 2025"),
+    ("projet de loi de finances de fin de gestion pour 2025", "PLFG 2025"),
+    ("projet de loi de financement rectificative de la sécurité sociale pour 2022", "PLFRSS 2022"),
+    ("projet de loi de financement de la sécurité sociale rectificative pour 2022", "PLFRSS 2022"),
+])
+def test_classer_texte_reconnait_chaque_loi_financiere(titre, attendu):
+    assert Q.classer_texte(titre) == attendu
+
+
+@pytest.mark.parametrize("titre", [
+    "projet de loi portant approbation des comptes de la sécurité sociale de l'année 2025",
+    "projet de loi d'approbation des comptes de la sécurité sociale de l'année 2023",
+    "projet de loi relatif aux résultats de la gestion et portant approbation des comptes de l'année 2025",
+    "projet de loi de finances de fin des gestion pour 2024",
+    "projet de loi de fin de gestion pour 2025",
+    "projet de loi spéciale prévue par l'article 45 de la loi organique du 1er août 2001 relative aux lois de finances",
+    "projet de loi de finances ou de financement pour 2026",
+    "projet de loi de programmation des finances publiques pour 2026",
+    "projet de loi de financement des retraites pour 2026",
+    "l'article 5 du texte pour 2026",
+    "",
+])
+def test_classer_texte_ecarte_ce_qu_il_ne_sait_pas_nommer(titre):
+    assert Q.classer_texte(titre) is None
+
+
+def test_cle_texte_ne_range_jamais_un_inconnu_en_plf():
+    # défaut d'origine : tout ce qui n'était pas « financement… » tombait dans « PLF »
+    assert Q.cle_texte("de financement de la sécurité sociale", None, "2026") == "PLFSS 2026"
+    assert Q.cle_texte("de financement de la sécurité sociale", " rectificative", "2022") == "PLFRSS 2022"
+    assert Q.cle_texte("Financement de la Sécurité sociale", None, 2026) == "PLFSS 2026"
+    assert Q.cle_texte("de finances", None, "2026") == "PLF 2026"
+    with pytest.raises(ValueError):
+        Q.cle_texte("approbation des comptes de la sécurité sociale", None, "2025")
+
+
+def test_scrutins_ecartes_sont_comptes_pas_avales(tmp_path, monkeypatch):
+    zip_ = tmp_path / "scrutins.zip"
+    _zip_scrutins(zip_, {
+        1: TITRE_3472,
+        2: "l'amendement n° 3 du projet de loi de fin de gestion pour 2025 (texte de la commission mixte paritaire).",
+        3: "l'amendement n° 4 du projet de loi de finances de fin des gestion pour 2024 (première lecture).",
+        4: "l'amendement n° 5 du projet de loi relatif à la résilience des infrastructures critiques (première lecture).",
+    })
+    monkeypatch.setattr(Q.D, "AN_SCRUTINS", zip_)
+    retenus, ecartes = Q.lire_scrutins()
+    assert [s["numero"] for s in retenus] == [1]
+    # financier mais non reconnu : écarté et compté ; sans rapport avec les lois financières : ni l'un ni l'autre
+    assert sorted(e["numero"] for e in ecartes) == [2, 3]
+    assert all(e["motif"] for e in ecartes)
+
+
+def test_journal_archives_note_empreinte_taille_et_date(tmp_path, monkeypatch):
+    import hashlib
+    f = tmp_path / "Scrutins.json.zip"
+    f.write_bytes(b"archive de test")
+    j = Q.journal_archives([f])
+    assert j == [{"archive": "Scrutins.json.zip", "octets": 15, "sha256": hashlib.sha256(b"archive de test").hexdigest(),
+                  "collecte_le": j[0]["collecte_le"], "date_selon": "fichier"}]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", j[0]["collecte_le"])
+    lac = tmp_path / "lac"
+    lac.mkdir()
+    (lac / "manifest.json").write_text(json.dumps({"decisions_an_l17_scrutins": {
+        "collecte_le": "2026-12-21T05:00:00Z", "fichiers": [{"chemin": "data/lake/decisions/Scrutins.json.zip"}]}}),
+        encoding="utf-8")
+    monkeypatch.setattr(Q, "LAKE", lac)
+    (m,) = Q.journal_archives([f])
+    assert m["collecte_le"] == "2026-12-21T05:00:00Z" and m["date_selon"] == "manifeste"
+
+
 def test_liste_des_impots_reprise_du_simulateur():
     hb = (ROOT / "web" / "src" / "calcul" / "hors-bulletin.ts").read_text(encoding="utf-8")
     bloc = re.search(r"LIBELLES_CONSO[^{]*\{(.*?)\}", hb, re.S).group(1)
