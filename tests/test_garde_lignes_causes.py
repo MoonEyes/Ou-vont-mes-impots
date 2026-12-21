@@ -17,8 +17,8 @@ AXES_BLOQUES = ("dette", "prestations", "qui_a_vote", "subventions", "ue", "real
 
 
 def test_perte_inexpliquee_refusee_avec_les_autorisations_reelles():
-    """Aucune autorisation n'est portée par cette PR : les six axes du run 50727592998 restent refusés, `dette`
-    compris (l'exception dette est à soumettre à Benjamin, pas à fusionner avec la PR). Refs #3."""
+    """L'ancien format (`pertes`, un maximum par axe) reste vide : le contrôle général refuse toujours les six axes du
+    run 50727592998. Les trois exceptions exactes du 21/12 sont jugées à part (test_garde_lignes_exceptions_exactes). Refs #3."""
     permis = gl.autorisations(date(2026, 12, 22))
     assert permis == {}
     for axe in AXES_BLOQUES:
@@ -28,7 +28,7 @@ def test_perte_inexpliquee_refusee_avec_les_autorisations_reelles():
     assert refus and not admises and "9 perdues" in refus[0]
 
 
-def test_fichier_d_autorisations_livre_est_vide():
+def test_fichier_d_autorisations_livre_n_a_aucun_ancien_format():
     doc = json.loads(gl.AUTORISATIONS.read_text(encoding="utf-8"))
     assert doc["pertes"] == []
 

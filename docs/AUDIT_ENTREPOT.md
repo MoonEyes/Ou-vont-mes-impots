@@ -96,7 +96,7 @@ Totaux : 65 étapes ; 17 sans entrée relevée ; 10 avec au moins une entrée en
 | Élément | Rôle |
 |---|---|
 | `pipeline/entrepot_distant.py` | `diagnostic` (ce document) ; `lignee` (empreintes des entrées d'une sortie publiée, `pipeline/lignee.json`) ; `envoyer` (VPS : entrées d'origine vers `s3://<bucket public>/_entrees/objets/<sha256>`, index `_entrees/index.json`, réutilise `collecte/stockage.py` et rclone) ; `restaurer` (CI : GET seulement, anonyme ou signé SigV4 avec une clé en lecture seule, sha256 vérifié, date de collecte de la version remise dans le manifeste) ; `verifier` (reconstruction complète). La zone `_restreint` n'est jamais indexée ni restaurée. |
-| `pipeline/garde_lignes.py` + `pipeline/pertes_autorisees.json` | aucun axe publié ne perd de lignes par rapport à HEAD sans motif et nombre écrits ; code 7 sinon |
+| `pipeline/garde_lignes.py` + `pipeline/pertes_autorisees.json` | aucun axe publié ne perd de lignes par rapport à HEAD sans motif et nombre écrits ; code 7 sinon. Deux formats d'autorisation : `pertes` (un maximum par axe) et `exceptions_exactes` (fichiers nommés, perte exacte par fichier, tout ou rien, aucune perte ailleurs dans l'axe, date de fin incluse) |
 | `.github/workflows/data.yml` | restauration depuis le bucket public après le cache (le cache reste un accélérateur) ; entrée `reconstruction` (recollecte de tout, vérification que chaque axe est produit, publication bloquée sinon) ; garde-fou de lignes avant le correctif |
 | `deploy/collecte-hebdo.sh` | après l'orchestrateur (`OVMI_PIPELINE=1`), envoi des entrées au bucket public |
 | `pipeline/entrees_lac.json` | entrées de `retraites` déclarées |
