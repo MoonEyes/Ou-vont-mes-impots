@@ -62,8 +62,8 @@ COLL = LAKE / "collectivites"
 
 OFGL = "https://data.ofgl.fr/api/explore/v2.1/catalog/datasets"
 GEO = "https://geo.api.gouv.fr"
-SIRENE_URL = ("https://static.data.gouv.fr/resources/base-sirene-des-entreprises-et-de-leurs-etablissements-siren-siret/"
-              "20261103-095402/stock-stockunitelegale-parquet.parquet")
+# Adresse stable de la ressource data.gouv.fr : elle redirige vers le fichier du mois (l'adresse datee finit en 404).
+SIRENE_URL = "https://www.data.gouv.fr/api/1/datasets/r/350182c9-148a-46e0-8389-76c2ec1374a3"
 SIRENE_PAGE = "https://www.data.gouv.fr/api/1/datasets/base-sirene-des-entreprises-et-de-leurs-etablissements-siren-siret/"
 
 PILOTE = ["44", "22", "29", "35", "56"]
@@ -782,14 +782,29 @@ def sirene_cj(sirens: set[str]) -> dict:
     if not p.exists():
         print("  telechargement du stock SIRENE (~720 Mo, reprenable)", file=sys.stderr)
         tmp = p.with_suffix(".part")
+        # memo : adresse (apres redirection) d'ou vient le .part. Nom en .part : jamais envoye au bucket.
+        origine = p.with_suffix(".url.part")
+        CACHE.mkdir(parents=True, exist_ok=True)
         for _ in range(30):
+            if tmp.exists():
+                with tmp.open("rb") as fh:
+                    tete = fh.read(4)
+                if tete != b"PAR1" or not origine.exists():  # page d'erreur, ou fichier d'origine inconnue
+                    tmp.unlink()
             debut = tmp.stat().st_size if tmp.exists() else 0
+            entetes = {**fetch.HEADERS, "Range": f"bytes={debut}-"} if debut else fetch.HEADERS
             try:
-                with requests.get(SIRENE_URL, headers={**fetch.HEADERS, "Range": f"bytes={debut}-"}, stream=True,
-                                  timeout=300) as r:
+                with requests.get(SIRENE_URL, headers=entetes, stream=True, timeout=300) as r:
                     if r.status_code in (401, 403):
-                        raise SystemExit("stock SIRENE : acces refuse")
-                    with tmp.open("ab") as fh:
+                        raise SystemExit(f"stock SIRENE : acces refuse (HTTP {r.status_code})")
+                    if debut and (r.status_code == 416 or (r.status_code == 206 and r.url != origine.read_text())):
+                        tmp.unlink()  # le fichier a change depuis le debut du telechargement : on repart de zero
+                        continue
+                    if r.status_code not in (200, 206):
+                        raise RuntimeError(f"stock SIRENE : HTTP {r.status_code} pour {r.url}")
+                    if r.status_code == 200:  # fichier entier (Range ignore ou absent) : on ecrase
+                        origine.write_text(r.url)
+                    with tmp.open("wb" if r.status_code == 200 else "ab") as fh:
                         for bloc in r.iter_content(1 << 20):
                             fh.write(bloc)
                 break
@@ -797,6 +812,7 @@ def sirene_cj(sirens: set[str]) -> dict:
                 time.sleep(5)
         fetch._integrite().verifier_fichier(tmp, nom=p.name)  # parquet complet ; sinon .part garde pour reprise
         tmp.replace(p)
+        origine.unlink(missing_ok=True)
     con = ddb()
     con.execute("create temp table q(siren varchar)")
     con.executemany("insert into q values (?)", [(s,) for s in sirens])
