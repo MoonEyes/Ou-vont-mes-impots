@@ -374,6 +374,41 @@ describe('champ « Rechercher » de l’en-tête (combobox)', () => {
   })
 })
 
+describe('cinq chiffres dans la recherche de l’en-tête : code Insee, pas code postal (issue #17)', () => {
+  const champ = () => document.getElementById('recherche-champ') as HTMLInputElement
+  const liste = () => document.getElementById('recherche-suggestions') as HTMLUListElement
+  const taper = async (texte: string) => {
+    brancherEntete()
+    champ().value = texte
+    champ().dispatchEvent(new Event('input', { bubbles: true }))
+    await attendreQue(() => !liste().hidden && liste().textContent!.includes(`« ${texte} »`))
+  }
+  /** Renvoi vers la recherche par code postal (/local) : lien du panneau, ou suggestion qui y mène. */
+  const renvoiCodePostal = () => {
+    const vers = /^#\/local($|\?|\/ma-commune)/
+    const nomme = (e: Element) => /code postal/i.test(e.textContent ?? '')
+    const lienDirect = Array.from(document.querySelectorAll('#recherche-entete a')).find((a) => vers.test(a.getAttribute('href') ?? '') && /code postal/i.test(a.parentElement!.textContent ?? ''))
+    if (lienDirect) return true
+    const option = Array.from(liste().querySelectorAll<HTMLElement>('[role="option"]')).find(nomme)
+    if (!option) return false
+    location.hash = ''
+    option.click()
+    return vers.test(location.hash)
+  }
+
+  it('69001 : la commune de code Insee 69001 (Affoux) n’est pas présentée comme celle du code postal', async () => {
+    await taper('69001')
+    const affoux = Array.from(liste().querySelectorAll('[role="option"]')).filter((o) => o.querySelector('.recherche-nom')?.textContent === 'Affoux')
+    for (const o of affoux) expect(o.textContent).toMatch(/code Insee/i)
+    expect(renvoiCodePostal(), 'renvoi vers la recherche par code postal').toBe(true)
+  })
+
+  it('75001 : aucun code Insee ne correspond, le renvoi par code postal est tout de même proposé', async () => {
+    await taper('75001')
+    expect(renvoiCodePostal(), 'renvoi vers la recherche par code postal').toBe(true)
+  })
+})
+
 describe('page « Rechercher dans le site »', () => {
   let main: HTMLElement
   const ecran = async (fragment: string) => {
@@ -432,6 +467,14 @@ describe('page « Rechercher dans le site »', () => {
     champ.dispatchEvent(new Event('input', { bubbles: true }))
     await attendreQue(() => /Aucun résultat/.test(statut()))
     expect(main.querySelector('#recherche-resultats')?.textContent).toContain('Vérifie l’orthographe')
+  })
+
+  it('cinq chiffres sans résultat : renvoi par code postal, pas de conseil d’orthographe (issue #17)', async () => {
+    await ecran('#/recherche?q=75001')
+    await attendreQue(() => /Aucun résultat/.test(statut()))
+    const texte = main.querySelector('#recherche-resultats')!.textContent!
+    expect(texte).toContain('Chercher les communes du code postal 75001')
+    expect(texte).not.toContain('orthographe')
   })
 
   it('index absent : la page le dit, sans erreur', async () => {
