@@ -98,6 +98,8 @@ Retraitement du budget vert (2024) : l'écart de 7,20 Md€ avec le PLRG se conc
 
 Autres écarts déjà publiés par le site et vérifiés sans changement : COFOG 1 671,8 Md€ face aux dépenses totales 1 672,7 Md€ (deux tables Eurostat, `docs/QUALITE.md` M13) ; intérêts 2025 Eurostat 65,7 Md€ face à Insee 67,5 Md€ (`dette/index.json`) ; besoin de financement 2025 : -151,6 Md€ (Eurostat, notification d'octobre 2026, retenu par le site) contre -152,5 Md€ dans le fichier Insee DD_CNA_APU du 31/08/2026, antérieur à la révision.
 
+Dette au 2e trimestre 2026 : la référence `dette_maastricht_2026T2` reste à 3 595,5 Md€ (publication du 29/09/2026). L'Insee a depuis révisé ce trimestre à 3 593,8 Md€ (mise à jour du 18/12/2026) ; sa mise à jour reste à décider par le propriétaire ; en attendant, valeur et tolérance sont inchangées. Le test lit toujours le trimestre 2026-Q2 (`dette/encours.json`, `insee.Ensemble.trimestres`) : avec des données reprenant la révision, l'écart de -1,7 Md€ dépasse la tolérance et le test échoue.
+
 ## 5. Erreurs corrigées
 
 | Total | Avant | Après | Commit |

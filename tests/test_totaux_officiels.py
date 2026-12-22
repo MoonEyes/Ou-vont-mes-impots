@@ -13,6 +13,7 @@ S'y ajoutent des contrôles internes que tests/test_coherence.py ne couvre pas :
 toutes les racines d'arbres publiées (Sécurité sociale, administrations, millésimes), consolidation des administrations
 publiques (transferts comptés une fois), total des opérateurs affiché égal au total de l'index.
 """
+import copy
 import glob
 import json
 import math
@@ -74,6 +75,15 @@ def valeur_site(spec: dict) -> float:
         return float(next(a for a in lire(rel)["annees"] if a["annee"] == spec["annee"])[spec["champ"]])
     if calcul == "somme_scsp_operateurs":  # même calcul que web/src/ecrans/operateurs.ts (totalScsp), en Md€
         return somme_scsp(spec["annee"]) / 1e9
+    if calcul == "trimestre_dette":  # trimestre désigné, jamais « le dernier publié » ; Md€
+        ensemble = lire(rel)["insee"]["Ensemble"]
+        periode = spec["periode"]
+        if periode in ensemble.get("trimestres", {}):
+            return float(ensemble["trimestres"][periode])
+        dernier = ensemble["dernier_trimestre"]  # données publiées avant la série trimestrielle
+        if dernier["periode"] == periode:
+            return float(dernier["md"])
+        raise AssertionError(f"trimestre {periode} absent de {rel}")
     raise AssertionError(f"calcul inconnu : {calcul}")
 
 
@@ -143,6 +153,39 @@ def test_total_face_au_chiffre_officiel(t):
         assert abs(site - officiel) > tol, f"{t['id']} : plus d'écart, reclasser en conforme"
     else:
         assert abs(site - officiel) <= tol, f"{t['id']} : site {site}, officiel {officiel}, écart {site - officiel:.6f} > {tol}"
+
+
+def _ajouter_trimestre_dette(monkeypatch, q2_md=None):
+    """Copie en mémoire des données dette avec un 2026-Q3 de plus (ni site/data ni le cache réel ne changent).
+
+    Forme attendue du pipeline : dette/encours.json, insee.Ensemble.trimestres = {"2026-Q2": md, "2026-Q3": md}.
+    """
+    encours = copy.deepcopy(lire("dette/encours.json"))
+    index = copy.deepcopy(lire("dette/index.json"))
+    ensemble = encours["insee"]["Ensemble"]
+    serie = ensemble.setdefault("trimestres", {})
+    if ensemble["dernier_trimestre"]["periode"] == "2026-Q2":
+        serie.setdefault("2026-Q2", ensemble["dernier_trimestre"]["md"])
+    if q2_md is not None:
+        serie["2026-Q2"] = q2_md
+    serie.setdefault("2026-Q3", 3631.2)
+    dernier = {"periode": "2026-Q3", "md": serie["2026-Q3"]}
+    ensemble["dernier_trimestre"] = dernier
+    index["synthese"]["encours_maastricht"]["dernier_trimestre"] = dict(dernier)
+    monkeypatch.setitem(_cache, "dette/encours.json", encours)
+    monkeypatch.setitem(_cache, "dette/index.json", index)
+
+
+def test_reference_dette_2026T2_reste_juste_apres_un_trimestre_de_plus(monkeypatch):
+    _ajouter_trimestre_dette(monkeypatch)
+    test_total_face_au_chiffre_officiel(next(t for t in TOTAUX if t["id"] == "dette_maastricht_2026T2"))
+
+
+def test_reference_dette_2026T2_compare_toujours_le_2e_trimestre(monkeypatch):
+    """Garde-fou : une valeur fausse du 2e trimestre reste refusée, même avec un trimestre plus récent."""
+    _ajouter_trimestre_dette(monkeypatch, q2_md=3600.0)
+    with pytest.raises(AssertionError):
+        test_total_face_au_chiffre_officiel(next(t for t in TOTAUX if t["id"] == "dette_maastricht_2026T2"))
 
 
 @pytest.mark.parametrize("t", [t for t in TOTAUX if t["classe"] == "erreur_corrigee"], ids=lambda t: t["id"])

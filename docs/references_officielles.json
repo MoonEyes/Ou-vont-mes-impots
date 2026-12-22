@@ -1276,13 +1276,9 @@
    "ecran": "web/src/ecrans/dette.ts",
    "unite": "Md€",
    "site": {
-    "fichier": "dette/index.json",
-    "chemin": [
-     "synthese",
-     "encours_maastricht",
-     "dernier_trimestre",
-     "md"
-    ]
+    "fichier": "dette/encours.json",
+    "calcul": "trimestre_dette",
+    "periode": "2026-Q2"
    },
    "officiel": {
     "valeur": 3595.5,

@@ -407,6 +407,8 @@ def encours(pib_md: dict[str, float]) -> dict:
     pct_publie = {a: v for a in _annees() if (v := bdm[INSEE_PCT_PIB]["obs"].get(f"{a}-Q4")) is not None}
     insee["Ensemble"]["pct_pib_publie"] = pct_publie
     insee["Ensemble"]["pct_pib_publie_idbank"] = INSEE_PCT_PIB
+    insee["Ensemble"]["trimestres"] = {t: _r(v, 1) for t, v in sorted(bdm["010777616"]["obs"].items())
+                                       if int(t[:4]) >= ANNEE_DEBUT}
 
     euro = {}
     for l in lignes:
