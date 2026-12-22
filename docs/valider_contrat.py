@@ -554,7 +554,7 @@ def _valider_lot(lot: tuple[str, list[str]]) -> list[tuple[str, list[str], str |
         cle = empreinte(nom_schema, contenu)
         errs = [] if cle in _CACHE_OK else erreurs(v, doc)
         cle = cle if not errs else None
-        if nom_schema in SCHEMAS_ARBRE:
+        if not errs and nom_schema in SCHEMAS_ARBRE:
             errs += liens_arbre(p, doc)
         elif not errs:
             errs += liens_fichiers(p, doc) + conservation_groupes(doc) + sommes_de_parts(nom_schema, doc)
