@@ -152,3 +152,17 @@ def test_neutralite_pas_de_qualificatif():
     texte = json.dumps([INDEX, ENC, ITR, DET, FIN], ensure_ascii=False).lower()
     for mot in ("alarmant", "catastroph", "insoutenable", "explos", "scandale", "faillite"):
         assert mot not in texte, mot
+
+
+def test_pipeline_publie_la_serie_trimestrielle(monkeypatch):
+    """La référence d'un trimestre donné doit rester lisible après la publication du suivant (entrées simulées)."""
+    obs = {"2025-Q4": 3460.1, "2026-Q2": 3595.5, "2026-Q3": 3631.2}
+    bdm = {idb: {"obs": dict(obs), "maj": "2026-12-18"} for idb in (*dette.INSEE_ENCOURS, dette.INSEE_PCT_PIB)}
+    lignes = [{"na_item": "GD", "sector": s, "unit": "MIO_EUR", "time": "2025", "valeur": 3460100.0}
+              for s in ("S13", "S1311", "S1313", "S1314")]
+    monkeypatch.setattr(dette, "insee_bdm", lambda cle: bdm)
+    monkeypatch.setattr(dette, "eurostat", lambda cle: (lignes, "2026-10-22"))
+    monkeypatch.setattr(dette, "bce_csv", lambda cle: {})
+    ensemble = dette.encours({"2025": 3000.0})["insee"]["Ensemble"]
+    assert ensemble["dernier_trimestre"] == {"periode": "2026-Q3", "md": 3631.2}
+    assert ensemble.get("trimestres", {}).get("2026-Q2") == 3595.5

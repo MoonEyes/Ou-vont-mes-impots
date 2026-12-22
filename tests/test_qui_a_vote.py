@@ -14,12 +14,27 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "pipeline"))
 import qui_a_vote as Q  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+from test_neutralite import fautes  # noqa: E402
 
 DATA = ROOT / "site" / "data" / "qui_a_vote"
 
 
 def imp(cits):
     return set(Q.impots_cites(cits))
+
+
+# --- Textes constants écrits par le pipeline ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("nom", ["METHODE", "AVERTISSEMENTS", "REGLE_ORDRE_GROUPES", "REGLE_ORDRE_LISTES",
+                                 "REGLE_PERSONNES", "NON_COUVERTS"])
+def test_textes_constants_de_methode_neutres(nom):
+    """Contrôle à la source : sans attendre la régénération de site/data, mêmes règles que tests/test_neutralite.py."""
+    v = getattr(Q, nom)
+    textes = [v] if isinstance(v, str) else [x["motif"] if isinstance(x, dict) else x for x in v]
+    erreurs = [(raison, t) for t in textes for raison in fautes(t)]
+    assert not erreurs, erreurs
 
 
 # --- Citations d'articles de code --------------------------------------------------------------------------------------

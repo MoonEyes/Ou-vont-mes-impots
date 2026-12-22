@@ -181,7 +181,7 @@ METHODE = (
     "produit (affectation, fraction, compensation) n'est pas relié. Un vote n'est présenté comme un vote sur un "
     "impôt que si le texte voté modifie vraiment un article de cet impôt (liste « bases légales ») : une disposition "
     "de code de l'impôt y est créée, complétée ou remplacée (une valeur, une année, un taux, une rédaction de fond), "
-    "si peu qu'elle pèse dans le texte ; un simple renvoi ou la coordination d'une référence ne compte pas. Quand le "
+    "même si c'est une petite partie du texte ; un simple renvoi ou la coordination d'une référence ne compte pas. Quand le "
     "texte modifie aussi d'autres dispositions de code que celles de l'impôt, le vote porte la mention « touche cet "
     "impôt en partie » avec le passage concerné ; un intitulé officiel de l'article qui nomme l'impôt suffit, sans "
     "cette mention. Un article "
