@@ -76,7 +76,7 @@ export function rendre(cible: HTMLElement, params: URLSearchParams) {
       ? `<p>Ici, un nombre à cinq chiffres est lu comme un code Insee, pas comme un code postal. <a href="${h(adresseCodePostal(cp))}">Chercher les communes du code postal ${h(cp)}</a></p>`
       : ''
     if (!resultats.length) {
-      zone.innerHTML = `${renvoi}<p>Aucun résultat pour « ${h(texte)} ». Vérifie l’orthographe ou essaie un seul mot. Tu peux aussi parcourir <a href="#/explorer">les dépenses publiques</a>, <a href="#/local">le budget de ta commune</a> ou <a href="#/beneficiaires">qui reçoit l’argent</a>.</p>`
+      zone.innerHTML = `${renvoi}<p>Aucun résultat pour « ${h(texte)} ».${cp ? '' : ' Vérifie l’orthographe ou essaie un seul mot.'} Tu peux aussi parcourir <a href="#/explorer">les dépenses publiques</a>, <a href="#/local">le budget de ta commune</a> ou <a href="#/beneficiaires">qui reçoit l’argent</a>.</p>`
       dire(`Aucun résultat pour « ${texte} ».`)
       return
     }

@@ -469,6 +469,14 @@ describe('page « Rechercher dans le site »', () => {
     expect(main.querySelector('#recherche-resultats')?.textContent).toContain('Vérifie l’orthographe')
   })
 
+  it('cinq chiffres sans résultat : renvoi par code postal, pas de conseil d’orthographe (issue #17)', async () => {
+    await ecran('#/recherche?q=75001')
+    await attendreQue(() => /Aucun résultat/.test(statut()))
+    const texte = main.querySelector('#recherche-resultats')!.textContent!
+    expect(texte).toContain('Chercher les communes du code postal 75001')
+    expect(texte).not.toContain('orthographe')
+  })
+
   it('index absent : la page le dit, sans erreur', async () => {
     servi = null
     await ecran('#/recherche?q=lyon')
