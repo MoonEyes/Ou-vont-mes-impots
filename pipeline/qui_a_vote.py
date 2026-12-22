@@ -290,9 +290,15 @@ def _code_de_la_creation(avant: str, ctx: str | None) -> str | None:
     return code_de(m.group(1)) if m else None
 
 
-def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int]]:
-    """[(code, article, indice de l'alinéa)] dans l'ordre de lecture, une entrée par alinéa citant (voir `citations`)."""
-    out: list[tuple[str, str, int]] = []
+def _blanchir(m: re.Match) -> str:
+    """Efface un texte cité entre guillemets sans déplacer le reste : les positions restent celles de l'alinéa."""
+    return " " * len(m.group(0))
+
+
+def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int, int]]:
+    """[(code, article, indice de l'alinéa, position de la citation dans l'alinéa)] dans l'ordre de lecture, une entrée
+    par alinéa citant (voir `citations`)."""
+    out: list[tuple[str, str, int, int]] = []
     ctx = None
     for k, l in enumerate(alineas):
         l = re.sub(r"[\u2010\u2011]", "-", l).replace("\u00a0", " ").replace("\u202f", " ")
@@ -300,25 +306,25 @@ def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int]]:
             ctx = None
         if GAGE.search(l) or l.startswith(("«", "\"")):
             continue  # gage, ou texte inséré entre guillemets (ses renvois ne modifient pas les articles cités)
-        l = re.sub(r"«[^»]*»", " ", l)
+        l = re.sub(r"«[^»]*»", _blanchir, l)
         dernier = ctx
         pris = []
         for m in EXPLICITE.finditer(l):
             c = code_de(m.group(2))
             for a in _articles(m.group(1)):
-                out.append((c, a, k))
+                out.append((c, a, k, m.start()))
             pris.append(m.span())
             dernier = c
         for m in MEME_CODE.finditer(l):
             if dernier:
                 for a in _articles(m.group(1) or m.group(2)):
-                    out.append((dernier, a, k))
+                    out.append((dernier, a, k, m.start()))
             pris.append(m.span())
         for m in CREATION.finditer(l):
             c = _code_de_la_creation(l[:m.start(1)], ctx)
             if c:
                 for a in _articles(m.group(1)):
-                    out.append((c, a, k))
+                    out.append((c, a, k, m.start(1)))
                 pris.append(m.span(1))
         m = CONTEXTE.search(l)
         if m:
@@ -328,7 +334,7 @@ def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int]]:
                 if any(s <= m.start() < e for s, e in pris):
                     continue
                 for a in _articles(m.group(1)):
-                    out.append((ctx, a, k))
+                    out.append((ctx, a, k, m.start()))
     return out
 
 
@@ -337,7 +343,7 @@ def citations(alineas: list[str]) -> list[tuple[str, str]]:
 
     Citation explicite (« l'article 197 du code général des impôts »), ou article nu dans un bloc ouvert par « Le code
     X est ainsi modifié » (le bloc se ferme à la section suivante : « II. – »). Les alinéas de gage sont ignorés."""
-    return list(dict.fromkeys((c, a) for c, a, _ in _citations_par_alinea(alineas)))
+    return list(dict.fromkeys((c, a) for c, a, *_ in _citations_par_alinea(alineas)))
 
 
 # Rôle d'un alinéa qui cite un article : il le MODIFIE (verbe de modification, ou en-tête de bloc terminé par « : »),
@@ -378,18 +384,75 @@ def role_alinea(alinea: str) -> str:
     return "renvoi"
 
 
+# Un alinéa peut modifier un article et n'en citer un autre qu'en passant (« L. 241-1 est modifié : le montant prévu à
+# l'article L. 136-8 est applicable ») : le rôle est celui de la CITATION, lue dans sa proposition.
+FIN_PROPOSITION = re.compile(r";|:(?!\s*(?:«|$))|(?<=[a-zé0-9)»])\.(?=\s+[A-ZÀÉ])")
+TOUT_ARTICLE = re.compile(r"\b(?:[Aa]rticles?\s+(?:" + LISTE + r")|(?:L|LO|R)\.?\s?\d+(?:-\d+)*)")
+# Ce qui sépare un mot de renvoi de l'article cité : « (prévu) au a du 1° du II de l' », « (mentionnés) aux premier et
+# deuxième alinéas du même ». Rien d'autre (ni virgule suivie d'un nouveau sujet, ni verbe).
+SUBDIVISION = (r"(?:[\s,]|[ld]['’]|\b(?:à|au|aux|de|du|des|la|le|les|et|ou|même|présent|dit|premi[eè]re?s?|derni[eè]re?s?|"
+               r"seconde?s?|\w+i[eè]mes?|avant-derni[eè]re?|alin[ée]as?|phrases?|tableaux?|colonnes?|lignes?|fin|dispositions|"
+               r"[IVX]+|[A-Z]|" + SUFFIXES + r")\b|\d+°?|°)*")
+RENVOI = re.compile(r"\b(?:pr[ée]vu|mentionn[ée]|vis[ée]|d[ée]fini|[ée]nonc[ée]|[ée]num[ée]r[ée]|institu[ée]|cit[ée]|fix[ée]|"
+                    r"d[ée]termin[ée]|figurant|r[ée]sultant|soumis|assujetti|applicable|au sens|en application|en vertu|"
+                    r"conform[ée]ment|par d[ée]rogation|sous r[ée]serve|sans pr[ée]judice|pour l['’]application)"
+                    r"e?s?\b" + SUBDIVISION + "$", re.I)
+SUITE_DE_LISTE = re.compile(r"^(?:\s+(?:du|de la|de l['’])\s*(?:(?:même|présent|dit) code|" + CODE_RE + r"))?"
+                            r"\s*(?:,|et|ou|,\s*et|,\s*ou)\s+(?:à|aux?|de|du|des)\b" + SUBDIVISION + "$", re.I)
+SANS_CHANGEMENT = re.compile(r"(?<!qui )(?:\b(?:est|sont|demeurent?|restent?)\s+(?:ainsi\s+|également\s+)?(?:applicable|"
+                             r"maintenu)|\bs['’]appliqu)", re.I)
+
+
+def role_citation(alinea: str, position: int) -> str:
+    """« modifie », « coordination » ou « renvoi » : ce que fait l'alinéa de l'article cité à cette position (celle que
+    donne `_citations_par_alinea`).
+
+    La citation est lue dans sa proposition (jusqu'au « ; », au « : » qui n'ouvre ni guillemets ni bloc, ou au point) :
+    une proposition qui ne modifie rien ne fait que citer. Dans une proposition qui modifie, l'article introduit par un
+    mot de renvoi (« prévu à », « mentionné au I de », « par dérogation à ») n'est que cité dès qu'un autre article y est
+    nommé sans mot de renvoi : c'est cet autre article qui est modifié. S'il n'y en a pas, la phrase change bien la règle
+    de l'article cité (« les tarifs mentionnés à l'article L. 312-1 sont minorés »)."""
+    l = re.sub(r"[\u2010\u2011]", "-", alinea).replace("\u00a0", " ").replace("\u202f", " ")
+    masque = re.sub(r"«[^»]*»", lambda m: "«" + " " * (len(m.group(0)) - 2) + "»", l)
+    debut, fin = 0, len(l)
+    for m in FIN_PROPOSITION.finditer(masque):
+        if m.end() <= position:
+            debut = m.end()
+        else:
+            fin = m.end()
+            break
+    role = role_alinea(l[debut:fin])
+    if role != "modifie":
+        return role
+    prop, pos = masque[debut:fin], position - debut
+    suite = SANS_CHANGEMENT.search(prop, pos)
+    if suite and not VERBE_MODIFICATION.search(prop, pos, suite.start()):
+        return "renvoi"
+    renvois, precedent = [], None
+    for m in TOUT_ARTICLE.finditer(prop):
+        en_liste = bool(precedent and renvois[-1][1] and SUITE_DE_LISTE.search(prop[precedent.end():m.start()]))
+        renvois.append((m, en_liste or bool(RENVOI.search(prop[:m.start()]))))
+        precedent = m
+    # la position peut précéder le mot « article » (« l'article », « aux articles ») : premier article qui la suit
+    est_renvoi = next((r for m, r in renvois if m.end() > pos), False)
+    return "renvoi" if est_renvoi and not all(r for _, r in renvois) else "modifie"
+
+
+def _citations_qui_modifient(alineas: list[str]) -> list[tuple[str, str, int]]:
+    """[(code, article, indice de l'alinéa)] des seules citations dont l'article est modifié (`role_citation`)."""
+    return [(c, a, k) for c, a, k, pos in _citations_par_alinea(alineas) if role_citation(alineas[k], pos) == "modifie"]
+
+
 def citations_modifiees(alineas: list[str]) -> list[tuple[str, str]]:
-    """Articles de code que le dispositif MODIFIE (au sens de `role_alinea`), sans doublon : une citation de renvoi ou
+    """Articles de code que le dispositif MODIFIE (au sens de `role_citation`), sans doublon : une citation de renvoi ou
     de coordination de référence n'en fait pas partie. Un article à la fois modifié et simplement cité reste modifié."""
-    roles = [role_alinea(l) for l in alineas]
-    return list(dict.fromkeys((c, a) for c, a, k in _citations_par_alinea(alineas) if roles[k] == "modifie"))
+    return list(dict.fromkeys((c, a) for c, a, _ in _citations_qui_modifient(alineas)))
 
 
 def _modifications_de_l_impot(impot: str, alineas: list[str]) -> tuple[list, list, list[int]]:
     """(dispositions de code modifiées par le texte, celles de l'impôt, indices des alinéas qui modifient l'impôt)."""
     bases = next(x["bases"] for x in IMPOTS if x["id"] == impot)
-    roles = [role_alinea(l) for l in alineas]
-    cits = [(c, a, k) for c, a, k in _citations_par_alinea(alineas) if roles[k] == "modifie"]
+    cits = _citations_qui_modifient(alineas)
     mod = list(dict.fromkeys((c, a) for c, a, _ in cits))
     pert = [(c, a) for c, a in mod if any(f(c, a) for f in bases)]
     ks = sorted({k for c, a, k in cits if (c, a) in pert})
@@ -413,17 +476,59 @@ def objet_de_l_impot(impot: str, alineas: list[str]) -> tuple[bool, str]:
 
 
 LONGUEUR_PASSAGE = 400
+# Rang des subdivisions d'un dispositif (« I. – », « A. – », « 1° », « a) », « i) » ou tiret) : un bloc ouvert par
+# « est ainsi modifié : » contient les alinéas de rang plus profond et le texte entre guillemets qui le suivent.
+_NOUVEAU = r"(?:\s+(?:" + SUFFIXES + r"))*(?:\s*\(nouveau\))?"
+RANGS = tuple(re.compile(r) for r in (r"^[IVX]+" + _NOUVEAU + r"\s*\.", r"^[A-Z]" + _NOUVEAU + r"\s*\.",
+                                      r"^\d+(?:°|\s?\.)", r"^[a-z]" + _NOUVEAU + r"\s*\)", r"^(?:[ivx]+\)|[-–—•])"))
+
+
+def _rang_alinea(alinea: str) -> int | None:
+    return next((i for i, r in enumerate(RANGS) if r.match(alinea)), None)
+
+
+def _bloc(alineas: list[str], k: int) -> list[int]:
+    """Indices des alinéas que l'alinéa k ouvre (« … est complété par un 9° ainsi rédigé : ») : lui-même, le texte entre
+    guillemets qui suit et ses subdivisions, jusqu'à la subdivision suivante de même rang ou au gage. Un alinéa qui ne
+    finit pas par « : » porte déjà tout son changement."""
+    out = [k]
+    if not alineas[k].rstrip().endswith(":"):
+        return out
+    rang = _rang_alinea(alineas[k])
+    for j in range(k + 1, len(alineas)):
+        l = alineas[j]
+        if not l.startswith(("«", "\"")):
+            r = _rang_alinea(l)
+            if GAGE.search(l) or r == 0 or (r is None and rang is None) or (None not in (r, rang) and r <= rang):
+                break
+        out.append(j)
+    return out
+
+
+def _montrer(texte: str, place: int) -> str:
+    """Le texte borné à `place` caractères sans perdre le changement : s'il est annoncé trop loin (longue liste
+    d'articles visés), le milieu est remplacé par « […] »."""
+    if len(texte) <= place:
+        return texte
+    hors = re.sub(r"«[^»]*»", _blanchir, texte)
+    reperes = [m.start() for m in (VERBE_MODIFICATION.search(hors), re.search("«", texte)) if m]
+    debut = texte.rfind(", ", 0, min(reperes)) + 2 if reperes else 0
+    if debut > place // 2:
+        tete = texte[:place // 3].rsplit(" ", 1)[0].rstrip(" ,")
+        return tete + " […] " + _montrer(texte[debut:], place - len(tete) - 5)
+    return texte[:place].rsplit(" ", 1)[0] + " […]"
 
 
 def en_partie_de_l_impot(impot: str, alineas: list[str]) -> str | None:
     """Passage du texte qui modifie l'impôt, quand le texte modifie aussi d'autres dispositions de code (l'impôt n'en
     est qu'une partie) ; None si toutes les dispositions modifiées sont celles de l'impôt, ou si aucune ne l'est.
-    Le passage est celui des alinéas officiels qui modifient une disposition de l'impôt, bornés en longueur."""
+    Le passage est celui des alinéas officiels qui modifient une disposition de l'impôt, avec le texte qu'ils insèrent ou
+    les subdivisions qu'ils ouvrent (le changement lui-même, pas seulement son introduction), borné en longueur."""
     mod, pert, ks = _modifications_de_l_impot(impot, alineas)
     if not pert or len(pert) == len(mod):
         return None
-    t = " ".join(re.sub(r"\s+", " ", alineas[k]).strip() for k in ks)
-    return t if len(t) <= LONGUEUR_PASSAGE else t[:LONGUEUR_PASSAGE].rsplit(" ", 1)[0] + " […]"
+    pris = sorted({j for k in ks for j in _bloc(alineas, k)})
+    return _montrer(" ".join(re.sub(r"\s+", " ", alineas[j]).strip() for j in pris), LONGUEUR_PASSAGE)
 
 
 def impots_cites(cits: list[tuple[str, str]]) -> dict[str, list[str]]:
@@ -891,7 +996,8 @@ def retenir_scrutins(scr: list[dict], docs: dict, textes: dict, rattach_articles
     """Scrutins retenus : sur un article rattaché ou un amendement rattaché, pour les impôts dont un article est
     vraiment modifié par le texte voté (`impots_du_vote`). Renvoie (retenus, écartés pour objet, rattachements scrutin-impôt retirés).
     Complète chaque scrutin retenu de `impots` (triés), de `en_partie` ({impôt: passage}, seulement si le texte ne
-    touche l'impôt qu'en partie) et, selon le cas, de `document` et `amendement`."""
+    touche l'impôt qu'en partie) et, selon le cas, de `document` et `amendement`. L'amendement d'un scrutin retenu reçoit
+    `scrutins_par_impot` ({impôt retenu: numéro}) : un impôt retiré de ce vote n'y figure pas."""
     retenus, ecartes_objet, retraits = [], [], []
     for s in scr:
         uid_docs = docs.get(s["texte"], [])
@@ -925,7 +1031,7 @@ def retenir_scrutins(scr: list[dict], docs: dict, textes: dict, rattach_articles
                 s["en_partie"] = {i: g["en_partie"] for i, g in gardes.items() if g.get("en_partie")}
             retenus.append(s)
             if "amendement" in s:
-                s["amendement"]["scrutin"] = s["numero"]
+                s["amendement"].setdefault("scrutins_par_impot", {}).update({i: s["numero"] for i in s["impots"]})
         else:
             s.pop("amendement", None)
             ecartes_objet.append({"numero": s["numero"], "date": s["date"], "objet": s["objet"],
@@ -934,6 +1040,28 @@ def retenir_scrutins(scr: list[dict], docs: dict, textes: dict, rattach_articles
 
 
 # --- Production -------------------------------------------------------------------------------------------------------
+
+
+def auteur_publie(a: dict) -> dict:
+    return {"type": a["auteur"]["type"], "nom": a["auteur"]["nom"], "groupe": a["auteur"]["groupe"]}
+
+
+def amendements_publies(impot: str, amendements: list[dict], docs: dict) -> list[dict]:
+    """`amendements_adoptes[]` d'un impôt : amendements adoptés qui lui sont rattachés, du plus récent au plus ancien.
+    `scrutin` n'est donné que si ce vote est retenu pour CET impôt (issue #6), sinon None."""
+    ams = []
+    for a in sorted((a for a in amendements if a["sort"] == "Adopté" and impot in a.get("rattachement", {})),
+                    key=lambda a: (a["date"] or "", a["chambre"] if "chambre" in a else "AN", a["numero"]),
+                    reverse=True):
+        ams.append({"chambre": a.get("chambre", "Assemblée nationale").replace("AN", "Assemblée nationale"),
+                    "texte": a["texte"], "lecture": (lecture_de(docs[a["texte"]], a["document"])
+                                                     if a.get("document") else None),
+                    "numero": a["numero_long"], "article_vise": a["article_vise"], "date": a["date"],
+                    "sort": a["sort"], "auteur": auteur_publie(a), "cosignataires": a["cosignataires"],
+                    "dispositif": extrait(texte_brut(a["dispositif"]), 700), "rattachement": a["rattachement"][impot],
+                    "scrutin": a.get("scrutins_par_impot", {}).get(impot),
+                    "url": a.get("url") or URL_AMDT.format(uid=a["uid"])})
+    return ams
 
 
 def extrait(alineas: list[str], n: int = 600) -> str:
@@ -1065,9 +1193,6 @@ def produire(sortie: Path = SORTIE) -> dict:
         a["rattachement"] = {i: {"methode": "code_cite", "preuves": p} for i, p in
                              impots_cites(citations(texte_brut(a["dispositif"]))).items()}
 
-    def auteur_publie(a: dict) -> dict:
-        return {"type": a["auteur"]["type"], "nom": a["auteur"]["nom"], "groupe": a["auteur"]["groupe"]}
-
     def cle_nom(kv) -> tuple:
         """Ordre alphabétique du nom publié ; un identifiant sans nom dans la source passe en fin de liste."""
         return (nom_fr(nom_publie(kv[0]) or "~"), kv[0])
@@ -1126,18 +1251,7 @@ def produire(sortie: Path = SORTIE) -> dict:
             votes[str(s["numero"])] = {"groupes": vg, "mises_au_point": [
                 {"depute": pa, "position_souhaitee": p}
                 for pa, p in sorted(s["mises_au_point"].items(), key=cle_nom)]}
-        ams = []
-        for a in sorted((a for a in amdts + senat if a["sort"] == "Adopté" and iid in a.get("rattachement", {})),
-                        key=lambda a: (a["date"] or "", a["chambre"] if "chambre" in a else "AN", a["numero"]),
-                        reverse=True):
-            ams.append({"chambre": a.get("chambre", "Assemblée nationale").replace("AN", "Assemblée nationale"),
-                        "texte": a["texte"], "lecture": (lecture_de(docs[a["texte"]], a["document"])
-                                                         if a.get("document") else None),
-                        "numero": a["numero_long"], "article_vise": a["article_vise"], "date": a["date"],
-                        "sort": a["sort"], "auteur": auteur_publie(a), "cosignataires": a["cosignataires"],
-                        "dispositif": extrait(texte_brut(a["dispositif"]), 700), "rattachement": a["rattachement"][iid],
-                        "scrutin": a.get("scrutin"),
-                        "url": a.get("url") or URL_AMDT.format(uid=a["uid"])})
+        ams = amendements_publies(iid, amdts + senat, docs)
         deputes = sorted({pa for v in votes.values() for g in v["groupes"] for k in
                           ("pour", "contre", "abstention", "non_votant") for pa in g[k]}
                          | {m["depute"] for v in votes.values() for m in v["mises_au_point"]})
