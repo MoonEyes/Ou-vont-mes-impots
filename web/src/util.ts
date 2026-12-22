@@ -25,6 +25,8 @@ export function eurLisible(x: number): string {
 }
 /** « X € sur 100 € » avec la précision adaptée aux petites valeurs. */
 export function sur100(x: number): string {
+  // Montant négatif (remboursement, régularisation) : garder le signe. Le seuil écarte les résidus de calcul autour de 0.
+  if (x < -1e-9) return x <= -0.0001 ? `-${sur100(-x)}` : 'un montant négatif infime'
   if (x >= 1) return `${nf1.format(x)} €`
   if (x >= 0.01) return `${nf2.format(x)} €`
   const c = x * 100
