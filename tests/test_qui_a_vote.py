@@ -776,7 +776,6 @@ def test_un_article_de_l_impot_sujet_du_verbe_apres_par_reste_retenu_en_partie(p
     "Le taux prévu par {a}, au titre de l’année 2027, est porté à 10 % du plafond de {b}.",
     "Le taux fixé par {a}, est porté à 10 % du plafond de {b}.",
     "Le taux fixé par {a} sera porté à 10 % du plafond de {b}.",
-    "Les taux prévus par {a} sont augmentés de 2 points dans la limite du plafond de {b}.",
     "Le taux calculé selon les modalités de {a} est, à compter du 1er janvier 2027, porté à 10 % du plafond de {b}.",
     "Le taux calculé selon les modalités de {a}, au titre de l’année 2027, est porté à 10 % du plafond de {b}.",
 ])
@@ -796,6 +795,14 @@ def test_temoin_un_renvoi_en_par_avant_l_article_vraiment_modifie_reste_un_renvo
     assert Q.citations_modifiees([alinea]) == [("CSS", "L. 241-1")]
     ok, motif = Q.objet_de_l_impot("csg", [alinea])
     assert not ok and "renvoi ou une coordination" in motif
+
+
+def test_augmenter_n_est_pas_un_verbe_de_modification_comme_sur_main():
+    # Alinéa réel (banc) : un montant « est augmenté de … » et l'accise n'est que la source du versement. Ajouter ce verbe
+    # créait un faux rattachement. Le comportement de main est gardé, y compris sur cette phrase fictive.
+    alinea = ("Les taux prévus par l’article L. 136-8 du code de la sécurité sociale sont augmentés de 2 points dans la "
+              "limite du plafond de l’article L. 225-1 du code de commerce.")
+    assert Q.citations_modifiees([alinea]) == []
 
 
 def test_temoin_augmente_en_participe_seul_ne_fait_pas_une_modification():

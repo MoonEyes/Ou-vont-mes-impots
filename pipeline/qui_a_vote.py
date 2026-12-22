@@ -218,6 +218,8 @@ CODE_RE = (r"(code g[ée]n[ée]ral des imp[ôo]ts|code de la s[ée]curit[ée] so
 EXPLICITE = re.compile(r"\barticles?\s+(" + LISTE + r")\s+(?:du|de la|de l['’])\s+" + CODE_RE, re.I)
 MEME_CODE = re.compile(r"\barticles?\s+(" + LISTE + r")\s+(?:du|de ce)\s+(?:même|présent|dit)\s+code|\barticles?\s+("
                        + LISTE + r")\s+du\s+code\s+(?:précité|susmentionné)", re.I)
+# La liste est prise en entier (lecture avant puis reprise « \1 ») : sans cela, « l'article 21 de la loi » reviendrait en
+# arrière au milieu du numéro et donnerait l'article « 2 » du code.
 NU = re.compile(r"\b(?:l['’]|les\s+|aux?\s+|des?\s+|de\s+l['’])?articles?\s+(" + LISTE + r")(?!\s*(?:du|de la|de l['’]|"
                 r"de|des)\s+(?:loi|ordonnance|décret|règlement|directive|présente?|code|traité|livre))", re.I)
 CONTEXTE = re.compile(CODE_RE + r"[^.;:«]*?\b(?:est|sont) ainsi (?:modifi|compl[ée]t|r[ée]dig)", re.I)
@@ -351,7 +353,7 @@ def citations(alineas: list[str]) -> list[tuple[str, str]]:
 # ou un simple RENVOI (« le présent article s'applique aux terrains définis à l'article 257 », « mentionné à l'article
 # L. 136-1 »). Seule la modification porte sur l'article cité (issue #6, scrutins 4663 et 8999).
 VERBE_MODIFICATION = re.compile(r"\b(?:modifi|compl[ée]t|abrog|r[ée]tabli|ins[ée]r|rempla|supprim|r[ée]dig|substitu|"
-                                r"port[ée]e?s?\s+à|relev[ée]|major[ée]|(?:est|sont|sera|seront)\s+augment[ée]|minor[ée]|abaiss|cr[ée]é)", re.I)
+                                r"port[ée]e?s?\s+à|relev[ée]|major[ée]|minor[ée]|abaiss|cr[ée]é)", re.I)
 COORDINATION = re.compile(r"\br[ée]f[ée]rences?\b[^.]*?\b(?:rempla|supprim|ins[ée]r|substitu|compl[ée]t)|"
                           r"\b(?:ins[ée]r|ajout)\w*[\s,]+(?:la|les|une|des)\s+r[ée]f[ée]rences?\b", re.I)
 # « après la référence : « 4 », sont insérés les mots : « ou du deuxième alinéa du 5 » » : la référence n'est que le
@@ -384,78 +386,80 @@ def role_alinea(alinea: str) -> str:
     return "renvoi"
 
 
-# Un alinéa peut modifier un article et n'en citer un autre qu'en passant (« L. 241-1 est modifié : le montant prévu à
-# l'article L. 136-8 est applicable ») : le rôle est celui de la CITATION, lue dans sa proposition.
-FIN_PROPOSITION = re.compile(r";|:(?!\s*(?:«|$))|(?<=[a-zé0-9)»])\.(?=\s+[A-ZÀÉ])")
-TOUT_ARTICLE = re.compile(r"\b(?:[Aa]rticles?\s+(?:" + LISTE + r")|(?:L|LO|R)\.?\s?\d+(?:-\d+)*)")
-# Ce qui sépare un mot de renvoi de l'article cité : « (prévu) au a du 1° du II de l' », « (mentionnés) aux premier et
-# deuxième alinéas du même ». Rien d'autre (ni virgule suivie d'un nouveau sujet, ni verbe).
-SUBDIVISION = (r"(?:[\s,]|[ld]['’]|\b(?:à|au|aux|de|du|des|la|le|les|et|ou|même|présent|dit|premi[eè]re?s?|derni[eè]re?s?|"
-               r"seconde?s?|\w+i[eè]mes?|avant-derni[eè]re?|alin[ée]as?|phrases?|tableaux?|colonnes?|lignes?|fin|dispositions|"
-               r"[IVX]+|[A-Z]|" + SUFFIXES + r")\b|\d+°?|°)*")
-# « par » n'est admis qu'après un participe de renvoi (« prévues par l'article ») : seul, il ne dit rien (« est remplacé par
-# l'article »).
-RENVOI = re.compile(r"\b(?:(?:pr[ée]vu|mentionn[ée]|vis[ée]|d[ée]fini|[ée]nonc[ée]|[ée]num[ée]r[ée]|institu[ée]|cit[ée]|"
-                    r"fix[ée]|d[ée]termin[ée])e?s?\b(?:\s+par\b)?|(?:figurant|r[ée]sultant|soumis|assujetti|applicable|"
-                    r"au sens|en application|en vertu|conform[ée]ment|par d[ée]rogation|sous r[ée]serve|sans pr[ée]judice|"
-                    r"pour l['’]application|selon les modalit[ée])e?s?\b)" + SUBDIVISION + "$", re.I)
-# Après « par » ou « selon les modalités de », un verbe conjugué qui suit l'article (« le taux fixé par l'article … est porté
-# à ») dit que cet article est dans le sujet de ce qui change : sans virgule entre les deux, ou juste après la virgule qui
-# ferme une incise. En cas de doute, il n'est pas un renvoi. Une incise peut aussi suivre l'auxiliaire (« est, à compter
-# de …, porté »).
-RENVOI_PAR = re.compile(r"\b(?:par|selon les modalit[ée]s?)\b" + SUBDIVISION + "$", re.I)
-VERBE_DU_SUJET = re.compile(r"\b(?:est|sont|sera|seront|peut être|peuvent être)\b(?:\s*,[^,;]*,)?\s+(?:ainsi\s+|également\s+)?"
-                            r"(?:modifi|compl[ée]t|abrog|r[ée]tabli|rempla|supprim|r[ée]dig|port|relev|major|minor|abaiss|"
-                            r"ins[ée]r|cr[ée][ée]|augment|revaloris|r[ée]dui|prorog|fix)", re.I)
-SUITE_DE_LISTE = re.compile(r"^(?:\s+(?:du|de la|de l['’])\s*(?:(?:même|présent|dit) code|" + CODE_RE + r"))?"
-                            r"\s*(?:,|et|ou|,\s*et|,\s*ou)\s+(?:à|aux?|de|du|des)\b" + SUBDIVISION + "$", re.I)
-SANS_CHANGEMENT = re.compile(r"(?<!qui )(?:\b(?:est|sont|demeurent?|restent?)\s+(?:ainsi\s+|également\s+)?(?:applicable|"
-                             r"maintenu)|\bs['’]appliqu)", re.I)
-# Un article d'une loi, d'une ordonnance ou d'un décret (hors ordonnance n° 96-50, suivie comme un code) n'est l'autre
-# article modifié que s'il est visé en tête ou après une virgule (« …, au I de l'article 5 du décret… ») ou suivi de
-# « est abrogé / modifié… » : « dans les conditions définies par l'article 12 de la présente loi » ne modifie rien.
-HORS_CODE = re.compile(r"^\s+(?:de\s+(?:la\s+|l['’]\s*|cette\s+|ladite\s+)|du\s+)(?:(?:même|présente?|dite?)\s+)?"
-                       r"(?:loi|ordonnance(?!\s*n°\s?96-50)|d[ée]cret)\b", re.I)
-EN_TETE = re.compile(r"(?:^|,)(?:[\s.\-–—]|[a-z]\)|\b(?:apr[èe]s|dans)\b)*" + SUBDIVISION + "$", re.I)
-ABROGE_OU_MODIFIE = re.compile(r"^[^.;:,]*?\b(?:est|sont)\s+(?:ainsi\s+)?(?:abrog|modifi|compl[ée]t|r[ée]tabli|r[ée]dig)",
-                               re.I)
-# Deux membres reliés par « et », chacun avec son verbe (« les limites mentionnées à l'article 197 sont majorées et
-# l'article 60 est abrogé ») : chaque citation est lue dans le sien. Jamais quand la proposition vise un article en tête
-# par « À », « Au » ou « Aux » : les deux verbes peuvent alors porter sur des mots de cet article.
-VERBE_CONJUGUE = re.compile(r"\b(?:est|sont)\s+(?:ainsi\s+|également\s+)?(?:modifi|compl[ée]t|abrog|r[ée]tabli|rempla|"
-                            r"supprim|r[ée]dig|port|relev|major|minor|abaiss|ins[ée]r|cr[ée][ée])", re.I)
-ET_NOUVEAU_SUJET = re.compile(r",?\s+et\s+(?=l['’]|les?\s|la\s|une?\s|il\s|(?:à|au|aux)\s[^,]*?\barticle[^,]*,)", re.I)
-LIEU_VISE = re.compile(r"^\W*(?:(?:[IVX]+|[A-Z]|\d+°|[a-z]\))[\s.\-–—]*)*(?:à|au|aux)\s[^,]*?\barticle", re.I)
+# Un alinéa peut modifier un article et n'en citer un autre qu'en passant. Le doute profite au rattachement : une citation
+# garde le rôle de son alinéa, et n'est écartée que si sa proposition (jusqu'au « ; » ou au point) suit mot pour mot l'un
+# des patrons fermés ci-dessous. Au moindre mot inattendu, rien n'est écarté. Dans la proposition lue, les textes entre
+# guillemets deviennent « «» » et chaque mention d'article (avec son code ou sa loi) un jeton : « ¤ » pour la citation
+# jugée, « § » pour les autres.
+FIN_PROPOSITION = re.compile(r";|(?<=[a-zé0-9)»])\.(?=\s+[A-ZÀÉ])")
+_CODES_NOMMES = (CODE_RE[1:-1] + r"|(?:même|présent|dit) code|code (?:précité|susmentionné|de commerce|du travail|du tourisme|"
+                 r"monétaire et financier|de la santé publique|de l['’]action sociale et des familles)")
+_LOI = (r"(?:présente loi|(?:même )?(?:loi|ordonnance|décret)(?: n° ?\d+(?:-\d+)*)?(?: du \d{1,2}(?:er)? [a-zéû]+ \d{4})?"
+        r"(?: de (?:finances|financement de la sécurité sociale)(?: rectificative)? pour \d{4})?(?: précitée?)?)")
+MENTION = re.compile(r"\b[Aa]rticles? " + LISTE + r"(?: (?:du |de ce |de la |de l['’])(?:" + _CODES_NOMMES + "|" + _LOI + "))?")
+# « au II de l' », « à la dernière colonne du tableau du second alinéa de l' »
+_SUB = (r"(?:(?:à|au|aux|de|du|des|la|le|les|et|même|mêmes|premi(?:er|ère)s?|derni(?:er|ère)s?|seconde?s?|\w+ièmes?|"
+        r"avant-derni(?:er|ère)|alinéas?|phrases?|paragraphes?|tableaux?|colonnes?|lignes?|fin|[IVX]+|[A-Za-z]|\d+°?|"
+        + SUFFIXES + r") |[ld]['’])*")
+_REF = r"[§¤](?:(?:,| et| ou)(?: à| aux)? " + _SUB + r"[§¤])*"
+_RENVOI = (r"(?:(?:prévu|mentionné|visé|défini|fixé)e?s? (?:à|au|aux|par)|au sens (?:de|des|du)|"
+           r"selon les modalités (?:de|des|du)|à compter de la date fixée par) ?")
+_NUMERO = (r"(?:(?:(?:[IVX]+|[A-Z])(?: bis| ter| quater)?(?: \(nouveau\))?\. ?(?:[-–—] ?)?|"
+           r"\d+°(?: bis| ter| quater)?(?: \(nouveau\))? |[a-z]\) ))*")
+_POUR = (r"(?:Pour les \w+ mentionnée?s (?:à|au|aux|par) (?P<a>" + _SUB + _REF + r")"
+         r"(?:,? (?:perçue?s|versée?s|réalisée?s) en \d{4})?, )")
+_REDACTION = r"(?:, dans sa rédaction (?:en vigueur|(?:résultant|issue) (?:de|du) [^,;:«]*|antérieure à [^,;:«]*),)?"
+_CITE = r"«¤?»"
+_MOTS = r"(?:les mots|le mot|le montant|le taux|le nombre|l['’]année|la date)(?: ?:)? " + _CITE
+# Verbe unique de P4, et rien d'autre après lui que ce qu'il écrit
+_CHANGE = (r"(?:est|sont) (?:ainsi )?(?:abrogée?s?|modifiée?s?|complétée?s?|rétablie?s?|rédigée?s?|remplacée?s?)"
+           r"(?: ainsi rédigée?s?| par les dispositions suivantes| par les mots ?: " + _CITE + r")?(?: ?:)?")
+_B = r"(?:[Ll]['’]|[Ll]es )§" + _REDACTION
+# P2 : « … l'article A est applicable / s'applique », en fin de proposition ou avant « et l'article »
+SANS_CHANGEMENT = re.compile(
+    r"(?:(?:^" + _NUMERO + r"|: « )(?:En cas de [^,§¤:;]*, )?|\bet |" + _RENVOI + _SUB + r")(?:[Ll]['’]|[Ll]es |aux? )?¤ "
+    r"(?:est applicable|sont applicables|s['’]applique(?:nt)?)(?=[ .;»]*$|,? et l['’]§)")
+# P3 et P4 : la proposition entière ; la citation n'est écartée que dans un groupe « a » (référence) ou « corps »
+SEULEMENT_CITE = tuple(re.compile(_NUMERO + motif + r" ?[.;]?") for motif in (
+    # P3 : « À l'article B, … » suppression, ou mots entre guillemets remplacés, insérés ou supprimés
+    _POUR + r"?(?:À|Au|Aux|à|au|aux) " + _SUB + r"§" + _REDACTION + r",? (?P<corps>"
+    r"(?:(?:après|avant) " + _MOTS + r", (?:sont insérés|est inséré) " + _MOTS + r"|"
+    + _MOTS + r" (?:est|sont) (?:remplacée?s? par " + _MOTS + r"|supprimée?s?)|"
+    r"(?:le|la|les) \w+ " + _RENVOI + _SUB + _REF + r" (?:est|sont) supprimée?s?))",
+    # P4 : « Par dérogation à A, B est abrogé », « Pour les … mentionnés à A, B est abrogé »
+    r"Par dérogation (?:à|au|aux) (?P<a>" + _SUB + _REF + r"), " + _B + " " + _CHANGE,
+    _POUR + _B + " " + _CHANGE,
+    # « B est abrogé pour les … mentionnés à A »
+    _B + r" (?:est|sont) abrogée?s? pour les \w+ mentionnée?s (?:à|au|aux|par) (?P<a>" + _SUB + _REF + r")",
+    # « B est complété par les mots : « … » au sens de A »
+    _B + r" (?:est|sont) complétée?s? par les mots ?: " + _CITE + r" (?:dans les conditions )?" + _RENVOI
+    + r"(?P<a>" + _SUB + _REF + r")",
+))
+
+# Une proposition qui ne fait que mettre à jour une référence, dans un alinéa qui modifie par ailleurs
+COORDINATION_SEULE = re.compile(_NUMERO + r"(?:À|Au|Aux|à|au|aux) " + _SUB + r"¤" + _REDACTION + r",? la référence(?: ?:)? "
+                                + _CITE + r" est remplacée par la référence(?: ?:)? " + _CITE + r" ?[.;]?")
 
 
-def _membre(prop: str, pos: int) -> tuple[str, int]:
-    """Membre de la proposition qui porte la citation, et la position de celle-ci dans ce membre."""
-    if LIEU_VISE.search(prop):
-        return prop, pos
-    debut = 0
-    for m in ET_NOUVEAU_SUJET.finditer(prop):
-        if VERBE_CONJUGUE.search(prop, debut, m.start()) and VERBE_CONJUGUE.search(prop, m.end()):
-            if m.end() > pos:
-                return prop[debut:m.start()], pos - debut
-            debut = m.end()
-    return prop[debut:], pos - debut
+def _guillemets(l: str) -> list[tuple[int, int]]:
+    """Portées (début, fin) des textes entre guillemets de premier niveau, guillemets imbriqués compris. Un « jamais
+    refermé n'ouvre aucune portée."""
+    ouverts, portees = [], []
+    for m in re.finditer(r"[«»]", l):
+        if m.group(0) == "«":
+            ouverts.append(m.start())
+        elif ouverts:
+            debut = ouverts.pop()
+            portees = [p for p in portees if p[0] < debut] + [(debut, m.end())]
+    return portees
 
 
-def role_citation(alinea: str, position: int) -> str:
-    """« modifie », « coordination » ou « renvoi » : ce que fait l'alinéa de l'article cité à cette position (celle que
-    donne `_citations_par_alinea`).
-
-    La citation est lue dans sa proposition (jusqu'au « ; », au « : » qui n'ouvre ni guillemets ni bloc, ou au point) :
-    une proposition qui ne modifie rien ne fait que citer. Dans une proposition qui modifie, l'article introduit par un
-    mot de renvoi (« prévu à », « mentionné au I de », « par dérogation à ») n'est que cité dès qu'un autre article y est
-    nommé sans mot de renvoi : c'est cet autre article qui est modifié. S'il n'y en a pas, la phrase change bien la règle
-    de l'article cité (« les tarifs mentionnés à l'article L. 312-1 sont minorés »). L'« autre article » est cherché dans
-    le même membre de phrase (`_membre`) et un article de loi ou de décret seulement cité ne compte pas (`HORS_CODE`).
-    Les renvois « prévu par », « fixé par », « selon les modalités de »… ne valent pas pour l'article suivi d'un « est /
-    sont / sera / peut être » + verbe de modification (`RENVOI_PAR`), sans virgule entre les deux ou juste après la virgule
-    d'une incise : il reste « modifie »."""
-    l = re.sub(r"[\u2010\u2011]", "-", alinea).replace("\u00a0", " ").replace("\u202f", " ")
-    masque = re.sub(r"«[^»]*»", lambda m: "«" + " " * (len(m.group(0)) - 2) + "»", l)
+def _proposition(l: str, position: int) -> tuple[str, str]:
+    """La proposition qui porte la citation à cette position : telle qu'écrite, et avec ses jetons."""
+    portees = _guillemets(l)
+    masque = l
+    for d, f in portees:
+        masque = masque[:d] + "«" + " " * (f - d - 2) + "»" + masque[f:]
     debut, fin = 0, len(l)
     for m in FIN_PROPOSITION.finditer(masque):
         if m.end() <= position:
@@ -463,28 +467,54 @@ def role_citation(alinea: str, position: int) -> str:
         else:
             fin = m.end()
             break
-    role = role_alinea(l[debut:fin])
+    dans = next(((d, f) for d, f in portees if d < position < f), None)
+    # la position peut précéder le mot « article » (« l'article », « aux articles ») : première mention qui la suit
+    vise = None if dans else next((m.start() for m in MENTION.finditer(masque) if m.end() > position), None)
+    texte, fait = "", debut
+    jetons = [(m.start(), m.end(), "¤" if m.start() == vise else "§") for m in MENTION.finditer(masque, debut, fin)]
+    jetons += [(d, f, "«¤»" if (d, f) == dans else "«»") for d, f in portees if debut <= d and f <= fin]
+    for d, f, jeton in sorted(jetons):
+        texte, fait = texte + l[fait:d] + jeton, f
+    texte = re.sub(r"\s+", " ", texte + l[fait:fin]).strip()
+    return l[debut:fin], texte
+
+
+# P1 : « dans sa rédaction résultant du 11° du I de l'article 21 de la loi n° … » ne fait que dire quelle version est
+# modifiée. L'extraction lit cet article de loi comme un article de code (« 21 de la » passe pour un numéro) ; elle n'est
+# pas changée, car d'autres rattachements en dépendent : la citation est seulement écartée des articles modifiés.
+VERSION_DE_LOI = re.compile(r"\br[ée]daction\s+(?:r[ée]sultant|issue)\s+(?:de|du)\s[^,;:«]*?"
+                            r"(?=articles?\s+\d+(?:-\d+)*\s+de\s+la\s+loi\s+n°)", re.I)
+
+
+def _seulement_citee(texte: str) -> bool:
+    """La proposition (avec ses jetons) suit-elle l'un des patrons fermés P2 à P4 ?"""
+    if SANS_CHANGEMENT.search(texte):
+        return True
+    for motif in SEULEMENT_CITE:
+        m = motif.fullmatch(texte)
+        if m and any("¤" in (v or "") for v in m.groupdict().values()):
+            return True
+    return False
+
+
+def role_citation(alinea: str, position: int) -> str:
+    """« modifie », « coordination » ou « renvoi » : ce que fait l'alinéa de l'article cité à cette position (celle que
+    donne `_citations_par_alinea`).
+
+    C'est le rôle de l'alinéa entier (`role_alinea`), sauf pour l'article de loi qui ne date qu'une rédaction (`VERSION_DE_LOI`) et
+    dans deux cas lus dans la proposition (« ; » ou point) de la citation : une proposition qui ne fait que remplacer une référence (`COORDINATION_SEULE`) dit « coordination », et un
+    article que les patrons fermés P2 à P4 montrent seulement cité dit « renvoi ». Rien n'est ajouté par rapport au rôle
+    de l'alinéa."""
+    l = re.sub(r"[\u2010\u2011]", "-", alinea).replace("\u00a0", " ").replace("\u202f", " ")
+    role = role_alinea(l)
     if role != "modifie":
         return role
-    prop, pos = masque[debut:fin], position - debut
-    suite = SANS_CHANGEMENT.search(prop, pos)
-    if suite and not VERBE_MODIFICATION.search(prop, pos, suite.start()):
+    if any(m.start() < position <= m.end() for m in VERSION_DE_LOI.finditer(l)):
         return "renvoi"
-    prop, pos = _membre(prop, pos)
-    renvois, precedent = [], None
-    for m in TOUT_ARTICLE.finditer(prop):
-        en_liste = bool(precedent and renvois[-1][1] and SUITE_DE_LISTE.search(prop[precedent.end():m.start()]))
-        hors = HORS_CODE.search(prop[m.end():])
-        ignore = bool(hors) and not (EN_TETE.search(prop[:m.start()]) or ABROGE_OU_MODIFIE.search(prop[m.end():]))
-        renvois.append((m, en_liste or bool(RENVOI.search(prop[:m.start()])), ignore))
-        precedent = m
-    # la position peut précéder le mot « article » (« l'article », « aux articles ») : premier article qui la suit
-    vise, est_renvoi = next(((m, r) for m, r, _ in renvois if m.end() > pos), (None, False))
-    if est_renvoi and RENVOI_PAR.search(prop[:vise.start()]):
-        verbe = VERBE_DU_SUJET.search(prop, vise.end())
-        entre = prop[vise.end():verbe.start()].rstrip() if verbe else ""
-        est_renvoi = not verbe or ("," in entre and not entre.endswith(","))
-    return "renvoi" if est_renvoi and not all(r or ignore for _, r, ignore in renvois) else "modifie"
+    proposition, texte = _proposition(l, position)
+    if COORDINATION_SEULE.fullmatch(texte) and not remplace_une_valeur(proposition):
+        return "coordination"
+    return "renvoi" if _seulement_citee(texte) else "modifie"
 
 
 def _citations_qui_modifient(alineas: list[str]) -> list[tuple[str, str, int]]:
