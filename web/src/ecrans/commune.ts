@@ -92,6 +92,7 @@ export function blocBudget(b: Budgets, c: Budgets['collectivites'][string], titr
     `Dépenses de ${c.nom}, en euros sur 100 €`,
     -1,
   )}
+  ${Math.abs(reste) >= 1 ? `<p class="aide">Ligne « Autres » : ${badgeCalcule('total des dépenses moins les postes listés au-dessus, même année et même collectivité')}</p>` : ''}
   <ul>
     ${impots !== null && rec ? `<li>Impôts locaux perçus : ${h(eurLisible(impots))}, soit ${h(sur100((impots / rec) * 100))} sur 100 € de recettes de fonctionnement.</li>` : ''}
     ${etat !== null && rec ? `<li>Versé par l’État (dotations, compensations) : ${h(eurLisible(etat))}, soit ${h(sur100((etat / rec) * 100))} sur 100 € de recettes de fonctionnement.</li>` : ''}
