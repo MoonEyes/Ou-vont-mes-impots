@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 // Issue #19 : les montants « sur 100 € dépensés » d'un bloc de budget totalisent 100 (à l'arrondi près). Les postes
 // listés ne couvrent pas toutes les dépenses : le reste doit apparaître (ligne « Autres » ou équivalent).
 import { describe, expect, it } from 'vitest'
@@ -36,4 +37,14 @@ describe('budget d’une collectivité, sur 100 € dépensés (issue #19)', () 
       expect(Math.abs(total - 100), `total affiché : ${total.toFixed(1)} € sur 100 €`).toBeLessThanOrEqual(0.5)
     })
   }
+
+  it('la ligne « Autres » est calculée par le site : badge et méthode écrits sous les barres (NEUTRALITE, règle 11)', () => {
+    const b: Budgets = { millesime: '2025', source: 'data.ofgl.fr', annees: ['2025'], agregats: AGREGATS, collectivites: {} }
+    const d = document.createElement('div')
+    d.innerHTML = blocBudget(b, { nom: 'Nantes', population: {}, eur: { '2025': VILLES[0][1] } }, 'Le budget de Nantes', false)
+    const apres = d.querySelector('ul.barres')!.nextElementSibling!
+    expect(apres.querySelector('[data-calcule]'), 'badge « Calculé par le site »').not.toBeNull()
+    expect(apres.querySelector('.methode-calcul')?.textContent).toMatch(/total des dépenses moins les postes/)
+    expect(apres.textContent).toMatch(/Autres/)
+  })
 })
