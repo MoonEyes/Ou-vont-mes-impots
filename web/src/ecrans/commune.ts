@@ -35,6 +35,7 @@ const DEPENSES: [string, string][] = [
   ['depenses_intervention', 'Aides et subventions versées'],
   ['charges_financieres', 'Intérêts de la dette'],
   ['depenses_equipement', 'Équipements (travaux, bâtiments)'],
+  ['subventions_versees_equipement', 'Subventions d’équipement versées'],
   ['remboursement_dette', 'Remboursement d’emprunts'],
 ]
 
@@ -75,17 +76,23 @@ export function blocBudget(b: Budgets, c: Budgets['collectivites'][string], titr
   const etat = lire(b, c.eur, an, 'concours_etat')
   const impots = lire(b, c.eur, an, 'impots_locaux')
   const dette = lire(b, c.eur, an, 'encours_dette')
-  const lignes = DEPENSES.map(([k, n]) => ({ k, n, v: lire(b, c.eur, an, k) })).filter((x) => x.v !== null && x.v > 0)
+  const lignes = DEPENSES.map(([k, n]) => ({ n, v: lire(b, c.eur, an, k) ?? 0 })).filter((x) => x.v !== 0)
+  // Les postes listés ne couvrent pas tout : l'écart avec le total a sa ligne. Il est négatif quand les postes publiés
+  // dépassent le total (corrections comptables), et le signe est alors gardé.
+  const reste = total - lignes.reduce((s, x) => s + x.v, 0)
+  if (Math.abs(reste) >= 1) lignes.push({ n: reste > 0 ? 'Autres dépenses' : 'Autres (solde négatif)', v: reste })
+  const part = (x: number) => (x < 0 ? `-${sur100(-x)}` : sur100(x))
   return `<h2>${pastilleNiveau(niveau)}${h(titre)}</h2>
 <div class="carte"${cle ? ' data-cle' : ''}${niveau ? ` data-niveau="${niveau}"` : ''}>
   <p class="grand-chiffre">${cle ? surligne(eurLisible(total)) : h(eurLisible(total))}</p>
   <p class="sous-chiffre">de dépenses en ${h(an)}${pop ? `, soit ${h(eur(total / pop))} par habitant` : ''}. Sur 100 € dépensés :</p>
   ${barres(
-    lignes.map((x) => ({ nom: x.n, valeur: x.v!, texte: sur100((x.v! / total) * 100), detail: eurLisible(x.v!) })),
+    lignes.map((x) => ({ nom: x.n, valeur: x.v, texte: part((x.v / total) * 100), detail: eurLisible(x.v) })),
     undefined,
     `Dépenses de ${c.nom}, en euros sur 100 €`,
     -1,
   )}
+  ${Math.abs(reste) >= 1 ? `<p class="aide">Ligne « Autres » : ${badgeCalcule('total des dépenses moins les postes listés au-dessus, même année et même collectivité')}</p>` : ''}
   <ul>
     ${impots !== null && rec ? `<li>Impôts locaux perçus : ${h(eurLisible(impots))}, soit ${h(sur100((impots / rec) * 100))} sur 100 € de recettes de fonctionnement.</li>` : ''}
     ${etat !== null && rec ? `<li>Versé par l’État (dotations, compensations) : ${h(eurLisible(etat))}, soit ${h(sur100((etat / rec) * 100))} sur 100 € de recettes de fonctionnement.</li>` : ''}
