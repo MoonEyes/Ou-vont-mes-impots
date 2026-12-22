@@ -240,10 +240,13 @@ def controler_exact(avant: dict[str, int], apres: dict[str, int],
         for c in manque:
             refus.append(f"{a} : fichier {c} absent {'de la référence' if c not in avant else 'après le passage'} "
                          f"(exception exacte : présence avant et après exigée)")
-        ailleurs = [(c, avant[c], apres.get(c, 0)) for c in sorted(avant)
-                    if axe(c) == a and c not in nommes and apres.get(c, 0) < avant[c]]
+        ailleurs = [(c, avant[c], apres.get(c)) for c in sorted(avant)
+                    if axe(c) == a and c not in nommes and (c not in apres or apres[c] < avant[c])]
         for c, av, ap in ailleurs:
             qui = c if _nommable(c) else "[chemin restreint, non nommé]"
+            if ap is None:
+                refus.append(f"{a} : {qui} absent après le passage (seules les pertes nommées sont admises)")
+                continue
             refus.append(f"{a} : {qui} perd {av - ap} ligne(s) ({av} -> {ap}) alors que l'exception ne nomme "
                          f"que {', '.join(sorted(nommes))}")
         if manque:
