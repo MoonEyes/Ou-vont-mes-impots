@@ -717,6 +717,58 @@ def test_temoin_l_article_de_l_impot_seulement_cite_reste_un_renvoi(impot, aline
     assert not ok and "renvoi ou une coordination" in motif
 
 
+@pytest.mark.parametrize("suite", [
+    # Phrases fictives : l'autre article est introduit par « … par » ou « selon les modalités de ». Il n'est que cité,
+    # l'article de l'impôt reste modifié.
+    "dans les conditions prévues par l’article L. 225-1 du code de commerce.",
+    "dans les conditions définies par l’article L. 225-1 du code de commerce.",
+    "à compter de la date fixée par l’article L. 241-1 du même code.",
+    "dans les conditions définies par l’article 3 du règlement (UE) n° 1408/2013.",
+    "à compter de la date fixée par l’article 2 de l’arrêté du 3 mars 2025.",
+    "dans les conditions définies par l’article 72-2 de la Constitution.",
+    "selon les modalités de l’article L. 225-1 du code de commerce.",
+])
+def test_un_article_cite_par_un_renvoi_en_par_ne_fait_pas_de_l_article_de_l_impot_un_renvoi(suite):
+    alinea = "Le taux prévu à l’article L. 136-8 du code de la sécurité sociale est porté à 10 % " + suite
+    assert ("CSS", "L. 136-8") in Q.citations_modifiees([alinea])
+    ok, motif = Q.objet_de_l_impot("csg", [alinea])
+    assert ok, motif
+
+
+@pytest.mark.parametrize("renvoi", [
+    # témoins déjà reconnus aujourd'hui
+    "dans les conditions prévues à",
+    "au sens de",
+    # formes en « par » et « selon les modalités de »
+    "dans les conditions prévues par",
+    "dans les conditions définies par",
+    "à compter de la date fixée par",
+    "selon les modalités de",
+])
+def test_temoin_l_article_de_l_impot_cite_par_un_renvoi_en_par_reste_un_renvoi(renvoi):
+    # un autre article est vraiment modifié : celui de l'impôt n'est que cité
+    alinea = ("L’article L. 241-1 du code de la sécurité sociale est complété par les mots : « et de la branche » "
+              + renvoi + " l’article L. 136-8 du même code.")
+    assert Q.citations_modifiees([alinea]) == [("CSS", "L. 241-1")]
+    ok, motif = Q.objet_de_l_impot("csg", [alinea])
+    assert not ok and "renvoi ou une coordination" in motif
+
+
+@pytest.mark.parametrize("phrase", [
+    # Phrases fictives : l'article de l'impôt est dans le groupe sujet du verbe qui change, un autre article est cité.
+    "Le taux fixé par {a} est porté à 10 % du plafond de {b}.",
+    "Le taux fixé par {a} est remplacé par le taux de {b}.",
+    "L’exonération prévue par {a} est abrogée à compter de l’entrée en vigueur de {b}.",
+    "Les taux prévus par {a} et celui de {b} sont majorés.",
+    "Le taux fixé par {a} peut être porté à 10 % du plafond de {b}.",
+])
+def test_un_article_de_l_impot_sujet_du_verbe_apres_par_reste_retenu_en_partie(phrase):
+    alinea = phrase.format(a="l’article L. 136-8 du code de la sécurité sociale", b="l’article L. 241-1 du même code")
+    ok, motif = Q.objet_de_l_impot("csg", [alinea])
+    assert ok, motif
+    assert Q.en_partie_de_l_impot("csg", [alinea])
+
+
 def _amendement(uid, numero, alineas, **kw):
     a = {"uid": uid, "texte": "PLFSS 2026", "document": "PRJLANR5L17B2141", "numero": numero, "numero_long": numero,
          "date": "2025-12-05", "sort": "Adopté", "article_vise": None, "cosignataires": 0,

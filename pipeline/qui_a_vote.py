@@ -393,10 +393,17 @@ TOUT_ARTICLE = re.compile(r"\b(?:[Aa]rticles?\s+(?:" + LISTE + r")|(?:L|LO|R)\.?
 SUBDIVISION = (r"(?:[\s,]|[ld]['’]|\b(?:à|au|aux|de|du|des|la|le|les|et|ou|même|présent|dit|premi[eè]re?s?|derni[eè]re?s?|"
                r"seconde?s?|\w+i[eè]mes?|avant-derni[eè]re?|alin[ée]as?|phrases?|tableaux?|colonnes?|lignes?|fin|dispositions|"
                r"[IVX]+|[A-Z]|" + SUFFIXES + r")\b|\d+°?|°)*")
-RENVOI = re.compile(r"\b(?:pr[ée]vu|mentionn[ée]|vis[ée]|d[ée]fini|[ée]nonc[ée]|[ée]num[ée]r[ée]|institu[ée]|cit[ée]|fix[ée]|"
-                    r"d[ée]termin[ée]|figurant|r[ée]sultant|soumis|assujetti|applicable|au sens|en application|en vertu|"
-                    r"conform[ée]ment|par d[ée]rogation|sous r[ée]serve|sans pr[ée]judice|pour l['’]application)"
-                    r"e?s?\b" + SUBDIVISION + "$", re.I)
+# « par » n'est admis qu'après un participe de renvoi (« prévues par l'article ») : seul, il ne dit rien (« est remplacé par
+# l'article »).
+RENVOI = re.compile(r"\b(?:(?:pr[ée]vu|mentionn[ée]|vis[ée]|d[ée]fini|[ée]nonc[ée]|[ée]num[ée]r[ée]|institu[ée]|cit[ée]|"
+                    r"fix[ée]|d[ée]termin[ée])e?s?\b(?:\s+par\b)?|(?:figurant|r[ée]sultant|soumis|assujetti|applicable|"
+                    r"au sens|en application|en vertu|conform[ée]ment|par d[ée]rogation|sous r[ée]serve|sans pr[ée]judice|"
+                    r"pour l['’]application|selon les modalit[ée])e?s?\b)" + SUBDIVISION + "$", re.I)
+# Après « par » ou « selon les modalités de », un verbe conjugué qui suit l'article sans virgule (« le taux fixé par l'article
+# … est porté à ») dit que cet article est dans le sujet de ce qui change : en cas de doute, il n'est pas un renvoi.
+RENVOI_PAR = re.compile(r"\b(?:par|selon les modalit[ée]s?)\b" + SUBDIVISION + "$", re.I)
+VERBE_DU_SUJET = re.compile(r"\b(?:est|sont|peut être|peuvent être)\s+(?:ainsi\s+|également\s+)?(?:modifi|compl[ée]t|abrog|"
+                            r"r[ée]tabli|rempla|supprim|r[ée]dig|port|relev|major|minor|abaiss|ins[ée]r|cr[ée][ée])", re.I)
 SUITE_DE_LISTE = re.compile(r"^(?:\s+(?:du|de la|de l['’])\s*(?:(?:même|présent|dit) code|" + CODE_RE + r"))?"
                             r"\s*(?:,|et|ou|,\s*et|,\s*ou)\s+(?:à|aux?|de|du|des)\b" + SUBDIVISION + "$", re.I)
 SANS_CHANGEMENT = re.compile(r"(?<!qui )(?:\b(?:est|sont|demeurent?|restent?)\s+(?:ainsi\s+|également\s+)?(?:applicable|"
@@ -440,7 +447,9 @@ def role_citation(alinea: str, position: int) -> str:
     mot de renvoi (« prévu à », « mentionné au I de », « par dérogation à ») n'est que cité dès qu'un autre article y est
     nommé sans mot de renvoi : c'est cet autre article qui est modifié. S'il n'y en a pas, la phrase change bien la règle
     de l'article cité (« les tarifs mentionnés à l'article L. 312-1 sont minorés »). L'« autre article » est cherché dans
-    le même membre de phrase (`_membre`) et un article de loi ou de décret seulement cité ne compte pas (`HORS_CODE`)."""
+    le même membre de phrase (`_membre`) et un article de loi ou de décret seulement cité ne compte pas (`HORS_CODE`).
+    Les renvois « prévu par », « fixé par », « selon les modalités de »… ne valent pas pour l'article suivi, sans virgule,
+    d'un « est / sont / peut être » + verbe de modification (`RENVOI_PAR`) : il reste « modifie »."""
     l = re.sub(r"[\u2010\u2011]", "-", alinea).replace("\u00a0", " ").replace("\u202f", " ")
     masque = re.sub(r"«[^»]*»", lambda m: "«" + " " * (len(m.group(0)) - 2) + "»", l)
     debut, fin = 0, len(l)
@@ -466,7 +475,10 @@ def role_citation(alinea: str, position: int) -> str:
         renvois.append((m, en_liste or bool(RENVOI.search(prop[:m.start()])), ignore))
         precedent = m
     # la position peut précéder le mot « article » (« l'article », « aux articles ») : premier article qui la suit
-    est_renvoi = next((r for m, r, _ in renvois if m.end() > pos), False)
+    vise, est_renvoi = next(((m, r) for m, r, _ in renvois if m.end() > pos), (None, False))
+    if est_renvoi and RENVOI_PAR.search(prop[:vise.start()]):
+        verbe = VERBE_DU_SUJET.search(prop, vise.end())
+        est_renvoi = not verbe or "," in prop[vise.end():verbe.start()]
     return "renvoi" if est_renvoi and not all(r or ignore for _, r, ignore in renvois) else "modifie"
 
 
