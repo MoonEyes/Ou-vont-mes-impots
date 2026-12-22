@@ -580,10 +580,15 @@ def liens_arbre(chemin: Path, doc: dict) -> list[str]:
     manquants = []
 
     def parcourir(n):
-        if "fichier" in n and not (SITE / n["fichier"]).exists():
-            manquants.append(f"{n['id']} -> {n['fichier']} introuvable")
-        for e in n.get("enfants", []):
-            parcourir(e)
+        if not isinstance(n, dict):
+            return  # la non-conformite de ce noeud est deja signalee par le schema
+        fichier = n.get("fichier")
+        if isinstance(fichier, str) and fichier and not (SITE / fichier).exists():
+            manquants.append(f"{n.get('id', '?')} -> {fichier} introuvable")
+        enfants = n.get("enfants")
+        if isinstance(enfants, list):
+            for e in enfants:
+                parcourir(e)
 
     parcourir(doc)
     return manquants

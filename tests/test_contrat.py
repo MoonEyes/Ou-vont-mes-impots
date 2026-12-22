@@ -109,3 +109,26 @@ def test_lot_parallele_et_cache_donnent_le_meme_resultat(tmp_path):
     bon.write_text('{"genere_le": 3}', encoding="utf-8")   # meme chemin, contenu devenu non conforme
     assert vc._valider_lot(("meta.schema.json", [str(bon)]))[0][1]
     vc._init_processus(set())
+
+
+def test_arbre_invalide_rapporte_erreur_schema_sans_interrompre_lot(tmp_path):
+    invalide = tmp_path / "arbre.json"
+    invalide.write_text("null", encoding="utf-8")
+    suivant = tmp_path / "suivant.json"
+    suivant.write_text("{", encoding="utf-8")
+    premier, second = vc._valider_lot(("arbre_etat.schema.json", [str(invalide), str(suivant)]))
+    assert premier[0] == str(invalide) and premier[1] and premier[2] is None
+    assert second[0] == str(suivant) and "JSON illisible" in second[1][0]
+
+
+def test_arbre_invalide_conserve_les_diagnostics_des_liens(tmp_path, monkeypatch):
+    monkeypatch.setattr(vc, "SITE", tmp_path)
+    arbre = tmp_path / "racine.json"
+    noeud = {"id": "test", "nom": "Test", "niveau": "action", "md": 1}
+    arbre.write_text(json.dumps({
+        **noeud, "md": "x", "enfants": [None, {"fichier": 17, "enfants": False},
+                                        {**noeud, "fichier": "arbre/absent.json", "nb_enfants": 1}],
+    }), encoding="utf-8")
+    _, erreurs, cle = vc._valider_lot(("arbre_etat.schema.json", [str(arbre)]))[0]
+    assert cle is None and any("introuvable" not in err for err in erreurs)
+    assert "test -> arbre/absent.json introuvable" in erreurs
