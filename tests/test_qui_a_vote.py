@@ -653,6 +653,70 @@ def test_un_changement_qui_ne_cite_que_l_article_de_l_impot_reste_une_modificati
     assert Q.citations_modifiees([alinea]) == [article]
 
 
+@pytest.mark.parametrize("impot, article, alinea", [
+    # Phrases fictives : l'autre article nommé est celui d'une loi, d'une ordonnance ou d'un décret. Il ne porte pas le
+    # changement, l'article de l'impôt reste modifié.
+    ("accises_energie", ("CIBS", "L. 312-1"),
+     "Pour l’année 2027, les tarifs normaux de l’accise sur les énergies mentionnée à l’article L. 312-1 du code des "
+     "impositions sur les biens et services sont minorés de 10 euros par mégawattheure dans les conditions définies par "
+     "l’article 12 de la présente loi."),
+    ("csg", ("CSS", "L. 136-8"),
+     "Le taux prévu à l’article L. 136-8 du code de la sécurité sociale est porté à 10 % à compter de la date fixée par "
+     "l’article 5 de la loi n° 2025-1 du 2 janvier 2025."),
+    ("csg", ("CSS", "L. 136-8"),
+     "Le taux prévu à l’article L. 136-8 du code de la sécurité sociale est porté à 10 % dans les conditions définies "
+     "par l’article 3 de l’ordonnance n° 2025-2 du 3 mars 2025."),
+    ("csg", ("CSS", "L. 136-8"),
+     "Le taux prévu à l’article L. 136-8 du code de la sécurité sociale est porté à 10 % à compter de la date fixée par "
+     "l’article 2 du décret n° 2025-3 du 4 avril 2025."),
+    # ordre inverse : l'article de la loi est nommé avant celui de l'impôt
+    ("csg", ("CSS", "L. 136-8"),
+     "À compter de la date fixée par l’article 5 de la loi n° 2025-1 du 2 janvier 2025, le taux prévu à l’article "
+     "L. 136-8 du code de la sécurité sociale est porté à 10 %."),
+    # Phrases fictives : l'autre article est modifié par un second verbe, qui ne retire rien au premier changement
+    ("impot_revenu", ("CGI", "197"),
+     "Pour 2027, les limites mentionnées à l’article 197 du code général des impôts sont majorées de 2 % et l’article "
+     "60 du même code est abrogé."),
+    ("impot_revenu", ("CGI", "197"),
+     "L’article 60 du code général des impôts est abrogé et les limites mentionnées à l’article 197 du même code sont "
+     "majorées de 2 %."),
+    # le second membre ouvre par « à / au … article …, », « il est inséré » ou « un article … est inséré »
+    ("impot_revenu", ("CGI", "197"),
+     "Les limites mentionnées à l’article 197 du code général des impôts sont majorées de 2 % et au premier alinéa de "
+     "l’article 60 du même code, les mots : « a » sont remplacés par les mots : « b »."),
+    ("impot_revenu", ("CGI", "197"),
+     "Les limites mentionnées à l’article 197 du code général des impôts sont majorées de 2 % et il est inséré un "
+     "article 60 bis dans le même code."),
+    ("impot_revenu", ("CGI", "197"),
+     "Les limites mentionnées à l’article 197 du code général des impôts sont majorées de 2 % et un article 60 bis est "
+     "inséré dans le même code."),
+])
+def test_un_article_de_loi_ou_un_second_verbe_ne_fait_pas_de_l_article_de_l_impot_un_renvoi(impot, article, alinea):
+    assert article in Q.citations_modifiees([alinea])
+    ok, motif = Q.objet_de_l_impot(impot, [alinea])
+    assert ok, motif
+
+
+@pytest.mark.parametrize("impot, alinea", [
+    # seul l'article de la loi est modifié : l'article de l'impôt n'est que cité
+    ("csg", "L’article 12 de la loi n° 2025-1 du 2 janvier 2025 est abrogé pour les revenus mentionnés à l’article "
+            "L. 136-8 du code de la sécurité sociale."),
+    # le second verbe modifie un autre article, et l'article de l'impôt ne fait que s'appliquer
+    ("impot_revenu", "Les limites mentionnées à l’article 197 du code général des impôts s’appliquent et l’article 60 "
+                     "du même code est abrogé."),
+    # la loi est modifiée en milieu de phrase, après une virgule : remplacement, ou titre qui contient des virgules
+    ("csg", "Pour les revenus mentionnés à l’article L. 136-8 du code de la sécurité sociale, l’article 5 de la loi "
+            "n° 2025-1 du 2 janvier 2025 est remplacé par les dispositions suivantes :"),
+    ("csg", "Pour les revenus mentionnés à l’article L. 136-8 du code de la sécurité sociale perçus en 2027, au I de "
+            "l’article 5 de la loi n° 2025-1, le montant : « 1 € » est remplacé par le montant : « 2 € »."),
+    ("csg", "Pour les revenus mentionnés à l’article L. 136-8 du code de la sécurité sociale, l’article 5 de la loi "
+            "n° 2025-1 du 2 janvier 2025, dans sa rédaction en vigueur, est abrogé."),
+])
+def test_temoin_l_article_de_l_impot_seulement_cite_reste_un_renvoi(impot, alinea):
+    ok, motif = Q.objet_de_l_impot(impot, [alinea])
+    assert not ok and "renvoi ou une coordination" in motif
+
+
 def _amendement(uid, numero, alineas, **kw):
     a = {"uid": uid, "texte": "PLFSS 2026", "document": "PRJLANR5L17B2141", "numero": numero, "numero_long": numero,
          "date": "2025-12-05", "sort": "Adopté", "article_vise": None, "cosignataires": 0,

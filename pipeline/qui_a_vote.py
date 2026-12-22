@@ -401,6 +401,34 @@ SUITE_DE_LISTE = re.compile(r"^(?:\s+(?:du|de la|de l['’])\s*(?:(?:même|prés
                             r"\s*(?:,|et|ou|,\s*et|,\s*ou)\s+(?:à|aux?|de|du|des)\b" + SUBDIVISION + "$", re.I)
 SANS_CHANGEMENT = re.compile(r"(?<!qui )(?:\b(?:est|sont|demeurent?|restent?)\s+(?:ainsi\s+|également\s+)?(?:applicable|"
                              r"maintenu)|\bs['’]appliqu)", re.I)
+# Un article d'une loi, d'une ordonnance ou d'un décret (hors ordonnance n° 96-50, suivie comme un code) n'est l'autre
+# article modifié que s'il est visé en tête ou après une virgule (« …, au I de l'article 5 du décret… ») ou suivi de
+# « est abrogé / modifié… » : « dans les conditions définies par l'article 12 de la présente loi » ne modifie rien.
+HORS_CODE = re.compile(r"^\s+(?:de\s+(?:la\s+|l['’]\s*|cette\s+|ladite\s+)|du\s+)(?:(?:même|présente?|dite?)\s+)?"
+                       r"(?:loi|ordonnance(?!\s*n°\s?96-50)|d[ée]cret)\b", re.I)
+EN_TETE = re.compile(r"(?:^|,)(?:[\s.\-–—]|[a-z]\)|\b(?:apr[èe]s|dans)\b)*" + SUBDIVISION + "$", re.I)
+ABROGE_OU_MODIFIE = re.compile(r"^[^.;:,]*?\b(?:est|sont)\s+(?:ainsi\s+)?(?:abrog|modifi|compl[ée]t|r[ée]tabli|r[ée]dig)",
+                               re.I)
+# Deux membres reliés par « et », chacun avec son verbe (« les limites mentionnées à l'article 197 sont majorées et
+# l'article 60 est abrogé ») : chaque citation est lue dans le sien. Jamais quand la proposition vise un article en tête
+# par « À », « Au » ou « Aux » : les deux verbes peuvent alors porter sur des mots de cet article.
+VERBE_CONJUGUE = re.compile(r"\b(?:est|sont)\s+(?:ainsi\s+|également\s+)?(?:modifi|compl[ée]t|abrog|r[ée]tabli|rempla|"
+                            r"supprim|r[ée]dig|port|relev|major|minor|abaiss|ins[ée]r|cr[ée][ée])", re.I)
+ET_NOUVEAU_SUJET = re.compile(r",?\s+et\s+(?=l['’]|les?\s|la\s|une?\s|il\s|(?:à|au|aux)\s[^,]*?\barticle[^,]*,)", re.I)
+LIEU_VISE = re.compile(r"^\W*(?:(?:[IVX]+|[A-Z]|\d+°|[a-z]\))[\s.\-–—]*)*(?:à|au|aux)\s[^,]*?\barticle", re.I)
+
+
+def _membre(prop: str, pos: int) -> tuple[str, int]:
+    """Membre de la proposition qui porte la citation, et la position de celle-ci dans ce membre."""
+    if LIEU_VISE.search(prop):
+        return prop, pos
+    debut = 0
+    for m in ET_NOUVEAU_SUJET.finditer(prop):
+        if VERBE_CONJUGUE.search(prop, debut, m.start()) and VERBE_CONJUGUE.search(prop, m.end()):
+            if m.end() > pos:
+                return prop[debut:m.start()], pos - debut
+            debut = m.end()
+    return prop[debut:], pos - debut
 
 
 def role_citation(alinea: str, position: int) -> str:
@@ -411,7 +439,8 @@ def role_citation(alinea: str, position: int) -> str:
     une proposition qui ne modifie rien ne fait que citer. Dans une proposition qui modifie, l'article introduit par un
     mot de renvoi (« prévu à », « mentionné au I de », « par dérogation à ») n'est que cité dès qu'un autre article y est
     nommé sans mot de renvoi : c'est cet autre article qui est modifié. S'il n'y en a pas, la phrase change bien la règle
-    de l'article cité (« les tarifs mentionnés à l'article L. 312-1 sont minorés »)."""
+    de l'article cité (« les tarifs mentionnés à l'article L. 312-1 sont minorés »). L'« autre article » est cherché dans
+    le même membre de phrase (`_membre`) et un article de loi ou de décret seulement cité ne compte pas (`HORS_CODE`)."""
     l = re.sub(r"[\u2010\u2011]", "-", alinea).replace("\u00a0", " ").replace("\u202f", " ")
     masque = re.sub(r"«[^»]*»", lambda m: "«" + " " * (len(m.group(0)) - 2) + "»", l)
     debut, fin = 0, len(l)
@@ -428,14 +457,17 @@ def role_citation(alinea: str, position: int) -> str:
     suite = SANS_CHANGEMENT.search(prop, pos)
     if suite and not VERBE_MODIFICATION.search(prop, pos, suite.start()):
         return "renvoi"
+    prop, pos = _membre(prop, pos)
     renvois, precedent = [], None
     for m in TOUT_ARTICLE.finditer(prop):
         en_liste = bool(precedent and renvois[-1][1] and SUITE_DE_LISTE.search(prop[precedent.end():m.start()]))
-        renvois.append((m, en_liste or bool(RENVOI.search(prop[:m.start()]))))
+        hors = HORS_CODE.search(prop[m.end():])
+        ignore = bool(hors) and not (EN_TETE.search(prop[:m.start()]) or ABROGE_OU_MODIFIE.search(prop[m.end():]))
+        renvois.append((m, en_liste or bool(RENVOI.search(prop[:m.start()])), ignore))
         precedent = m
     # la position peut précéder le mot « article » (« l'article », « aux articles ») : premier article qui la suit
-    est_renvoi = next((r for m, r in renvois if m.end() > pos), False)
-    return "renvoi" if est_renvoi and not all(r for _, r in renvois) else "modifie"
+    est_renvoi = next((r for m, r, _ in renvois if m.end() > pos), False)
+    return "renvoi" if est_renvoi and not all(r or ignore for _, r, ignore in renvois) else "modifie"
 
 
 def _citations_qui_modifient(alineas: list[str]) -> list[tuple[str, str, int]]:
