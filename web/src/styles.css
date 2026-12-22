@@ -4140,22 +4140,25 @@ fieldset.saisie-groupe {
   .barre-tete .nom {
     min-height: 0;
   }
-  /* Deux lignes par barre : libellé et part, puis la barre et le montant (au lieu de trois). */
+  /* Libellé et part, puis la barre, puis le détail : les deux sur toute la largeur, pour qu'un détail long passe à la
+     ligne sans écraser la barre ni le nom. La colonne de la part est plafonnée. */
   .barres li {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) fit-content(55%);
   }
   .barres li > .barre {
-    grid-column: 1;
     grid-row: 2;
-    align-self: center;
     height: 0.75rem;
     margin: 0;
   }
   .barres li > .aide {
-    grid-column: 2;
-    grid-row: 2;
-    text-align: right;
-    white-space: nowrap;
+    grid-row: 3;
+  }
+  .barres .barre-tete .valeur {
+    white-space: normal;
+  }
+  .barres .barre-tete > :first-child {
+    overflow-wrap: anywhere;
+    hyphens: auto;
   }
   .parts a,
   .parts .part-ligne {
