@@ -143,6 +143,12 @@ def _nommable(chemin: str) -> bool:
     return not any("_restreint" in partie for partie in chemin.split("/"))
 
 
+def _diagnostic_public(message: str) -> str:
+    # Le diagnostic peut répéter l'axe ou un chemin dans le motif d'une exception.
+    # Garder le texte interne intact pour les calculs, sans publier un de ces noms.
+    return message if _nommable(message) else "[détail restreint, non nommé]"
+
+
 def detail_pertes(a: str, avant: dict[str, int], apres: dict[str, int], n: int = 5) -> list[str]:
     """Les `n` fichiers de l'axe `a` qui perdent le plus de lignes (diagnostic : ne change aucun verdict). Un fichier
     d'une zone restreinte est compté mais pas nommé."""
@@ -289,15 +295,15 @@ def main(argv: list[str] | None = None) -> int:
     doc = json.loads(AUTORISATIONS.read_text(encoding="utf-8")) if AUTORISATIONS.exists() else {}
     exactes, avertissements = exceptions_exactes(doc, maintenant())
     for w in avertissements:
-        print(f"::warning::{w}")
+        print(f"::warning::{_diagnostic_public(w)}")
     refus_e, admises_e, axes_e = controler_exact(f_avant, f_apres, exactes)
     a_avant = {k: v for k, v in par_axe(f_avant).items() if k not in axes_e}
     refus, admises = controler(a_avant, par_axe(f_apres), autorisations())
     refus, admises = refus_e + refus, admises_e + admises
     for l in admises:
-        print(f"perte admise : {l}")
+        print(f"perte admise : {_diagnostic_public(l)}")
     for l in refus:
-        print(f"::error::perte de lignes refusée : {l}")
+        print(f"::error::perte de lignes refusée : {_diagnostic_public(l)}")
         for d in detail_pertes(l.split(" : ", 1)[0], f_avant, f_apres):
             print(f"    plus forte perte : {d}")
     if refus:
