@@ -151,3 +151,11 @@ def test_index_les_annees_resolues_ne_prouvent_pas_la_disponibilite():
     """Une NEB résolue (année connue) dont la vérification est absente ne retire rien et ne change pas le compteur."""
     b = r.index_evaluations([NEB24], {}, PUBLIE_INDEX)
     assert b == {"notes_execution_trouvees": 1, "annees": [2024], "liens_verifies": 9}
+
+
+def test_index_sans_note_compte_les_liens_verifies_pendant_le_passage():
+    for statuts in ([200], [200, 404], [200, 200, None]):
+        verifs = {str(i): {"statut": s} for i, s in enumerate(statuts)}
+        assert r.index_evaluations([], verifs, PUBLIE_INDEX) == {
+            **PUBLIE_INDEX, "liens_verifies": statuts.count(200)}
+    assert PUBLIE_INDEX["liens_verifies"] == 9
