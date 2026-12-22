@@ -591,7 +591,293 @@ def test_retenir_scrutins_ecarte_les_renvois_et_marque_les_votes_en_partie():
     assert en_partie[4500] is None                                       # le texte ne porte que sur la CSG
     assert [e["numero"] for e in ecartes] == [8999] and all(e["motif"] for e in ecartes)
     assert [(r["numero"], r["impot"]) for r in retraits] == [(8999, "csg")]
-    assert "scrutin" not in amdt          # l'amendement d'un scrutin écarté n'est pas rattaché à un scrutin publié
+    assert "scrutins_par_impot" not in amdt  # l'amendement d'un scrutin écarté n'est pas rattaché à un scrutin publié
+
+
+# --- Suite de la relecture du 21/12/2026 (issue #6) : la citation, pas l'alinéa ; le scrutin par impôt ; le passage -----
+
+
+@pytest.mark.parametrize("alinea, modifies", [
+    # exemple de la relecture : le second article n'est que cité, dans un alinéa qui en modifie un autre
+    ("L’article L. 241-1 du code de la sécurité sociale est modifié : le montant prévu à l’article L. 136-8 du même code "
+     "est applicable.", ["L. 241-1"]),
+    ("Au I de l’article L. 241-1 du code de la sécurité sociale, le montant prévu au II de l’article L. 136-8 du même "
+     "code est supprimé.", ["L. 241-1"]),
+    ("L’article L. 241-1 du code de la sécurité sociale est complété par un alinéa ; l’article L. 136-8 du même code "
+     "s’applique.", ["L. 241-1"]),
+    ("L’article L. 241-1 du code de la sécurité sociale est abrogé et l’article L. 136-8 du même code est applicable.",
+     ["L. 241-1"]),
+    ("Par dérogation à l’article L. 136-8 du code de la sécurité sociale, l’article L. 241-1 du même code est abrogé.",
+     ["L. 241-1"]),
+    ("L’article L. 241-1 du code de la sécurité sociale est abrogé pour les revenus mentionnés aux articles L. 136-1 et "
+     "L. 136-2 du même code ou à l’article L. 136-8 du même code.", ["L. 241-1"]),
+    ("À l’article L. 241-1 du code de la sécurité sociale, la contribution prévue à l’article L. 136-1 du même code est "
+     "supprimée.", ["L. 241-1"]),
+    # l'ordre inverse : l'article de l'impôt est bien celui qui est modifié
+    ("L’article L. 136-8 du code de la sécurité sociale est modifié : le montant prévu à l’article L. 241-1 du même code "
+     "est applicable.", ["L. 136-8"]),
+    # plusieurs articles modifiés par la même phrase : tous comptent
+    ("Aux articles L. 136-1 et L. 136-8 du code de la sécurité sociale, le taux : « 1 % » est remplacé par le taux : "
+     "« 2 % ».", ["L. 136-1", "L. 136-8"]),
+    ("Le 2° de l’article L. 241-1 du code de la sécurité sociale et le 4° de l’article L. 136-8 du même code sont "
+     "complétés par les mots : « en vigueur ».", ["L. 241-1", "L. 136-8"]),
+    # une coordination et une modification de fond dans le même alinéa : chacune son article
+    ("À l’article L. 136-4 du code de la sécurité sociale, la référence : « 73 E » est remplacée par la référence : "
+     "« 73 F » ; à l’article L. 136-8 du même code, le taux : « 1 % » est remplacé par le taux : « 2 % ».", ["L. 136-8"]),
+])
+def test_le_role_est_celui_de_la_citation_pas_de_l_alinea_entier(alinea, modifies):
+    assert [a for _, a in Q.citations_modifiees([alinea])] == modifies
+
+
+def test_renvoi_dans_un_alinea_qui_modifie_un_autre_article_ne_rattache_pas_l_impot():
+    bloc = ["Le code de la sécurité sociale est ainsi modifié :",
+            "1° L’article L. 241-1 est modifié : le montant prévu à l’article L. 136-8 est applicable ;"]
+    assert ("CSS", "L. 136-8") in Q.citations(bloc)
+    assert Q.citations_modifiees(bloc) == [("CSS", "L. 241-1")]
+    ok, motif = Q.objet_de_l_impot("csg", bloc)
+    assert not ok and "renvoi ou une coordination" in motif
+
+
+@pytest.mark.parametrize("alinea, article", [
+    # Scrutin 9538 (texte réel) : le seul article cité dit quel impôt est changé, la phrase en change le tarif
+    ("I. – Pour l’année 2027, les tarifs normaux de l’accise sur les énergies mentionnée à l’article L. 312-1 du code des "
+     "impositions sur les biens et services applicables aux gazoles et aux essences sont minorés de 10 euros par "
+     "mégawattheure.", ("CIBS", "L. 312-1")),
+    # Scrutin 9561 (texte réel) : dérogation qui fixe d'autres tarifs, sans autre article modifié
+    ("I. – Par dérogation à l’article L. 312-35 du code des impositions sur les biens et services, les tarifs normaux des "
+     "catégories fiscales des gazoles et des essences sont les suivants :", ("CIBS", "L. 312-35")),
+    ("5° À l’article 197 du code général des impôts, dans sa rédaction résultant de la loi n° 2025-127 du 14 février 2025 "
+     "de finances pour 2025, le taux : « 11 % » est remplacé par le taux : « 12 % ».", ("CGI", "197")),
+])
+def test_un_changement_qui_ne_cite_que_l_article_de_l_impot_reste_une_modification(alinea, article):
+    assert Q.citations_modifiees([alinea]) == [article]
+
+
+@pytest.mark.parametrize("impot, article, alinea", [
+    # Phrases fictives : l'autre article nommé est celui d'une loi, d'une ordonnance ou d'un décret. Il ne porte pas le
+    # changement, l'article de l'impôt reste modifié.
+    ("accises_energie", ("CIBS", "L. 312-1"),
+     "Pour l’année 2027, les tarifs normaux de l’accise sur les énergies mentionnée à l’article L. 312-1 du code des "
+     "impositions sur les biens et services sont minorés de 10 euros par mégawattheure dans les conditions définies par "
+     "l’article 12 de la présente loi."),
+    ("csg", ("CSS", "L. 136-8"),
+     "Le taux prévu à l’article L. 136-8 du code de la sécurité sociale est porté à 10 % à compter de la date fixée par "
+     "l’article 5 de la loi n° 2025-1 du 2 janvier 2025."),
+    ("csg", ("CSS", "L. 136-8"),
+     "Le taux prévu à l’article L. 136-8 du code de la sécurité sociale est porté à 10 % dans les conditions définies "
+     "par l’article 3 de l’ordonnance n° 2025-2 du 3 mars 2025."),
+    ("csg", ("CSS", "L. 136-8"),
+     "Le taux prévu à l’article L. 136-8 du code de la sécurité sociale est porté à 10 % à compter de la date fixée par "
+     "l’article 2 du décret n° 2025-3 du 4 avril 2025."),
+    # ordre inverse : l'article de la loi est nommé avant celui de l'impôt
+    ("csg", ("CSS", "L. 136-8"),
+     "À compter de la date fixée par l’article 5 de la loi n° 2025-1 du 2 janvier 2025, le taux prévu à l’article "
+     "L. 136-8 du code de la sécurité sociale est porté à 10 %."),
+    # Phrases fictives : l'autre article est modifié par un second verbe, qui ne retire rien au premier changement
+    ("impot_revenu", ("CGI", "197"),
+     "Pour 2027, les limites mentionnées à l’article 197 du code général des impôts sont majorées de 2 % et l’article "
+     "60 du même code est abrogé."),
+    ("impot_revenu", ("CGI", "197"),
+     "L’article 60 du code général des impôts est abrogé et les limites mentionnées à l’article 197 du même code sont "
+     "majorées de 2 %."),
+    # le second membre ouvre par « à / au … article …, », « il est inséré » ou « un article … est inséré »
+    ("impot_revenu", ("CGI", "197"),
+     "Les limites mentionnées à l’article 197 du code général des impôts sont majorées de 2 % et au premier alinéa de "
+     "l’article 60 du même code, les mots : « a » sont remplacés par les mots : « b »."),
+    ("impot_revenu", ("CGI", "197"),
+     "Les limites mentionnées à l’article 197 du code général des impôts sont majorées de 2 % et il est inséré un "
+     "article 60 bis dans le même code."),
+    ("impot_revenu", ("CGI", "197"),
+     "Les limites mentionnées à l’article 197 du code général des impôts sont majorées de 2 % et un article 60 bis est "
+     "inséré dans le même code."),
+])
+def test_un_article_de_loi_ou_un_second_verbe_ne_fait_pas_de_l_article_de_l_impot_un_renvoi(impot, article, alinea):
+    assert article in Q.citations_modifiees([alinea])
+    ok, motif = Q.objet_de_l_impot(impot, [alinea])
+    assert ok, motif
+
+
+@pytest.mark.parametrize("impot, alinea", [
+    # seul l'article de la loi est modifié : l'article de l'impôt n'est que cité
+    ("csg", "L’article 12 de la loi n° 2025-1 du 2 janvier 2025 est abrogé pour les revenus mentionnés à l’article "
+            "L. 136-8 du code de la sécurité sociale."),
+    # le second verbe modifie un autre article, et l'article de l'impôt ne fait que s'appliquer
+    ("impot_revenu", "Les limites mentionnées à l’article 197 du code général des impôts s’appliquent et l’article 60 "
+                     "du même code est abrogé."),
+    # la loi est modifiée en milieu de phrase, après une virgule : remplacement, ou titre qui contient des virgules
+    ("csg", "Pour les revenus mentionnés à l’article L. 136-8 du code de la sécurité sociale, l’article 5 de la loi "
+            "n° 2025-1 du 2 janvier 2025 est remplacé par les dispositions suivantes :"),
+    ("csg", "Pour les revenus mentionnés à l’article L. 136-8 du code de la sécurité sociale perçus en 2027, au I de "
+            "l’article 5 de la loi n° 2025-1, le montant : « 1 € » est remplacé par le montant : « 2 € »."),
+    ("csg", "Pour les revenus mentionnés à l’article L. 136-8 du code de la sécurité sociale, l’article 5 de la loi "
+            "n° 2025-1 du 2 janvier 2025, dans sa rédaction en vigueur, est abrogé."),
+])
+def test_temoin_l_article_de_l_impot_seulement_cite_reste_un_renvoi(impot, alinea):
+    ok, motif = Q.objet_de_l_impot(impot, [alinea])
+    assert not ok and "renvoi ou une coordination" in motif
+
+
+@pytest.mark.parametrize("suite", [
+    # Phrases fictives : l'autre article est introduit par « … par » ou « selon les modalités de ». Il n'est que cité,
+    # l'article de l'impôt reste modifié.
+    "dans les conditions prévues par l’article L. 225-1 du code de commerce.",
+    "dans les conditions définies par l’article L. 225-1 du code de commerce.",
+    "à compter de la date fixée par l’article L. 241-1 du même code.",
+    "dans les conditions définies par l’article 3 du règlement (UE) n° 1408/2013.",
+    "à compter de la date fixée par l’article 2 de l’arrêté du 3 mars 2025.",
+    "dans les conditions définies par l’article 72-2 de la Constitution.",
+    "selon les modalités de l’article L. 225-1 du code de commerce.",
+])
+def test_un_article_cite_par_un_renvoi_en_par_ne_fait_pas_de_l_article_de_l_impot_un_renvoi(suite):
+    alinea = "Le taux prévu à l’article L. 136-8 du code de la sécurité sociale est porté à 10 % " + suite
+    assert ("CSS", "L. 136-8") in Q.citations_modifiees([alinea])
+    ok, motif = Q.objet_de_l_impot("csg", [alinea])
+    assert ok, motif
+
+
+@pytest.mark.parametrize("renvoi", [
+    # témoins déjà reconnus aujourd'hui
+    "dans les conditions prévues à",
+    "au sens de",
+    # formes en « par » et « selon les modalités de »
+    "dans les conditions prévues par",
+    "dans les conditions définies par",
+    "à compter de la date fixée par",
+    "selon les modalités de",
+])
+def test_temoin_l_article_de_l_impot_cite_par_un_renvoi_en_par_reste_un_renvoi(renvoi):
+    # un autre article est vraiment modifié : celui de l'impôt n'est que cité
+    alinea = ("L’article L. 241-1 du code de la sécurité sociale est complété par les mots : « et de la branche » "
+              + renvoi + " l’article L. 136-8 du même code.")
+    assert Q.citations_modifiees([alinea]) == [("CSS", "L. 241-1")]
+    ok, motif = Q.objet_de_l_impot("csg", [alinea])
+    assert not ok and "renvoi ou une coordination" in motif
+
+
+@pytest.mark.parametrize("phrase", [
+    # Phrases fictives : l'article de l'impôt est dans le groupe sujet du verbe qui change, un autre article est cité.
+    "Le taux fixé par {a} est porté à 10 % du plafond de {b}.",
+    "Le taux fixé par {a} est remplacé par le taux de {b}.",
+    "L’exonération prévue par {a} est abrogée à compter de l’entrée en vigueur de {b}.",
+    "Les taux prévus par {a} et celui de {b} sont majorés.",
+    "Le taux fixé par {a} peut être porté à 10 % du plafond de {b}.",
+])
+def test_un_article_de_l_impot_sujet_du_verbe_apres_par_reste_retenu_en_partie(phrase):
+    alinea = phrase.format(a="l’article L. 136-8 du code de la sécurité sociale", b="l’article L. 241-1 du même code")
+    ok, motif = Q.objet_de_l_impot("csg", [alinea])
+    assert ok, motif
+    assert Q.en_partie_de_l_impot("csg", [alinea])
+
+
+@pytest.mark.parametrize("phrase", [
+    # Phrases fictives : une incise, un autre temps ou un autre verbe sépare l'article de l'impôt du verbe qui change.
+    "Le taux fixé par {a} est, à compter du 1er janvier 2027, porté à 10 % du plafond mentionné à {b}.",
+    "Le taux fixé par {a} est, à compter du 1er janvier 2027, porté à 10 % du plafond de {b}.",
+    "Le taux prévu par {a}, au titre de l’année 2027, est porté à 10 % du plafond de {b}.",
+    "Le taux fixé par {a}, est porté à 10 % du plafond de {b}.",
+    "Le taux fixé par {a} sera porté à 10 % du plafond de {b}.",
+    "Le taux calculé selon les modalités de {a} est, à compter du 1er janvier 2027, porté à 10 % du plafond de {b}.",
+    "Le taux calculé selon les modalités de {a}, au titre de l’année 2027, est porté à 10 % du plafond de {b}.",
+])
+def test_une_incise_ou_un_autre_verbe_apres_par_garde_l_article_de_l_impot_retenu(phrase):
+    alinea = phrase.format(a="l’article L. 136-8 du code de la sécurité sociale", b="l’article L. 225-1 du code de commerce")
+    ok, motif = Q.objet_de_l_impot("csg", [alinea])
+    assert ok, motif
+
+
+@pytest.mark.parametrize("phrase", [
+    # Témoins : l'article de l'impôt n'est que cité, c'est l'article L. 241-1 qui est abrogé.
+    "Pour les revenus mentionnés par {a}, l’article L. 241-1 du même code est abrogé.",
+    "Pour les revenus mentionnés par {a}, perçus en 2027, l’article L. 241-1 du même code est abrogé.",
+])
+def test_temoin_un_renvoi_en_par_avant_l_article_vraiment_modifie_reste_un_renvoi(phrase):
+    alinea = phrase.format(a="l’article L. 136-8 du code de la sécurité sociale")
+    assert Q.citations_modifiees([alinea]) == [("CSS", "L. 241-1")]
+    ok, motif = Q.objet_de_l_impot("csg", [alinea])
+    assert not ok and "renvoi ou une coordination" in motif
+
+
+def test_augmenter_n_est_pas_un_verbe_de_modification_comme_sur_main():
+    # Alinéa réel (banc) : un montant « est augmenté de … » et l'accise n'est que la source du versement. Ajouter ce verbe
+    # créait un faux rattachement. Le comportement de main est gardé, y compris sur cette phrase fictive.
+    alinea = ("Les taux prévus par l’article L. 136-8 du code de la sécurité sociale sont augmentés de 2 points dans la "
+              "limite du plafond de l’article L. 225-1 du code de commerce.")
+    assert Q.citations_modifiees([alinea]) == []
+
+
+def test_temoin_augmente_en_participe_seul_ne_fait_pas_une_modification():
+    alinea = ("Le présent article s’applique aux revenus mentionnés à l’article L. 136-8 du code de la sécurité sociale "
+              "augmentés des avantages en nature.")
+    assert not Q.objet_de_l_impot("csg", [alinea])[0]
+
+
+def _amendement(uid, numero, alineas, **kw):
+    a = {"uid": uid, "texte": "PLFSS 2026", "document": "PRJLANR5L17B2141", "numero": numero, "numero_long": numero,
+         "date": "2025-12-05", "sort": "Adopté", "article_vise": None, "cosignataires": 0,
+         "auteur": {"type": "député", "nom": "Prénom Nom", "groupe": "Groupe", "id": "PA1"},
+         "dispositif": "<p>" + "</p><p>".join(alineas) + "</p>", **kw}
+    a["rattachement"] = {i: {"methode": "code_cite", "preuves": p} for i, p in
+                         Q.impots_cites(Q.citations(Q.texte_brut(a["dispositif"]))).items()}
+    return a
+
+
+def test_amendement_mixte_le_scrutin_n_est_publie_que_sous_les_impots_retenus():
+    """L'amendement modifie un article de TVA et ne fait que citer la CSG : son vote paraît sous la TVA seule."""
+    doc = "PRJLANR5L17B2141"
+    mixte = _amendement("A1", "12", [
+        "I. – L’article 279 du code général des impôts est complété par un alinéa ainsi rédigé :",
+        "« Le taux réduit s’applique aux livraisons mentionnées au I. »",
+        "II. – Le I s’applique aux revenus mentionnés à l’article L. 136-1 du code de la sécurité sociale."])
+    assert set(mixte["rattachement"]) == {"tva", "csg"}
+    retenus, _, retraits = Q.retenir_scrutins([_scrutin(7001, amendement_numero="12")], {"PLFSS 2026": [doc]}, {}, {},
+                                              {("PLFSS 2026", "12"): [mixte]})
+    assert [(s["numero"], s["impots"]) for s in retenus] == [(7001, ["tva"])]
+    assert [(r["numero"], r["impot"]) for r in retraits] == [(7001, "csg")]
+    publies = {i: Q.amendements_publies(i, [mixte], {"PLFSS 2026": [doc]}) for i in ("tva", "csg", "tabac")}
+    assert [a["scrutin"] for a in publies["tva"]] == [7001]
+    assert [a["scrutin"] for a in publies["csg"]] == [None]      # l'amendement reste cité, sans le vote
+    assert publies["tabac"] == []
+
+
+def test_amendement_sans_scrutin_ou_rejete_dans_la_liste_publiee():
+    doc = "PRJLANR5L17B2141"
+    adopte = _amendement("A2", "13", ["L’article 279 du code général des impôts est abrogé."])
+    rejete = _amendement("A3", "14", ["L’article 279 du code général des impôts est abrogé."], sort="Rejeté")
+    (a,) = Q.amendements_publies("tva", [adopte, rejete], {"PLFSS 2026": [doc]})
+    assert a["numero"] == "13" and a["scrutin"] is None
+
+
+def test_passage_du_scrutin_3462_montre_l_exoneration_pas_seulement_l_introduction():
+    p = Q.en_partie_de_l_impot("csg", AMDT_878)
+    assert p.startswith("1° Le III de l’article L. 136-1-1 est complété par un 9° ainsi rédigé :")
+    assert "Les rémunérations versées aux salariés au titre des heures supplémentaires" in p
+    assert "L. 241-17" not in p and "perte de recettes" not in p
+
+
+def test_passage_d_un_bloc_reprend_ses_subdivisions_et_s_arrete_a_la_suivante():
+    p = Q.en_partie_de_l_impot("impot_revenu", [
+        "I. – Le code général des impôts est ainsi modifié :", "1° L’article 14 est abrogé ;",
+        "5° Le 1 de l’article 50-0 est ainsi modifié :", "a) Le 1° bis est abrogé ;",
+        "b) Le 2° est complété par les mots : « à l’exclusion de la location ».", "6° L’article 60 est abrogé."])
+    assert p == ("5° Le 1 de l’article 50-0 est ainsi modifié : a) Le 1° bis est abrogé ; b) Le 2° est complété par les "
+                 "mots : « à l’exclusion de la location ».")
+    p = Q.en_partie_de_l_impot("impot_revenu", [
+        "L’article 197 du code général des impôts est ainsi rédigé :", "« Art. 197. – Le taux est de 12 %. »",
+        "L’article 60 du code général des impôts est abrogé."])
+    assert p.endswith("« Art. 197. – Le taux est de 12 %. »")
+
+
+def test_passage_trop_long_garde_l_article_et_le_changement():
+    """Forme du scrutin 9373, allongée : le changement d'année est à la fin d'un alinéa de plus de 400 caractères."""
+    p = Q.en_partie_de_l_impot("taxe_fonciere", [
+        "I. – Le code général des impôts est ainsi modifié :", "1° L’article 223 WF est abrogé ;",
+        "2° A la fin des premier et second alinéas du I ter de l’article 1384 A, à la fin de la deuxième phrase du premier "
+        "alinéa et de la dernière phrase du deuxième alinéa du I de l’article 1384 C, au II de l’article 1384 C bis et à la "
+        "fin de la seconde phrase du premier alinéa et de la première phrase du second alinéa de l’article 1384 D, la "
+        "référence à l’année : « 2026 » est remplacée "
+        "par la référence à l’année : « 2030 »."])
+    assert len(p) <= 420 and p.startswith("2° A la fin des premier et second alinéas du I ter de l’article 1384 A")
+    assert " […] " in p and p.endswith("« 2026 » est remplacée par la référence à l’année : « 2030 ».")
 
 
 def test_journal_archives_note_empreinte_taille_et_date(tmp_path, monkeypatch):
