@@ -69,6 +69,8 @@ export function fichiersNoms(saisie: string, cles: string[]): string[] {
 }
 
 const DEP_FINAL = /^(.*?)[\s,(]+(\d{2,3}|2[AaBb])\)?$/
+/** Nombre d'arrondissements : après ces trois noms, un petit numéro désigne l'arrondissement, pas le département. */
+const ARRONDISSEMENTS: Record<string, number> = { paris: 20, lyon: 9, marseille: 16 }
 
 /** Ordre neutre : nom identique, puis qui commence par la saisie, puis qui la contient ; alphabétique, puis département. */
 function ordonner(liste: Proposition[], q: string): Proposition[] {
@@ -113,8 +115,13 @@ export async function chercher(saisie: string, idx?: IndexMaCommune | null): Pro
     return { propositions: toutes.slice(0, MAX_PROPOSITIONS), total: toutes.length, message }
   }
   // Nom, éventuellement suivi du numéro du département (« Grandchamp 44 »).
-  const m = DEP_FINAL.exec(brut)
-  const nom = m ? m[1] : brut
+  let m = DEP_FINAL.exec(brut)
+  let nom = m ? m[1] : brut
+  const numero = Number(m?.[2])
+  if (numero >= 1 && numero <= (ARRONDISSEMENTS[normaliser(nom)] ?? 0)) {
+    nom = `${nom} ${numero}${numero === 1 ? 'er' : 'e'}`
+    m = null
+  }
   const depFiltre = m ? m[2].toUpperCase() : null
   const q = normaliser(nom)
   if (compacte(q).length < 2) return vide('Tape au moins deux lettres ou le début du code postal.')
