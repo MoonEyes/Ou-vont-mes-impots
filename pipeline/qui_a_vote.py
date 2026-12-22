@@ -351,7 +351,7 @@ def citations(alineas: list[str]) -> list[tuple[str, str]]:
 # ou un simple RENVOI (« le présent article s'applique aux terrains définis à l'article 257 », « mentionné à l'article
 # L. 136-1 »). Seule la modification porte sur l'article cité (issue #6, scrutins 4663 et 8999).
 VERBE_MODIFICATION = re.compile(r"\b(?:modifi|compl[ée]t|abrog|r[ée]tabli|ins[ée]r|rempla|supprim|r[ée]dig|substitu|"
-                                r"port[ée]e?s?\s+à|relev[ée]|major[ée]|minor[ée]|abaiss|cr[ée]é)", re.I)
+                                r"port[ée]e?s?\s+à|relev[ée]|major[ée]|(?:est|sont|sera|seront)\s+augment[ée]|minor[ée]|abaiss|cr[ée]é)", re.I)
 COORDINATION = re.compile(r"\br[ée]f[ée]rences?\b[^.]*?\b(?:rempla|supprim|ins[ée]r|substitu|compl[ée]t)|"
                           r"\b(?:ins[ée]r|ajout)\w*[\s,]+(?:la|les|une|des)\s+r[ée]f[ée]rences?\b", re.I)
 # « après la référence : « 4 », sont insérés les mots : « ou du deuxième alinéa du 5 » » : la référence n'est que le
@@ -399,11 +399,14 @@ RENVOI = re.compile(r"\b(?:(?:pr[ée]vu|mentionn[ée]|vis[ée]|d[ée]fini|[ée]n
                     r"fix[ée]|d[ée]termin[ée])e?s?\b(?:\s+par\b)?|(?:figurant|r[ée]sultant|soumis|assujetti|applicable|"
                     r"au sens|en application|en vertu|conform[ée]ment|par d[ée]rogation|sous r[ée]serve|sans pr[ée]judice|"
                     r"pour l['’]application|selon les modalit[ée])e?s?\b)" + SUBDIVISION + "$", re.I)
-# Après « par » ou « selon les modalités de », un verbe conjugué qui suit l'article sans virgule (« le taux fixé par l'article
-# … est porté à ») dit que cet article est dans le sujet de ce qui change : en cas de doute, il n'est pas un renvoi.
+# Après « par » ou « selon les modalités de », un verbe conjugué qui suit l'article (« le taux fixé par l'article … est porté
+# à ») dit que cet article est dans le sujet de ce qui change : sans virgule entre les deux, ou juste après la virgule qui
+# ferme une incise. En cas de doute, il n'est pas un renvoi. Une incise peut aussi suivre l'auxiliaire (« est, à compter
+# de …, porté »).
 RENVOI_PAR = re.compile(r"\b(?:par|selon les modalit[ée]s?)\b" + SUBDIVISION + "$", re.I)
-VERBE_DU_SUJET = re.compile(r"\b(?:est|sont|peut être|peuvent être)\s+(?:ainsi\s+|également\s+)?(?:modifi|compl[ée]t|abrog|"
-                            r"r[ée]tabli|rempla|supprim|r[ée]dig|port|relev|major|minor|abaiss|ins[ée]r|cr[ée][ée])", re.I)
+VERBE_DU_SUJET = re.compile(r"\b(?:est|sont|sera|seront|peut être|peuvent être)\b(?:\s*,[^,;]*,)?\s+(?:ainsi\s+|également\s+)?"
+                            r"(?:modifi|compl[ée]t|abrog|r[ée]tabli|rempla|supprim|r[ée]dig|port|relev|major|minor|abaiss|"
+                            r"ins[ée]r|cr[ée][ée]|augment|revaloris|r[ée]dui|prorog|fix)", re.I)
 SUITE_DE_LISTE = re.compile(r"^(?:\s+(?:du|de la|de l['’])\s*(?:(?:même|présent|dit) code|" + CODE_RE + r"))?"
                             r"\s*(?:,|et|ou|,\s*et|,\s*ou)\s+(?:à|aux?|de|du|des)\b" + SUBDIVISION + "$", re.I)
 SANS_CHANGEMENT = re.compile(r"(?<!qui )(?:\b(?:est|sont|demeurent?|restent?)\s+(?:ainsi\s+|également\s+)?(?:applicable|"
@@ -448,8 +451,9 @@ def role_citation(alinea: str, position: int) -> str:
     nommé sans mot de renvoi : c'est cet autre article qui est modifié. S'il n'y en a pas, la phrase change bien la règle
     de l'article cité (« les tarifs mentionnés à l'article L. 312-1 sont minorés »). L'« autre article » est cherché dans
     le même membre de phrase (`_membre`) et un article de loi ou de décret seulement cité ne compte pas (`HORS_CODE`).
-    Les renvois « prévu par », « fixé par », « selon les modalités de »… ne valent pas pour l'article suivi, sans virgule,
-    d'un « est / sont / peut être » + verbe de modification (`RENVOI_PAR`) : il reste « modifie »."""
+    Les renvois « prévu par », « fixé par », « selon les modalités de »… ne valent pas pour l'article suivi d'un « est /
+    sont / sera / peut être » + verbe de modification (`RENVOI_PAR`), sans virgule entre les deux ou juste après la virgule
+    d'une incise : il reste « modifie »."""
     l = re.sub(r"[\u2010\u2011]", "-", alinea).replace("\u00a0", " ").replace("\u202f", " ")
     masque = re.sub(r"«[^»]*»", lambda m: "«" + " " * (len(m.group(0)) - 2) + "»", l)
     debut, fin = 0, len(l)
@@ -478,7 +482,8 @@ def role_citation(alinea: str, position: int) -> str:
     vise, est_renvoi = next(((m, r) for m, r, _ in renvois if m.end() > pos), (None, False))
     if est_renvoi and RENVOI_PAR.search(prop[:vise.start()]):
         verbe = VERBE_DU_SUJET.search(prop, vise.end())
-        est_renvoi = not verbe or "," in prop[vise.end():verbe.start()]
+        entre = prop[vise.end():verbe.start()].rstrip() if verbe else ""
+        est_renvoi = not verbe or ("," in entre and not entre.endswith(","))
     return "renvoi" if est_renvoi and not all(r or ignore for _, r, ignore in renvois) else "modifie"
 
 

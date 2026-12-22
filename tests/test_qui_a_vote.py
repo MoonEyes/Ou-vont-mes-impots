@@ -769,6 +769,41 @@ def test_un_article_de_l_impot_sujet_du_verbe_apres_par_reste_retenu_en_partie(p
     assert Q.en_partie_de_l_impot("csg", [alinea])
 
 
+@pytest.mark.parametrize("phrase", [
+    # Phrases fictives : une incise, un autre temps ou un autre verbe sépare l'article de l'impôt du verbe qui change.
+    "Le taux fixé par {a} est, à compter du 1er janvier 2027, porté à 10 % du plafond mentionné à {b}.",
+    "Le taux fixé par {a} est, à compter du 1er janvier 2027, porté à 10 % du plafond de {b}.",
+    "Le taux prévu par {a}, au titre de l’année 2027, est porté à 10 % du plafond de {b}.",
+    "Le taux fixé par {a}, est porté à 10 % du plafond de {b}.",
+    "Le taux fixé par {a} sera porté à 10 % du plafond de {b}.",
+    "Les taux prévus par {a} sont augmentés de 2 points dans la limite du plafond de {b}.",
+    "Le taux calculé selon les modalités de {a} est, à compter du 1er janvier 2027, porté à 10 % du plafond de {b}.",
+    "Le taux calculé selon les modalités de {a}, au titre de l’année 2027, est porté à 10 % du plafond de {b}.",
+])
+def test_une_incise_ou_un_autre_verbe_apres_par_garde_l_article_de_l_impot_retenu(phrase):
+    alinea = phrase.format(a="l’article L. 136-8 du code de la sécurité sociale", b="l’article L. 225-1 du code de commerce")
+    ok, motif = Q.objet_de_l_impot("csg", [alinea])
+    assert ok, motif
+
+
+@pytest.mark.parametrize("phrase", [
+    # Témoins : l'article de l'impôt n'est que cité, c'est l'article L. 241-1 qui est abrogé.
+    "Pour les revenus mentionnés par {a}, l’article L. 241-1 du même code est abrogé.",
+    "Pour les revenus mentionnés par {a}, perçus en 2027, l’article L. 241-1 du même code est abrogé.",
+])
+def test_temoin_un_renvoi_en_par_avant_l_article_vraiment_modifie_reste_un_renvoi(phrase):
+    alinea = phrase.format(a="l’article L. 136-8 du code de la sécurité sociale")
+    assert Q.citations_modifiees([alinea]) == [("CSS", "L. 241-1")]
+    ok, motif = Q.objet_de_l_impot("csg", [alinea])
+    assert not ok and "renvoi ou une coordination" in motif
+
+
+def test_temoin_augmente_en_participe_seul_ne_fait_pas_une_modification():
+    alinea = ("Le présent article s’applique aux revenus mentionnés à l’article L. 136-8 du code de la sécurité sociale "
+              "augmentés des avantages en nature.")
+    assert not Q.objet_de_l_impot("csg", [alinea])[0]
+
+
 def _amendement(uid, numero, alineas, **kw):
     a = {"uid": uid, "texte": "PLFSS 2026", "document": "PRJLANR5L17B2141", "numero": numero, "numero_long": numero,
          "date": "2025-12-05", "sort": "Adopté", "article_vise": None, "cosignataires": 0,
