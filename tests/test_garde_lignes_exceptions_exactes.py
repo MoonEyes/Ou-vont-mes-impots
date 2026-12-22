@@ -64,6 +64,19 @@ def test_perte_ailleurs_meme_quand_le_total_de_l_axe_est_exact():
     assert refus
 
 
+def test_voisin_vide_disparu_refuse_sans_reveler_son_chemin():
+    voisin = "site/data/dette/_restreint/exemple.json"
+    refus, admises, _ = verdict({DETTE: 13, voisin: 0}, {DETTE: 4})
+    assert len(refus) == 1 and not admises
+    assert "absent" in refus[0] and "[chemin restreint, non nommé]" in refus[0]
+    assert "exemple.json" not in refus[0]
+
+
+def test_voisin_vide_toujours_present_admis():
+    refus, admises, _ = verdict({DETTE: 13, AUTRE: 0}, {DETTE: 4, AUTRE: 0})
+    assert not refus and len(admises) == 1
+
+
 def test_fichier_nomme_disparu_refuse():
     refus, admises, _ = verdict({DETTE: 13, AUTRE: 10}, {AUTRE: 10})
     assert refus and not admises and any("absent" in r for r in refus)
