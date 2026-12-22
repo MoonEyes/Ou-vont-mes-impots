@@ -1040,8 +1040,8 @@ def index_evaluations(neb: list[dict], verifs: dict, publie: dict | None = None)
     echec = any(s in ECHECS_EXPLICITES for s in statuts)
     if not neb and publie:
         repris = dict(publie)
-        if echec and not ok:
-            repris["liens_verifies"] = 0
+        if ok or echec:
+            repris["liens_verifies"] = ok
         return repris
     if not ok and publie and not echec:
         ok = publie.get("liens_verifies", 0)
