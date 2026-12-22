@@ -1,7 +1,7 @@
 // Page « Rechercher dans le site » : tous les résultats d'une recherche, par famille (pages, communes, budget de
 // l'État, organisations, parlementaires, glossaire...), avec le nombre de résultats annoncé et la règle d'ordre. La recherche se fait dans le navigateur (src/composants/recherche.ts)
 // sur l'index construit au build ; il n'est lu qu'au moment de chercher.
-import { adresse, chargerMoteur, chercherTout, grouper, type Moteur, moteurCharge, pluriel, precision, REGLE_ORDRE, type Resultat } from '../composants/recherche'
+import { adresse, adresseCodePostal, chargerMoteur, codePostalSaisi, chercherTout, grouper, type Moteur, moteurCharge, pluriel, precision, REGLE_ORDRE, type Resultat } from '../composants/recherche'
 import { lien } from '../routeur'
 import { absent, h, source } from '../util'
 
@@ -9,7 +9,7 @@ const PAR_GROUPE = 10
 const DE_PLUS = 50
 const EXEMPLES = ['Lyon', 'programme 141', 'CNRS', 'CSG']
 
-const ligne = (m: Moteur, r: Resultat) => `<li><a href="${h(adresse(m, r.e))}">${h(r.e.nom)}</a><span class="dest">${h(precision(m, r.e, false))}</span></li>`
+const ligne = (m: Moteur, r: Resultat, texte: string) => `<li><a href="${h(adresse(m, r.e))}">${h(r.e.nom)}</a><span class="dest">${h(precision(m, r.e, false, texte))}</span></li>`
 
 /** D'où viennent les résultats : chaque famille de l'index, son nombre d'entrées, sa source et son millésime. */
 function sources(m: Moteur): string {
@@ -71,19 +71,24 @@ export function rendre(cible: HTMLElement, params: URLSearchParams) {
     const { resultats, elargie } = await chercherTout(m, texte, PAR_GROUPE)
     if (moi !== tour) return
     const groupes = grouper(resultats)
+    const cp = codePostalSaisi(texte)
+    const renvoi = cp
+      ? `<p>Ici, un nombre à cinq chiffres est lu comme un code Insee, pas comme un code postal. <a href="${h(adresseCodePostal(cp))}">Chercher les communes du code postal ${h(cp)}</a></p>`
+      : ''
     if (!resultats.length) {
-      zone.innerHTML = `<p>Aucun résultat pour « ${h(texte)} ». Vérifie l’orthographe ou essaie un seul mot. Tu peux aussi parcourir <a href="#/explorer">les dépenses publiques</a>, <a href="#/local">le budget de ta commune</a> ou <a href="#/beneficiaires">qui reçoit l’argent</a>.</p>`
+      zone.innerHTML = `${renvoi}<p>Aucun résultat pour « ${h(texte)} ». Vérifie l’orthographe ou essaie un seul mot. Tu peux aussi parcourir <a href="#/explorer">les dépenses publiques</a>, <a href="#/local">le budget de ta commune</a> ou <a href="#/beneficiaires">qui reçoit l’argent</a>.</p>`
       dire(`Aucun résultat pour « ${texte} ».`)
       return
     }
     zone.innerHTML =
+      renvoi +
       (elargie ? `<p class="aide">Aucun résultat ne contient tous les mots cherchés : voici ceux qui en contiennent une partie.</p>` : '') +
       groupes
         .map(({ f, resultats: liste }) => {
           const fam = m.familles[f]
           return `<section class="recherche-groupe" aria-labelledby="rg-${h(fam.cle)}">
 <h2 id="rg-${h(fam.cle)}">${h(fam.groupe)} <span class="recherche-compte">(${h(new Intl.NumberFormat('fr-FR').format(liste.length))})</span></h2>
-<ul class="lignes recherche-liste" id="rl-${h(fam.cle)}">${liste.slice(0, PAR_GROUPE).map((r) => ligne(m, r)).join('')}</ul>
+<ul class="lignes recherche-liste" id="rl-${h(fam.cle)}">${liste.slice(0, PAR_GROUPE).map((r) => ligne(m, r, texte)).join('')}</ul>
 ${liste.length > PAR_GROUPE ? `<button type="button" class="recherche-plus" data-f="${f}" aria-controls="rl-${h(fam.cle)}">Afficher plus de résultats (${h(pluriel(liste.length - PAR_GROUPE, 'autre'))})</button>` : ''}
 </section>`
         })
@@ -93,7 +98,7 @@ ${liste.length > PAR_GROUPE ? `<button type="button" class="recherche-plus" data
       let vus = PAR_GROUPE
       b.addEventListener('click', () => {
         const ul = b.previousElementSibling as HTMLElement
-        ul.insertAdjacentHTML('beforeend', liste.slice(vus, vus + DE_PLUS).map((r) => ligne(m, r)).join(''))
+        ul.insertAdjacentHTML('beforeend', liste.slice(vus, vus + DE_PLUS).map((r) => ligne(m, r, texte)).join(''))
         // Le focus va au premier résultat ajouté : la lecture reprend où la liste s'est allongée.
         ul.querySelectorAll<HTMLAnchorElement>('a')[vus]?.focus()
         vus += DE_PLUS

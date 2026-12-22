@@ -445,8 +445,19 @@ export function adresse(m: Moteur, e: Entree): string {
   return `${modele ?? '#/'}${encodeURIComponent(e.cible || e.nom)}`
 }
 
+/** Cinq chiffres saisis : sans doute un code postal, que cet index ne connaît pas (il n'a que les codes Insee). */
+export const codePostalSaisi = (texte: string): string | null => /^\d{5}$/.exec(texte.replace(/\s/g, ''))?.[0] ?? null
+/** Les codes postaux sont cherchés par la page « Ma commune » (ecrans/ma_commune_recherche.ts). */
+export const adresseCodePostal = (cp: string) => lien('/local/ma-commune', { q: cp })
+
+/** Ligne de précision d'un résultat ; une commune trouvée par son code Insee le dit (ce n'est pas un code postal). */
+export function precision(m: Moteur, e: Entree, avecFamille = true, saisie = ''): string {
+  const insee = e.page !== undefined && mots(saisie).includes(e.cible.toLowerCase())
+  return `${insee ? `code Insee ${e.cible} · ` : ''}${precisionSeule(m, e, avecFamille)}`
+}
+
 /** Ligne de précision d'un résultat (famille, département, mission...). */
-export function precision(m: Moteur, e: Entree, avecFamille = true): string {
+function precisionSeule(m: Moteur, e: Entree, avecFamille: boolean): string {
   const f = m.familles[e.f]
   // Commune : son département ; entrée qui mène à une commune (intercommunalité) : département du siège et commune.
   if (e.page !== undefined) return avecFamille ? `${f.nom} · ${e.precision}` : e.precision
@@ -597,21 +608,25 @@ export function brancherEntete(form = document.getElementById('recherche-entete'
     if (moi !== tour) return
     const choix = selection(r.resultats, 8, 4)
     const tous = lien('/recherche', { q: texte })
-    options = [...choix.map((r) => adresse(m, r.e)), tous]
-    liste.innerHTML =
-      choix
-        .map(
-          (r, i) =>
-            `<li role="option" id="recherche-option-${i}" aria-selected="false" data-i="${i}"><span class="recherche-nom">${h(r.e.nom)}</span><span class="visuellement-cache">, </span><span class="recherche-precision">${h(precision(m, r.e))}</span></li>`,
-        )
-        .join('') +
-      `<li role="option" id="recherche-option-${choix.length}" aria-selected="false" data-i="${choix.length}" class="recherche-tous">Tous les résultats pour « ${h(texte)} »</li>`
+    const cp = codePostalSaisi(texte)
+    const propositions = [
+      ...(cp ? [{ href: adresseCodePostal(cp), classe: '', html: `<span class="recherche-nom">Communes du code postal ${h(cp)}</span>` }] : []),
+      ...choix.map((r) => ({
+        href: adresse(m, r.e),
+        classe: '',
+        html: `<span class="recherche-nom">${h(r.e.nom)}</span><span class="visuellement-cache">, </span><span class="recherche-precision">${h(precision(m, r.e, true, texte))}</span>`,
+      })),
+      { href: tous, classe: ' class="recherche-tous"', html: `Tous les résultats pour « ${h(texte)} »` },
+    ]
+    options = propositions.map((p) => p.href)
+    liste.innerHTML = propositions.map((p, i) => `<li role="option" id="recherche-option-${i}" aria-selected="false" data-i="${i}"${p.classe}>${p.html}</li>`).join('')
     actif = -1
     champ.removeAttribute('aria-activedescendant')
     liste.hidden = false
     regle.hidden = !choix.length
     champ.setAttribute('aria-expanded', 'true')
-    etat.textContent = choix.length ? `${pluriel(choix.length, 'suggestion')}, et le lien vers tous les résultats.` : `Aucune suggestion pour « ${texte} » : Entrée pour la page de recherche.`
+    const n = options.length - 1
+    etat.textContent = n ? `${pluriel(n, 'suggestion')}, et le lien vers tous les résultats.` : `Aucune suggestion pour « ${texte} » : Entrée pour la page de recherche.`
   }
   champ.addEventListener('input', () => {
     window.clearTimeout(minuterie)
