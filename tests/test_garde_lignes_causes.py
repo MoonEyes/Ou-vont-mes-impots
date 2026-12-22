@@ -108,3 +108,21 @@ def test_refus_complet_ne_divulgue_aucun_nom_restreint(tmp_path, monkeypatch, ca
     assert gl.main([]) == gl.CODE_PERTE
     sortie = capsys.readouterr().out
     assert "Jeanne" not in sortie and "Dupont" not in sortie
+
+
+def test_axe_restreint_masque_en_sortie_sans_changer_le_verdict(tmp_path, monkeypatch, capsys):
+    axe = "site/data/_restreint_AxeFictif"
+    chemin = axe + "/DocumentFictif.json"
+    monkeypatch.setattr(gl, "fichiers_reference", lambda _: {chemin: 3})
+    monkeypatch.setattr(gl, "fichiers_courants", lambda: {chemin: 2})
+    monkeypatch.setattr(gl, "ROOT", tmp_path)
+    monkeypatch.setattr(gl, "AUTORISATIONS", tmp_path / "absent.json")
+    for permis, code, signal in [({}, gl.CODE_PERTE, "perte de lignes refusée"),
+                                 ({axe: {"lignes_max": 1, "motif": chemin}}, 0, "perte admise")]:
+        monkeypatch.setattr(gl, "autorisations", lambda: permis)
+        assert gl.main([]) == code
+        sortie = capsys.readouterr().out
+        assert signal in sortie and "[détail restreint, non nommé]" in sortie
+        assert "AxeFictif" not in sortie and "DocumentFictif" not in sortie
+        if code == gl.CODE_PERTE:
+            assert "3 -> 2 (-1)" in sortie  # le diagnostic chiffré est conservé
