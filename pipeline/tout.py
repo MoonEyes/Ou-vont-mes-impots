@@ -76,7 +76,7 @@ class Etape:
     produire: tuple[tuple[str, ...], ...] = ()    # commandes de production (sans réseau sauf `local`)
     a_relancer: int | None = None                 # code de sortie « passage partiel, relancer » (local.py : 3)
     code_incomplet: int | None = None             # code de sortie « entrée incomplète, rien écrit » : sorties gardées,
-                                                  # sans relance (ue, recouvrement, secu : 3)
+                                                  # sans relance (ue, recouvrement, secu, prestations : 3)
     duree_estimee_s: int = 60                     # collecte comprise, cache chaud ; mesurée le 17/11/2026
     duree_max_s: int = 3600                       # garde-fou par commande
 
@@ -145,7 +145,7 @@ ETAPES: tuple[Etape, ...] = (
           produire=(m("territoires", "produire"),), duree_estimee_s=300),
     Etape("prestations", "Prestations sociales (séries nationales et départementales)", ("secu",),
           ("site/data/prestations",), collecter=(m("prestations", "collecter"),),
-          produire=(m("prestations", "produire"),), duree_estimee_s=120),
+          produire=(m("prestations", "produire"),), code_incomplet=3, duree_estimee_s=120),
     Etape("europe_comparaison", "Comparaison européenne (Eurostat)", ("base",), ("site/data/comparaison",),
           produire=(m("europe_comparaison", "produire"),), duree_estimee_s=120),
     # Axes : sorties site/data/<id>/, commandes « collecter » (réseau, si collecte) et « produire ».
