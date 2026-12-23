@@ -141,10 +141,20 @@ def test_classes_resumees_dans_la_doc():
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+def reference_en_vigueur(t: dict) -> dict:
+    """Une révision de la source vaut pour les données qui contiennent le trimestre paru avec elle
+    (`des_le_trimestre`) ; des données publiées avant gardent la valeur d'alors (`avant`)."""
+    o = t["officiel"]
+    if "des_le_trimestre" in o and o["des_le_trimestre"] not in lire(t["site"]["fichier"])["insee"]["Ensemble"].get(
+            "trimestres", {}):
+        return o["avant"]
+    return o
+
+
 @pytest.mark.parametrize("t", [t for t in TOTAUX if t["officiel"] is not None], ids=lambda t: t["id"])
 def test_total_face_au_chiffre_officiel(t):
     site = valeur_site(t["site"])
-    officiel = float(t["officiel"]["valeur"])
+    officiel = float(reference_en_vigueur(t)["valeur"])
     tol = t["tolerance"]["absolue"]
     if "ecart" in t:
         attendu = sum(composante(c) for c in t["ecart"]["composantes"])
@@ -155,7 +165,7 @@ def test_total_face_au_chiffre_officiel(t):
         assert abs(site - officiel) <= tol, f"{t['id']} : site {site}, officiel {officiel}, écart {site - officiel:.6f} > {tol}"
 
 
-def _ajouter_trimestre_dette(monkeypatch, q2_md=None):
+def _ajouter_trimestre_dette(monkeypatch, q2_md=3593.8):
     """Copie en mémoire des données dette avec un 2026-Q3 de plus (ni site/data ni le cache réel ne changent).
 
     Forme attendue du pipeline : dette/encours.json, insee.Ensemble.trimestres = {"2026-Q2": md, "2026-Q3": md}.
@@ -166,8 +176,7 @@ def _ajouter_trimestre_dette(monkeypatch, q2_md=None):
     serie = ensemble.setdefault("trimestres", {})
     if ensemble["dernier_trimestre"]["periode"] == "2026-Q2":
         serie.setdefault("2026-Q2", ensemble["dernier_trimestre"]["md"])
-    if q2_md is not None:
-        serie["2026-Q2"] = q2_md
+    serie["2026-Q2"] = q2_md
     serie.setdefault("2026-Q3", 3631.2)
     dernier = {"periode": "2026-Q3", "md": serie["2026-Q3"]}
     ensemble["dernier_trimestre"] = dernier
@@ -184,6 +193,13 @@ def test_reference_dette_2026T2_reste_juste_apres_un_trimestre_de_plus(monkeypat
 def test_reference_dette_2026T2_compare_toujours_le_2e_trimestre(monkeypatch):
     """Garde-fou : une valeur fausse du 2e trimestre reste refusée, même avec un trimestre plus récent."""
     _ajouter_trimestre_dette(monkeypatch, q2_md=3600.0)
+    with pytest.raises(AssertionError):
+        test_total_face_au_chiffre_officiel(next(t for t in TOTAUX if t["id"] == "dette_maastricht_2026T2"))
+
+
+def test_reference_dette_2026T2_refuse_l_ancienne_valeur_apres_la_revision(monkeypatch):
+    """Le 3e trimestre et la révision du 2e sont parus ensemble (18/12/2026) : des données qui ont l'un ont l'autre."""
+    _ajouter_trimestre_dette(monkeypatch, q2_md=3595.5)
     with pytest.raises(AssertionError):
         test_total_face_au_chiffre_officiel(next(t for t in TOTAUX if t["id"] == "dette_maastricht_2026T2"))
 

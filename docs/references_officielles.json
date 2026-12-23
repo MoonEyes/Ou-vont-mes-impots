@@ -1281,10 +1281,15 @@
     "periode": "2026-Q2"
    },
    "officiel": {
-    "valeur": 3595.5,
-    "document": "Insee, dette trimestrielle de Maastricht des APU (base 2020), 2026-T2",
+    "valeur": 3593.8,
+    "document": "Insee, dette trimestrielle de Maastricht des APU (base 2020), 2026-T2, série 010777616",
     "url": "https://bdm.insee.fr/series/sdmx/data/DETTE-TRIM-APU-2020?startPeriod=2024",
-    "millesime": "publication du 29/09/2026"
+    "millesime": "mise à jour du 18/12/2026 (parue avec le 2026-T3)",
+    "des_le_trimestre": "2026-Q3",
+    "avant": {
+     "valeur": 3595.5,
+     "millesime": "publication du 29/09/2026"
+    }
    },
    "tolerance": {
     "absolue": 0.05,
