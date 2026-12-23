@@ -48,6 +48,15 @@ def _entrees_presentes(commande: list[str]) -> bool:
     return all((ROOT / x["chemin"]).exists() and ed._fichiers_sous(x["chemin"]) for x in ed.entrees_etape(etape))
 
 
+def etape_conservee(commande: list[str], code: int) -> bool:
+    """Vrai si la commande sort avec le code « entrée incomplète, rien écrit » de son étape : pipeline/tout.py garde
+    alors la version publiée, il n'y a rien à reproduire."""
+    sys.path.insert(0, str(ROOT / "pipeline"))
+    import tout
+    etape = tout.PAR_ID.get(Path(commande[0]).stem)
+    return etape is not None and etape.code_incomplet is not None and code == etape.code_incomplet
+
+
 def _bac(tmp: Path) -> Path:
     for x in ROOT.iterdir():
         if x.name not in ("site", "pipeline", "data", "web", ".git"):
@@ -82,6 +91,8 @@ def test_produire_deux_fois_donne_les_memes_octets(tmp_path):
         for c in commandes:
             r = subprocess.run([sys.executable, *c], cwd=bac, env={**env, "PYTHONHASHSEED": graine},
                                capture_output=True, text=True, timeout=1800)
+            if etape_conservee(c, r.returncode):
+                continue
             assert r.returncode == 0, f"{' '.join(c)} :\n{r.stderr[-2000:]}"
         passages.append(_empreintes(bac))
     a, b = passages
