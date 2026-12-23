@@ -39,8 +39,36 @@
             "annee",
             "md",
             "pct_pib",
-            "source"
-          ]
+            "source",
+            "eurostat_md",
+            "dernier_trimestre"
+          ],
+          "properties": {
+            "md": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "pct_pib": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "eurostat_md": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "dernier_trimestre": {
+              "type": "object",
+              "required": [
+                "md"
+              ],
+              "properties": {
+                "md": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            }
+          }
         },
         "interets_apu_d41": {
           "type": "object",
@@ -82,8 +110,10 @@
             "$ref": "commun.schema.json#/$defs/annee"
           },
           "additionalProperties": {
-            "type": "number"
-          }
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minProperties": 1
         },
         "cades": {
           "type": "object",
