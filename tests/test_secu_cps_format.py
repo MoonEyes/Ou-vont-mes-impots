@@ -27,6 +27,7 @@ def nouveau_format(tmp_path, monkeypatch):
 def test_secu_sort_en_code_incomplet_avant_toute_ecriture(nouveau_format, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(secu, "BRUT", tmp_path)
     for x in secu.SOURCES.values():   # les autres sources sont supposées présentes
+        (tmp_path / x["fichier"]).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / x["fichier"]).touch()
     monkeypatch.setattr(secu, "verifier_documents", lambda: pytest.fail("la production a commencé"))
     with pytest.raises(SystemExit) as e:
