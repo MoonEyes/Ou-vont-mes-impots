@@ -177,7 +177,8 @@ def test_mois_somment_a_l_annee_et_financeurs_au_montant():
         retenu = sum(s["montant_eur"] for g, s in v["par_statut"].items() if g != "annule")
         assert abs(retenu - v["montant_eur"]) <= 3
         assert v["complete"] == (len(ms) == 12 and int(a) < int(INDEX["date_sources"][:4]))
-    assert [a for a, v in INDEX["cpf"]["annees"].items() if not v["complete"]] == [max(INDEX["cpf"]["annees"])]
+    # seule la dernière année peut être incomplète ; en début d'année, elles peuvent toutes être complètes
+    assert {a for a, v in INDEX["cpf"]["annees"].items() if not v["complete"]} <= {max(INDEX["cpf"]["annees"])}
 
 
 def test_departements_et_lieu_non_communique_somment_a_l_annee():

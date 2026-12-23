@@ -42,7 +42,9 @@ def test_series_couvrent_2000_a_la_derniere_annee():
     for code in ("Etat", "ODAC", "APUL", "ASSO", "Ensemble"):
         assert set(map(str, range(2000, int(der) + 1))) <= set(ENC["insee"][code]["md"]), code
     for s in ("S13", "S1311", "S1313", "S1314"):
-        assert "2000" in ENC["bce"]["secteurs"][s]["md"] and der in ENC["bce"]["secteurs"][s]["md"]
+        # la BCE peut publier la dernière année après l'Insee et Eurostat : un an de retard au plus
+        bce = ENC["bce"]["secteurs"][s]["md"]
+        assert set(map(str, range(2000, int(der)))) <= set(bce), s
         assert "2000" in ITR["nationale"]["eurostat"]["secteurs"][s]["md"]
 
 
