@@ -605,7 +605,7 @@ Producteur : `pipeline/tout.py` (orchestrateur du workflow hebdomadaire `.github
 | `mode` | `complet` ou `sans réseau` | `sans réseau` : commandes de collecte non lancées |
 | `statuts` | objet statut → définition | lexique des statuts ci-dessous |
 | `etapes[]` | `{etape, titre, dependances[], sorties[], statut, motif, sources_inaccessibles[]}` | une entrée par étape, dans l'ordre des dépendances ; `sorties` relatives à `site/data/` |
-| `etapes[].statut` | `produit`, `partiel`, `conserve`, `echec`, `reporte` | `produit` : sorties régénérées ; `partiel` : passage reprenable non terminé (`local.py`), sorties déjà produites gardées ; `conserve` : entrée absente de l'entrepôt ou source inaccessible pendant la production, **dernière version publiée gardée** ; `echec` : erreur de code ou de donnée, dernière version publiée gardée et passage en erreur ; `reporte` : budget de temps épuisé |
+| `etapes[].statut` | `produit`, `partiel`, `conserve`, `echec`, `reporte` | `produit` : sorties régénérées ; `partiel` : passage reprenable non terminé (`local.py`), sorties déjà produites gardées ; `conserve` : entrée absente de l’entrepôt, source inaccessible pendant la production, ou étape qui perdrait des lignes sans motif compté, **dernière version publiée gardée** ; `echec` : erreur de code ou de donnée, dernière version publiée gardée et passage en erreur ; `reporte` : budget de temps épuisé |
 | `etapes[].sources_inaccessibles[]` | `{commande, constat}` | refus ou indisponibilité (401, 403, 429, 5xx, délai, coupure) constatés pendant la collecte : la production a tourné sur le cache, rien n'a été contourné |
 
 Une étape absente du passage (`--etapes`) garde sa ligne du passage précédent.
