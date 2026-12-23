@@ -254,9 +254,10 @@ RESEAU = re.compile(
     r"|acc[eè]s refus[eé]|serveur indisponible|erreurs serveur cons[eé]cutives|cloudflare|ConnectionError"
     r"|Connect(?:ion)?Timeout|ReadTimeout|timed out|Max retries exceeded|Temporary failure in name resolution"
     r"|Name or service not known|Connection (?:reset|refused|aborted)|RemoteDisconnected|ChunkedEncodingError"
-    r"|IncompleteRead|SSLError|ProxyError", re.I)
+    r"|IncompleteRead|SSLError|ProxyError|indisponible \(non contourn", re.I)
 # Entrée absente de l'entrepôt (runner sans data/lake ou source non collectée).
-ENTREE_ABSENTE = re.compile(r"FileNotFoundError|No such file or directory|sources? absentes? de data/lake"
+ENTREE_ABSENTE = re.compile(r"FileNotFoundError|No such file or directory"
+                            r"|sources? absentes? de (?:l['’]entrep[oô]t|\S*data/lake)"
                             r"|aucun jaune dans data/lake|No files found that match|data/lake/\S+ (?:absent|introuvable)"
                             r"|lancer .?collecter|absente? : lancer|cache \S+ absent|lancer la collecte", re.I)
 
@@ -407,6 +408,10 @@ def lancer_etape(e: Etape, a: argparse.Namespace, fin_budget: float, trace_dir: 
                     constat = (res.reseau or res.fin[-1:] or ["?"])[-1]
                     r["sources_inaccessibles"].append({"commande": " ".join(cmd), "constat": constat})
                     continue
+                if res.entree_absente:   # fichier refusé par le contrôle d'intégrité ou jamais obtenu
+                    r.update(statut="conserve", motif="entrée absente de l'entrepôt data/lake : "
+                                                      + res.entree_absente[-1][:300])
+                    break
                 r.update(statut="echec", motif=f"collecte en erreur ({' '.join(cmd)}, code {res.code}) : "
                                                f"{(res.fin[-1:] or ['?'])[-1][:300]}")
                 break
