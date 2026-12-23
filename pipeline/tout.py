@@ -263,6 +263,11 @@ RESEAU = re.compile(
 ENTREE_ABSENTE = re.compile(r"FileNotFoundError|No such file or directory|sources? absentes? de data/lake"
                             r"|aucun jaune dans data/lake|No files found that match|data/lake/\S+ (?:absent|introuvable)"
                             r"|lancer .?collecter|absente? : lancer|cache \S+ absent|lancer la collecte", re.I)
+# Messages jugés sur la SEULE dernière ligne (celle qui arrête la commande) : un avertissement plus haut ne doit pas
+# masquer une erreur de code.
+FIN_ENTREE_ABSENTE = re.compile(r"^FileNotFoundError.*data/lake/"
+                                r"|^sources? absentes? de (?:l['’]entrep[oô]t|\S*data/lake)", re.I)
+FIN_SOURCE_EN_PANNE = re.compile(r"^RuntimeError: .*indisponible \(non contourné\)")
 
 
 def maintenant() -> str:
@@ -440,6 +445,14 @@ def lancer_etape(e: Etape, a: argparse.Namespace, fin_budget: float, trace_dir: 
                     constat = (res.reseau or res.fin[-1:] or ["?"])[-1]
                     r["sources_inaccessibles"].append({"commande": " ".join(cmd), "constat": constat})
                     continue
+                derniere = (res.fin[-1:] or [""])[0].strip()
+                if FIN_ENTREE_ABSENTE.search(derniere):   # fichier refusé par le contrôle d'intégrité ou jamais obtenu
+                    r.update(statut="conserve", motif="entrée absente de l'entrepôt data/lake : " + derniere[:300])
+                    break
+                if FIN_SOURCE_EN_PANNE.search(derniere):   # sans production : son cache peut manquer
+                    r.update(statut="conserve", motif="source inaccessible pendant la collecte : " + derniere[:300])
+                    r["sources_inaccessibles"].append({"commande": " ".join(cmd), "constat": derniere[:300]})
+                    break
                 r.update(statut="echec", motif=f"collecte en erreur ({' '.join(cmd)}, code {res.code}) : "
                                                f"{(res.fin[-1:] or ['?'])[-1][:300]}")
                 break
@@ -467,6 +480,9 @@ def lancer_etape(e: Etape, a: argparse.Namespace, fin_budget: float, trace_dir: 
                     elif res.entree_absente and not res.reseau:
                         r.update(statut="conserve", motif="entrée absente de l'entrepôt data/lake : "
                                                           + res.entree_absente[-1][:300])
+                    elif not res.reseau and FIN_ENTREE_ABSENTE.search((res.fin[-1:] or [""])[0].strip()):
+                        r.update(statut="conserve", motif="entrée absente de l'entrepôt data/lake : "
+                                                          + res.fin[-1].strip()[:300])
                     elif res.reseau:
                         r.update(statut="conserve", motif="source inaccessible pendant la production : "
                                                           + res.reseau[-1][:300])
