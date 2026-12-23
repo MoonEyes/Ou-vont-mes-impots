@@ -30,12 +30,28 @@ def lancer(phase: str, message: str) -> dict:
 @pytest.mark.parametrize("phase,message", PANNES)
 def test_source_absente_ou_en_panne_n_est_pas_un_echec(phase, message):
     r = lancer(phase, message)
-    if "ccomptes" in message:   # source en panne : la production tourne sur le cache
-        assert r["statut"] == "produit" and r["sources_inaccessibles"]
-    else:
-        assert r["statut"] == "conserve" and "dernière version publiée conservée" in r["motif"]
+    assert r["statut"] == "conserve" and "dernière version publiée conservée" in r["motif"]
+    if phase == "collecter":   # la production ne tourne pas sur un cache qui peut manquer (chiffres à zéro)
+        assert len(r["commandes"]) == 1
 
 
 @pytest.mark.parametrize("phase", ["collecter", "produire"])
 def test_une_erreur_de_code_reste_un_echec(phase):
     assert lancer(phase, "KeyError: 'colonne'")["statut"] == "echec"
+
+
+@pytest.mark.parametrize("phase,avant", [
+    ("collecter", "ccomptes.fr indisponible (non contourné)"),
+    ("collecter", "FileNotFoundError: data/lake/x.csv absent (repli)"),
+    ("collecter", "sources absentes de /x/data/lake/y : ['z']"),
+    ("produire", "ccomptes.fr indisponible (non contourné)"),
+    ("produire", "source absente de l'entrepôt : x"),
+])
+def test_un_avertissement_avant_une_erreur_de_code_reste_un_echec(phase, avant):
+    message = avant + "\nKeyError: 'colonne'"
+    assert lancer(phase, message)["statut"] == "echec"
+
+
+def test_fichier_introuvable_hors_entrepot_a_la_collecte_reste_un_echec():
+    message = "FileNotFoundError: [Errno 2] No such file or directory: 'pipeline/donnees_ref/x.json'"
+    assert lancer("collecter", message)["statut"] == "echec"
