@@ -127,3 +127,15 @@ def test_une_cle_de_controle_disparue_est_refusee(monkeypatch):
 def test_un_ordre_different_des_sources_ecartees_ne_bloque_pas(monkeypatch):
     _changer(monkeypatch, "prelevements/affectation.json", lambda d: d["sources_ecartees"].reverse())
     C.test_R15_fixtures_web_entrees_du_cas_type_egales_site()
+
+
+@pytest.mark.parametrize("rel,supprimer,essai", [
+    ("prelevements/affectation.json", lambda d: d["prelevements"]["tva"]["ventilation"][0].pop("part"),
+     "test_R15_fixtures_web_entrees_du_cas_type_egales_site"),
+    ("dette/detenteurs.json", lambda d: d["ecarts"][0].pop("detenteur"), "test_R15b_fixtures_web_dette_egales_site"),
+])
+def test_une_cle_disparue_d_un_seul_element_est_refusee(monkeypatch, rel, supprimer, essai):
+    C.lire(rel)
+    _changer(monkeypatch, rel, supprimer)
+    with pytest.raises(AssertionError):
+        getattr(C, essai)()

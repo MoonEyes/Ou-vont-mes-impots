@@ -395,8 +395,6 @@ def _cles_absentes(fixture, donnee, chemin=""):
     if isinstance(fixture, list) and fixture:
         if not isinstance(donnee, list):
             return [chemin]
-        if donnee and all(isinstance(x, dict) for x in donnee):  # l'ordre des éléments peut changer
-            return _cles_absentes(fixture[0], {k: v for x in reversed(donnee) for k, v in x.items()}, f"{chemin}/0")
         return _cles_absentes(fixture[0], donnee[0], f"{chemin}/0") if donnee else []
     return []
 
@@ -438,6 +436,9 @@ def test_R15_fixtures_web_entrees_du_cas_type_egales_site():
         f = _instantane(rel, empreinte)
         if rel == "prelevements/taxe_fonciere/69.json":  # seule Lyon entre dans le cas type
             f = {**f, "communes": {"69123": f["communes"]["69123"]}}
+        if rel == "prelevements/affectation.json":  # liste annexe aux éléments de formes différentes, ordre libre
+            assert "sources_ecartees" in lire(rel)
+            f = {k: v for k, v in f.items() if k != "sources_ecartees"}
         assert not _cles_absentes(f, lire(rel)), (rel, _cles_absentes(f, lire(rel))[:5])
 
 
