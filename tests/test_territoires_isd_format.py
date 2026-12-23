@@ -22,3 +22,17 @@ def test_colonnes_disparues_sortent_en_code_incomplet(tmp_path, monkeypatch, cap
         territoires.lire_isd()
     assert e.value.code == tout.PAR_ID["territoires"].code_incomplet == 3
     assert "code_dep" in capsys.readouterr().out
+
+
+def test_la_reproductibilite_saute_une_etape_au_code_incomplet(monkeypatch, tmp_path):
+    """pytest tourne sur l'entrepôt après la mise à jour : un fichier au nouveau format ne doit pas bloquer tout."""
+    import subprocess
+
+    import test_territoires as T
+
+    monkeypatch.setattr(T.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 3, "", ""))
+    with pytest.raises(pytest.skip.Exception):
+        T.test_produire_deux_fois_donne_les_memes_octets(tmp_path)
+    monkeypatch.setattr(T.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "erreur"))
+    with pytest.raises(AssertionError):
+        T.test_produire_deux_fois_donne_les_memes_octets(tmp_path)
