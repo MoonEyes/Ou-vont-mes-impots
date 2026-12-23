@@ -6,6 +6,7 @@ marqué xfail(strict=True) avec la référence de son constat (B = bloquant, I =
 défaut fait échouer le xfail, ce qui oblige à retirer la marque.
 """
 import glob
+import hashlib
 import json
 import os
 from collections import defaultdict
@@ -388,11 +389,40 @@ def test_R15_fixtures_web_entrees_du_cas_type_egales_site():
     assert _fixture("deficit.json")["etat"] == lire("deficit.json")["etat"]
 
 
+# Empreintes des fichiers publiés recopiés dans les fixtures web (git 9ea4156). Elles changent seulement quand on
+# recopie un nouvel instantané publié dans web/tests/fixtures/data/dette/.
+INSTANTANE_DETTE = {
+    "dette/interets.json": "f70187f01180715d44b990a228c27dbdb38dd209db386c8b41961dd0e5f19432",
+    "dette/index.json": "89963e283321b29d805244bafdd17fb79e9f049f815bdd341f6c5677235001bf",
+    "dette/detenteurs.json": "47c04bcd0a9c2e130bc66175539842648d2c0fbf62ca659bb08d87088f3dd607",
+    "dette/encours.json": "39ef9e462afc8e180339f617be8bcb7dc6e4600f549c838cb6e001a8ddbc9487",
+}
+
+
+def _cles_absentes(fixture, donnee, chemin=""):
+    """Clés lues par les tests web (présentes dans la fixture) que les données actuelles n'ont plus."""
+    if isinstance(fixture, dict):
+        if not isinstance(donnee, dict):
+            return [chemin]
+        return [f"{chemin}/{k}" for k in fixture if k not in donnee] + [
+            x for k in fixture if k in donnee for x in _cles_absentes(fixture[k], donnee[k], f"{chemin}/{k}")]
+    if isinstance(fixture, list) and fixture:
+        if not isinstance(donnee, list):
+            return [chemin]
+        return _cles_absentes(fixture[0], donnee[0], f"{chemin}/0") if donnee else []
+    return []
+
+
 def test_R15b_fixtures_web_dette_egales_site():
-    """Constat M2 (corrigé) : les fixtures web de dette/ sont les fichiers publiés."""
-    besoin("dette/interets.json", "dette/index.json")
-    for rel in ("dette/interets.json", "dette/index.json", "dette/detenteurs.json", "dette/encours.json"):
-        assert _fixture(rel) == lire(rel), rel
+    """Constat M2 (corrigé) : les fixtures web de dette/ sont des fichiers publiés, non retouchés, de même forme que
+    les données actuelles. L'égalité avec les données du jour n'est pas exigée : la mise à jour hebdomadaire les change
+    et ne peut pas récrire les fixtures."""
+    besoin(*INSTANTANE_DETTE)
+    for rel, empreinte in INSTANTANE_DETTE.items():
+        f = _fixture(rel)
+        texte = json.dumps(f, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        assert hashlib.sha256(texte.encode()).hexdigest() == empreinte, f"{rel} : fixture retouchée"
+        assert not _cles_absentes(f, lire(rel)), (rel, _cles_absentes(f, lire(rel))[:5])
 
 
 # ---------------------------------------------------------------------------------------------------------------------
