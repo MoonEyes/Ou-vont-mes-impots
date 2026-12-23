@@ -55,11 +55,10 @@ def test_annee_dont_la_page_n_est_pas_collectee_garde_ses_liens():
     assert urls(b) == [NEB24["url"], NEB19["url"]]
 
 
-def test_flux_rss_absent_garde_les_publications_publiees():
-    b = r.bloc_evaluations("149", META, [], [], {}, publie={"liens": [LIEN24, PUB]}, rss_absent=True)
+def test_publication_sortie_du_flux_rss_reste_publiee():
+    """Le flux ne garde que les publications récentes : en sortir n'est pas disparaître (404 ou 410 seuls)."""
+    b = r.bloc_evaluations("149", META, [], [], {}, publie={"liens": [LIEN24, PUB]})
     assert set(urls(b)) == {NEB24["url"], PUB["url"]}
-    b = r.bloc_evaluations("149", META, [], [], {}, publie={"liens": [LIEN24, PUB]}, rss_absent=False)
-    assert PUB["url"] not in urls(b)
 
 
 def test_echec_explicite_retire_aussi_un_lien_publie_hors_candidats():
@@ -97,10 +96,10 @@ def test_neb_publiee_hors_candidats_pdf_ok_ou_non_verifiee_reste_reprise():
 def test_publication_non_neb_conserve_sa_regle():
     """La règle pdf ne vaut que pour une NEB : une publication du flux garde la sienne (statut 200 suffit)."""
     v = {PUB["url"]: {"statut": 200, "pdf": False}}
-    b = r.bloc_evaluations("149", META, [], [], v, publie={"liens": [PUB]}, rss_absent=True)
-    assert urls(b) == [PUB["url"]]
-    b = r.bloc_evaluations("149", META, [], [], v, publie={"liens": [PUB]}, rss_absent=False)
-    assert urls(b) == []
+    assert urls(r.bloc_evaluations("149", META, [], [], v, publie={"liens": [PUB]})) == [PUB["url"]]
+    for statut in (404, 410):
+        assert r.bloc_evaluations("149", META, [], [], {PUB["url"]: {"statut": statut}},
+                                  publie={"liens": [PUB]})["liens"] == []
 
 
 def test_publication_du_flux_presente_sans_verification_garde_la_version_publiee():
@@ -109,15 +108,14 @@ def test_publication_du_flux_presente_sans_verification_garde_la_version_publiee
     cand = {"titre": "t", "url": PUB["url"], "programme": "149"}
     publie = {"liens": [PUB]}
     for verifs in ({}, {PUB["url"]: {"statut": None}}):
-        b = r.bloc_evaluations("149", META, [], [cand], verifs, publie=publie, rss_absent=False)
+        b = r.bloc_evaluations("149", META, [], [cand], verifs, publie=publie)
         assert b["liens"] == [PUB] and b["liens_ecartes_non_verifies"] == 0
-        b = r.bloc_evaluations("149", META, [], [cand], verifs, publie=None, rss_absent=False)
+        b = r.bloc_evaluations("149", META, [], [cand], verifs, publie=None)
         assert b["liens"] == [] and b["liens_ecartes_non_verifies"] == 1
     b = r.bloc_evaluations("149", META, [], [cand], {PUB["url"]: {"statut": 404}}, publie=publie)
     assert b["liens"] == []
     autre = {**cand, "programme": "150"}                      # candidat d'un autre programme : ignoré ici
-    b = r.bloc_evaluations("149", META, [], [autre], {}, publie=publie, rss_absent=False)
-    assert b["liens"] == []
+    assert r.bloc_evaluations("149", META, [], [autre], {}, publie=None)["liens"] == []
 
 
 PUBLIE_INDEX = {"notes_execution_trouvees": 693, "annees": [2020, 2021, 2022], "liens_verifies": 9}

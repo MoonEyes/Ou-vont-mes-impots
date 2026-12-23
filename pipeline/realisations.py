@@ -7,7 +7,8 @@ Sorties (chaque fichier porte `millesime`, `source` et `avertissement`) :
 
 Commandes (chacune < 9 min) :
   python pipeline/realisations.py collecter [--budget 480]   # réseau : annexes PLRG manquantes, pages et flux de la
-                                                              # Cour des comptes, vérification des liens (reprenable)
+                                                              # Cour des comptes, vérification des liens (reprenable ;
+                                                              # le budget borne toute la collecte)
   python pipeline/realisations.py produire                   # sans réseau : écrit site/data/realisations/
 
 Règles :
@@ -26,6 +27,7 @@ import io
 import json
 import re
 import sys
+import threading
 import time
 import unicodedata
 from collections import defaultdict
@@ -148,22 +150,81 @@ def duck(path: Path, sql: str = "select * from t") -> list[dict]:
     return [dict(zip(cols, r)) for r in rel.fetchall()]
 
 
-def http_get(url: str, tries: int = 8, stream: bool = False, timeout: int = 90):
-    """GET avec reprises (connexions coupées fréquentes vers les portails publics), comme pipeline/fetch.py."""
+def ecrire_atomique(chemin: Path, texte: str) -> None:
+    """Une commande tuée en cours d'écriture ne laisse pas un cache tronqué."""
+    tmp = chemin.with_name(chemin.name + ".part")
+    tmp.write_text(texte, encoding="utf-8")
+    tmp.replace(chemin)
+
+
+MAX_SANS_REPONSE = 5  # adresses d'affilée sans réponse avant de laisser le site
+
+
+class Garde:
+    """Borne la collecte : une échéance commune, et l'arrêt dès que le site ne répond plus ou refuse (403, 429).
+    Le site n'est jamais relancé ni contourné après l'arrêt."""
+
+    def __init__(self, budget_s: float):
+        self.fin = time.monotonic() + budget_s
+        self.sans_reponse = 0
+        self.arret = None
+        self.verrou = threading.Lock()
+
+    def reste(self) -> float:
+        return self.fin - time.monotonic()
+
+    def arretee(self) -> bool:
+        with self.verrou:
+            if self.arret is None and self.reste() <= 0:
+                self.arret = "budget de temps atteint"
+                print("  budget de temps atteint : relancer `collecter` pour finir ; les liens déjà publiés sont gardés",
+                      file=sys.stderr)
+            return self.arret is not None
+
+    def repondu(self, statut: int) -> None:
+        with self.verrou:
+            self.sans_reponse = 0
+            if statut in (403, 429) and self.arret is None:
+                self.arret = f"accès refusé (HTTP {statut})"
+                print(f"  ccomptes.fr : accès refusé (HTTP {statut}), collecte arrêtée, non contournée ; les liens déjà "
+                      "publiés sont gardés", file=sys.stderr)
+
+    def muet(self) -> None:
+        with self.verrou:
+            self.sans_reponse += 1
+            if self.sans_reponse >= MAX_SANS_REPONSE and self.arret is None:
+                self.arret = "serveur indisponible"
+                print(f"  ccomptes.fr : serveur indisponible ou inaccessible ({MAX_SANS_REPONSE} adresses d'affilée sans "
+                      "réponse), collecte arrêtée ; les liens déjà publiés sont gardés", file=sys.stderr)
+
+
+def http_get(url: str, tries: int = 8, stream: bool = False, timeout: int = 90, garde: Garde | None = None):
+    """GET avec reprises (connexions coupées fréquentes vers les portails publics), comme pipeline/fetch.py. Avec une
+    `garde`, ni essai ni attente ne dépassent son échéance, et rien n'est demandé une fois la collecte arrêtée."""
     import requests
-    err = None
+    err = "collecte arrêtée"
+    essais = 0
     for i in range(tries):
+        if garde and garde.arretee():
+            break
+        essais += 1
         try:
-            r = requests.get(url, timeout=timeout, stream=stream, allow_redirects=True,
+            r = requests.get(url, timeout=max(1.0, min(timeout, garde.reste())) if garde else timeout, stream=stream,
+                             allow_redirects=True,
                              headers={"User-Agent": "ou-vont-mes-impots/0.1 (projet citoyen open source)"})
-            if r.status_code < 500 and r.status_code != 429:
+            # un 429 est un refus : avec une garde, on ne le relance pas
+            if r.status_code < 500 and (garde or r.status_code != 429):
+                if garde:
+                    garde.repondu(r.status_code)
                 return r
             err = f"HTTP {r.status_code}"
         except Exception as exc:  # noqa: BLE001 (reseau)
             err = type(exc).__name__
         if i < tries - 1:
-            time.sleep(min(2 ** i, 20))
-    raise RuntimeError(f"{url} injoignable après {tries} tentatives : {err}")
+            time.sleep(max(0.0, min(2 ** i, 20, garde.reste() if garde else 20)))
+    if garde and essais and not garde.arretee():
+        garde.muet()
+    raise RuntimeError(f"{url} injoignable après {essais} tentatives : {err}")
 
 
 # --- Sources ---------------------------------------------------------------------------------------------------------
@@ -250,13 +311,14 @@ PERF_SRC = {k: s for k, _, _, s in PERF}
 # --- Collecte (réseau) -------------------------------------------------------------------------------------------
 
 
-def collecter_plrg() -> None:
+def collecter_plrg(garde: Garde | None = None) -> None:
     for annee, s in PLRG.items():
         if s["chemin"].exists() or not s["piece_jointe"]:
             continue
         url = f"{ODS}/{s['dataset']}/attachments/{s['piece_jointe']}"
         print(f"  téléchargement {url}", file=sys.stderr)
-        contenu = http_get(url).content
+        # autre serveur que celui de la Cour : même échéance, mais pas le même compteur de silences
+        contenu = http_get(url, garde=Garde(garde.reste()) if garde else None).content
         if contenu[:2] in (b"\xff\xfe", b"\xfe\xff"):
             texte = contenu.decode("utf-16")
         else:
@@ -271,24 +333,32 @@ def page_cc(annee: int) -> Path:
     return CACHE_CC / f"budget_etat_{annee}.html"
 
 
-def collecter_cc_pages() -> None:
+def collecter_cc_pages(garde: Garde) -> None:
     CACHE_CC.mkdir(parents=True, exist_ok=True)
     for a in ANNEES_CC:
         p = page_cc(a)
         if p.exists() and p.stat().st_size > 10_000:
             continue
+        if garde.arretee():
+            return
         url = f"{CC}/fr/publications/le-budget-de-letat-en-{a}-resultats-et-gestion"
         try:
-            r = http_get(url)
+            r = http_get(url, tries=3, timeout=30, garde=garde)
         except RuntimeError as exc:
             print(f"  {exc}", file=sys.stderr)
             continue
         if r.status_code == 200:
-            p.write_text(r.text, encoding="utf-8")
+            ecrire_atomique(p, r.text)
         print(f"  {url} -> {r.status_code}", file=sys.stderr)
-    r = http_get(f"{CC}/fr/rss/publications")
+    if garde.arretee():
+        return
+    try:
+        r = http_get(f"{CC}/fr/rss/publications", tries=3, timeout=30, garde=garde)
+    except RuntimeError as exc:
+        print(f"  {exc}", file=sys.stderr)
+        return
     if r.status_code == 200 and "<rss" in r.text[:500]:
-        (CACHE_CC / "rss_publications.xml").write_text(r.text, encoding="utf-8")
+        ecrire_atomique(CACHE_CC / "rss_publications.xml", r.text)
 
 
 def fichier_verifications() -> Path:
@@ -300,40 +370,42 @@ def charger_verifications() -> dict:
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
 
 
-def verifier_liens(urls: list[str], budget_s: float) -> dict:
-    """Appel HTTP sur chaque lien (lecture des premiers octets) ; reprenable, résultats en cache disque."""
+def verifier_liens(urls: list[str], garde: Garde, a_revoir: set = frozenset()) -> dict:
+    """Appel HTTP sur chaque lien (lecture des premiers octets) ; reprenable, résultats en cache disque. Les liens
+    `a_revoir` (déjà publiés mais plus candidats) sont relus même si le cache les dit bons. Une relecture sans verdict
+    (ni 200 ni 404/410) n'efface jamais un résultat 200 antérieur."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
     verifs = charger_verifications()
-    a_faire = [u for u in urls if verifs.get(u, {}).get("statut") != 200]
-    debut = time.time()
+    a_faire = [u for u in urls if u in a_revoir or verifs.get(u, {}).get("statut") != 200]
 
     def un(u):
+        if garde.arretee():
+            return u, None
         try:
-            r = http_get(u, tries=4, stream=True, timeout=60)
+            r = http_get(u, tries=3, stream=True, timeout=30, garde=garde)
             tete = next(r.iter_content(8), b"")
             r.close()
             return u, {"statut": r.status_code, "type": r.headers.get("content-type", ""),
                        "pdf": tete.startswith(b"%PDF"), "url_finale": r.url,
                        "verifie_le": datetime.now(timezone.utc).strftime("%Y-%m-%d")}
-        except RuntimeError as exc:
+        except Exception as exc:  # noqa: BLE001 (réseau, y compris pendant la lecture des premiers octets)
+            if garde.arretee():
+                return u, None  # pas essayé jusqu'au bout : rien à noter
             return u, {"statut": None, "erreur": str(exc)[:200],
                        "verifie_le": datetime.now(timezone.utc).strftime("%Y-%m-%d")}
 
+    def ecrire():
+        ecrire_atomique(fichier_verifications(), json.dumps(verifs, ensure_ascii=False, indent=0))
+
     with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = []
-        for u in a_faire:
-            futs.append(ex.submit(un, u))
-        for i, f in enumerate(as_completed(futs)):
+        for i, f in enumerate(as_completed([ex.submit(un, u) for u in a_faire])):
             u, v = f.result()
-            verifs[u] = v
+            if v is not None and not (verifs.get(u, {}).get("statut") == 200
+                                      and v["statut"] not in (200, *ECHECS_EXPLICITES)):
+                verifs[u] = v
             if i % 25 == 0:
-                fichier_verifications().write_text(json.dumps(verifs, ensure_ascii=False, indent=0), encoding="utf-8")
-            if time.time() - debut > budget_s:
-                print("  budget de temps atteint : relancer `collecter` pour finir", file=sys.stderr)
-                for g in futs:
-                    g.cancel()
-                break
-    fichier_verifications().write_text(json.dumps(verifs, ensure_ascii=False, indent=0), encoding="utf-8")
+                ecrire()
+    ecrire()
     ok = sum(1 for u in urls if verifs.get(u, {}).get("statut") == 200)
     print(f"  liens vérifiés : {ok}/{len(urls)}", file=sys.stderr)
     return verifs
@@ -343,35 +415,51 @@ def fichier_documents() -> Path:
     return CACHE_CC / "documents.json"
 
 
-def resoudre_documents(urls: list[str]) -> None:
-    """Pages /fr/documents/<n> (notes 2020 à 2022) : on lit la page et on garde l'unique PDF NEB qu'elle contient."""
-    from concurrent.futures import ThreadPoolExecutor
+def resoudre_documents(urls: list[str], garde: Garde) -> None:
+    """Pages /fr/documents/<n> (notes 2020 à 2023) : on lit la page et on garde l'unique PDF NEB qu'elle contient.
+    Une page non lue ne s'écrit pas (elle reste à faire) ; le cache est enregistré au fil de l'eau."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     f = fichier_documents()
     docs = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
 
     def un(u):
+        if garde.arretee():
+            return u, None
         try:
-            r = http_get(u, tries=4, timeout=60)
+            r = http_get(u, tries=3, timeout=30, garde=garde)
         except RuntimeError:
+            return u, None
+        if r.status_code != 200:
             return u, None
         pdfs = sorted(set(re.findall(r'href="([^"]*/NEB-[^"/]*\.pdf)"', r.text)))
         return u, (pdfs[0] if pdfs[0].startswith("http") else CC + pdfs[0]) if len(pdfs) == 1 else None
 
+    def ecrire():
+        ecrire_atomique(f, json.dumps(docs, ensure_ascii=False, indent=0))
+
     with ThreadPoolExecutor(max_workers=8) as ex:
-        for u, pdf in ex.map(un, [u for u in urls if not docs.get(u)]):
-            docs[u] = pdf
-    f.write_text(json.dumps(docs, ensure_ascii=False, indent=0), encoding="utf-8")
+        futs = [ex.submit(un, u) for u in urls if not docs.get(u)]
+        for i, fut in enumerate(as_completed(futs)):
+            u, pdf = fut.result()
+            if pdf:
+                docs[u] = pdf
+            if i % 25 == 0:
+                ecrire()
+    ecrire()
 
 
 def collecter(budget_s: float) -> None:
-    collecter_plrg()
-    collecter_cc_pages()
-    resoudre_documents([n["url"] for n in notes_execution(resoudre=False) if "/fr/documents/" in n["url"]])
+    garde = Garde(budget_s)  # une seule échéance pour toute la collecte
+    collecter_plrg(garde)
+    collecter_cc_pages(garde)
+    resoudre_documents([n["url"] for n in notes_execution(resoudre=False) if "/fr/documents/" in n["url"]], garde)
     neb = notes_execution()
     rss = publications_rss()
     programmes, _ = execution_plrg()
-    urls = sorted({n["url"] for n in neb} | {p["url"] for p in rss_rattachees(rss, programmes)})
-    verifier_liens(urls, budget_s)
+    urls = {n["url"] for n in neb} | {p["url"] for p in rss_rattachees(rss, programmes)}
+    publies = {x["url"] for bloc in evaluations_publiees()[0].values() for x in bloc.get("liens", []) if x.get("url")}
+    a_revoir = publies - urls
+    verifier_liens(sorted(urls | a_revoir), garde, a_revoir)
 
 
 # --- 1. Prévu / dépensé --------------------------------------------------------------------------------------------
@@ -944,21 +1032,22 @@ def rss_rattachees(rss: list[dict], programmes: dict) -> list[dict]:
     return out
 
 
-def bloc_evaluations(p: str, meta: dict, neb: list[dict], rss: list[dict], verifs: dict, publie: dict | None = None,
-                     rss_absent: bool = False) -> dict:
+def bloc_evaluations(p: str, meta: dict, neb: list[dict], rss: list[dict], verifs: dict,
+                     publie: dict | None = None) -> dict:
     """Liens d'évaluation de la Cour des comptes d'un programme.
 
-    Un lien n'est publié que vérifié (statut 200, PDF pour une note). Un échec explicite (404, pas un PDF) le retire.
-    Une vérification qui n'a pas pu se faire (statut absent ou nul : ccomptes.fr injoignable, collecte tuée avant la
-    fin) ne retire rien : le lien déjà publié (`publie`, le bloc du passage précédent) est repris, de même que celui
-    d'une année dont la page « Le budget de l'État en <année> » n'est pas dans le cache, ou d'une publication quand
-    le flux RSS est absent. Sinon un passage sans accès à ccomptes.fr vidait ces listes (run du 21/12/2026)."""
+    Un nouveau lien n'est publié que vérifié (statut 200, PDF pour une note). Un lien déjà publié (`publie`, le bloc du
+    passage précédent) ne disparaît que sur preuve : 404, 410, ou une note qui répond 200 sans être un PDF. Tout le
+    reste (site muet ou qui refuse, collecte tuée, page ou document non lu, publication sortie du flux RSS, qui ne
+    garde que les plus récentes) le laisse tel quel, avec son ancienne date de vérification. Seules deux raisons
+    l'écartent sans requête : une note vérifiée de la même année le remplace (nouvelle adresse), ou son titre n'est
+    plus celui de la mission du programme."""
     publies = {x["url"]: x for x in (publie or {}).get("liens", []) if x.get("url")}
     liens, non_verifies = [], 0
     for n in neb:
         if norm(sans_annee(n["titre"])) == norm(meta["mission"]):
             v = verifs.get(n["url"], {})
-            if v.get("statut") is None:
+            if v.get("statut") not in (200, *ECHECS_EXPLICITES):
                 if n["url"] in publies:
                     liens.append(publies[n["url"]])
                 else:
@@ -977,7 +1066,7 @@ def bloc_evaluations(p: str, meta: dict, neb: list[dict], rss: list[dict], verif
         if r.get("programme") != p:
             continue
         v = verifs.get(r["url"], {})
-        if v.get("statut") is None:
+        if v.get("statut") not in (200, *ECHECS_EXPLICITES):
             if r["url"] in publies:
                 liens.append(publies[r["url"]])
             else:
@@ -990,19 +1079,18 @@ def bloc_evaluations(p: str, meta: dict, neb: list[dict], rss: list[dict], verif
                       "rattachement": "titre contenant le nom exact du programme ou de la mission",
                       "verifie": True, "verifie_le": v["verifie_le"], "statut_http": 200})
     deja = {x["url"] for x in liens}
-    annees_neb = {n["annee"] for n in neb}
+    remplacees = {x.get("annee_execution") for x in liens if x["url"] not in publies and x["type"] != "publication"}
     for u, l in publies.items():
         v = verifs.get(u, {})
-        if u in deja or v.get("statut") not in (None, 200):
-            continue   # déjà repris, ou échec explicite de la vérification
-        if l.get("type") != "publication" and v.get("statut") == 200 and not v.get("pdf"):
-            continue   # une note (NEB) qui répond 200 sans être un PDF est un échec explicite, candidate ou non
-        if l.get("type") == "publication":
-            garde = rss_absent
-        else:
-            garde = l.get("annee_execution") not in annees_neb
-        if garde:
-            liens.append(l)
+        note = l.get("type") != "publication"
+        if u in deja or v.get("statut") in ECHECS_EXPLICITES:
+            continue
+        if note and v.get("statut") == 200 and not v.get("pdf"):
+            continue
+        if note and (l.get("annee_execution") in remplacees
+                     or (l.get("titre_publie") and norm(sans_annee(l["titre_publie"])) != norm(meta["mission"]))):
+            continue
+        liens.append(l)
     liens.sort(key=lambda x: -(x.get("annee_execution") or 0))
     return {"liens": liens, "source": f"{CC} (pages « Le budget de l'État en <année> », flux {CC}/fr/rss/publications)",
             "liens_ecartes_non_verifies": non_verifies,
@@ -1029,12 +1117,15 @@ def evaluations_publiees() -> tuple[dict[str, dict], dict | None]:
 ECHECS_EXPLICITES = (404, 410)
 
 
-def index_evaluations(neb: list[dict], verifs: dict, publie: dict | None = None) -> dict:
+def index_evaluations(neb: list[dict], verifs: dict, publie: dict | None = None, annees_liens: set = frozenset(),
+                      incomplet: bool = False) -> dict:
     """Bloc `evaluations` de l'index. Le nombre de liens vérifiés distingue l'absence de vérification (statut nul :
     ccomptes.fr injoignable, collecte tuée) d'un échec constaté (404, 410) : sans aucun statut explicite, le compteur
     publié est repris ; avec un échec explicite et aucun lien vérifié, il tombe à 0, notes collectées ou non. Sans
     note collectée, les autres champs publiés sont repris tels quels. Les années des notes résolues ne prouvent pas
-    que les pages d'un millésime sont complètes : elles ne servent pas ici à écarter une note."""
+    que les pages d'un millésime sont complètes : elles ne servent pas ici à écarter une note. `annees_liens` : années
+    des notes encore publiées dans les programmes, qui restent dans la liste. `incomplet` : des pages ou des documents
+    n'ont pas été lus, les compteurs publiés ne baissent pas sans échec explicite."""
     statuts = [v.get("statut") for v in verifs.values()]
     ok = sum(1 for s in statuts if s == 200)
     echec = any(s in ECHECS_EXPLICITES for s in statuts)
@@ -1043,9 +1134,21 @@ def index_evaluations(neb: list[dict], verifs: dict, publie: dict | None = None)
         if ok or echec:
             repris["liens_verifies"] = ok
         return repris
-    if not ok and publie and not echec:
-        ok = publie.get("liens_verifies", 0)
-    return {"notes_execution_trouvees": len(neb), "annees": sorted({n["annee"] for n in neb}), "liens_verifies": ok}
+    trouvees = len(neb)
+    if publie and not echec and (incomplet or not ok):
+        ok = max(ok, publie.get("liens_verifies", 0))
+    if publie and incomplet:
+        trouvees = max(trouvees, publie.get("notes_execution_trouvees", 0))
+    return {"notes_execution_trouvees": trouvees, "annees": sorted({n["annee"] for n in neb} | set(annees_liens)),
+            "liens_verifies": ok}
+
+
+def collecte_incomplete() -> bool:
+    """Vrai s'il manque une page annuelle ou un document à résoudre dans le cache."""
+    if not all(page_cc(a).exists() for a in ANNEES_CC):
+        return True
+    docs = json.loads(fichier_documents().read_text(encoding="utf-8")) if fichier_documents().exists() else {}
+    return any("/fr/documents/" in n["url"] and not docs.get(n["url"]) for n in notes_execution(resoudre=False))
 
 
 # --- Production -----------------------------------------------------------------------------------------------------
@@ -1080,6 +1183,7 @@ def produire() -> dict:
     for f in SORTIE.glob("*.json"):
         f.unlink()
     couverture = defaultdict(int)
+    annees_liens = set()
     reculs = []
     sens_stats = defaultdict(int)
     annees_perf = set()
@@ -1101,7 +1205,8 @@ def produire() -> dict:
                                "sens_souhaite": i["sens_souhaite"]["valeur"],
                                "methode": i["sens_souhaite"]["methode"]})
         real = bloc_realisations(p, f2030)
-        ev = bloc_evaluations(p, meta[p], neb, rss, verifs, ev_publiees.get(p), rss_absent=not rss_brut)
+        ev = bloc_evaluations(p, meta[p], neb, rss, verifs, ev_publiees.get(p))
+        annees_liens |= {x["annee_execution"] for x in ev["liens"] if x.get("annee_execution")}
         obj = {
             "millesime": "Exécution 2010-2025 selon disponibilité (voir chaque année) ; performance : RAP et PAP 2015 à 2025",
             "source": " ; ".join(sorted({PLRG[a]["source"] for a in plrg} | {PERF_SRC[k] for k, *_ in PERF})),
@@ -1147,7 +1252,7 @@ def produire() -> dict:
         "reculs_les_plus_marques": reculs[:20],
         "reculs_criteres": "Indicateurs en %, valeurs entre 0 et 100, hors indicateurs de contexte, dernière valeur 2024 "
                            "ou 2025, sens souhaité publié (colonne evolution du RAP 2025), classés par baisse en points.",
-        "evaluations": index_evaluations(neb, verifs, ev_index_publie),
+        "evaluations": index_evaluations(neb, verifs, ev_index_publie, annees_liens, collecte_incomplete()),
     }
     dump(SORTIE / "index.json", index)
     return index["couverture"]
@@ -1156,7 +1261,7 @@ def produire() -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("etape", choices=["collecter", "produire"])
-    ap.add_argument("--budget", type=float, default=420, help="secondes allouées à la vérification des liens")
+    ap.add_argument("--budget", type=float, default=420, help="secondes allouées à la collecte")
     a = ap.parse_args()
     if a.etape == "collecter":
         collecter(a.budget)
