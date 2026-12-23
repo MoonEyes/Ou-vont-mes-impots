@@ -25,6 +25,8 @@ Règles :
   - une collecte qui échoue sur une source inaccessible (401, 403, 429, 5xx, délai, page Cloudflare) n'est pas une
     erreur : elle est notée et la production tourne sur le cache ; aucun contournement (ni autre User-Agent, ni
     miroir non officiel) ;
+  - une étape réussie qui perdrait des lignes sans motif compté (mêmes règles que pipeline/garde_lignes.py) est
+    notée « conservée » : sa version publiée reste, les autres étapes sont publiées, le passage le signale ;
   - une production qui échoue faute d'entrée dans data/lake (runner sans entrepôt) est notée « conservée », pas une
     erreur ; toute autre erreur rend la sortie non nulle (code 1), après que toutes les étapes possibles ont tourné ;
   - rapport public déterministe : site/data/mise_a_jour.json (contrat 2.22, aucune durée, seul `genere_le` change
@@ -46,6 +48,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+
+import garde_lignes
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site" / "data"
@@ -337,6 +341,35 @@ def restaurer(e: Etape, dossier: Path) -> None:
                 shutil.copy2(copie, cible)
 
 
+def pertes(e: Etape, dossier: Path) -> list[str]:
+    """Refus de la garde anti-perte limités aux sorties de l'étape : la copie d'avant l'étape contre son résultat.
+    Mêmes règles et mêmes exceptions que pipeline/garde_lignes.py, qui rejoue ensuite son contrôle sur tout le dépôt."""
+    def lignes(racine: Path) -> dict[str, int]:
+        sortie = {}
+        for rel in e.sorties:
+            p = racine / rel
+            for f in (p.rglob("*") if p.is_dir() else [p]):
+                c = f.relative_to(racine).as_posix()
+                if (f.is_file() and f.suffix in (".json", ".csv", ".tsv") and c not in garde_lignes.IGNORES
+                        and "_restreint" not in c.split("/")
+                        and c.startswith(tuple(d + "/" for d in garde_lignes.DOSSIERS))):
+                    sortie[c] = garde_lignes.compter(f.read_bytes(), c)
+        return sortie
+
+    avant, apres = lignes(dossier), lignes(ROOT)
+    f = garde_lignes.AUTORISATIONS
+    doc = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    exactes = [x for x in garde_lignes.exceptions_exactes(doc)[0] if all(c in avant for c in x["fichiers"])]
+    refus, _, axes = garde_lignes.controler_exact(avant, apres, exactes)
+    reste = {a: n for a, n in garde_lignes.par_axe(avant).items() if a not in axes}
+    refus += garde_lignes.controler(reste, garde_lignes.par_axe(apres), garde_lignes.autorisations())[0]
+    for r in refus:
+        print(f"::warning::étape {e.id}, version publiée gardée : {garde_lignes._diagnostic_public(r)}", flush=True)
+        for d in garde_lignes.detail_pertes(r.split(" : ", 1)[0], avant, apres):
+            print(f"    plus forte perte : {d}", flush=True)
+    return [garde_lignes._diagnostic_public(r) for r in refus]
+
+
 # --- Exécution d'une commande ------------------------------------------------------------------------------------
 
 @dataclass
@@ -442,6 +475,11 @@ def lancer_etape(e: Etape, a: argparse.Namespace, fin_budget: float, trace_dir: 
                         r.update(statut="echec", motif=f"production en erreur ({' '.join(cmd)}, code {res.code}) : "
                                                        f"{(res.fin[-1:] or ['?'])[-1][:300]}")
                     break
+        # 3. Une lecture à moitié (ou une baisse non expliquée) ne sort pas de l'étape : les étapes suivantes (index
+        # communs compris) lisent la version publiée.
+        if r["statut"] in (None, "partiel") and (refus := pertes(e, copie)):
+            r.update(statut="conserve", motif="perte de lignes sans motif compté (lecture partielle ou baisse à la "
+                                              "source, à vérifier) : " + " ; ".join(refus)[:600])
         if r["statut"] in ("echec", "conserve"):
             restaurer(e, copie)
             r["motif"] += " ; dernière version publiée conservée"
@@ -479,7 +517,8 @@ def ecrire_rapport(resultats: list[dict], a: argparse.Namespace) -> None:
            "genere_le": maintenant(), "mode": "sans réseau" if a.sans_reseau else "complet",
            "statuts": {"produit": "sorties régénérées ce passage",
                        "partiel": "passage reprenable non terminé ; sorties déjà produites gardées",
-                       "conserve": "source inaccessible ou entrée absente : dernière version publiée gardée",
+                       "conserve": "source inaccessible, entrée absente ou perte de lignes non expliquée : dernière "
+                                   "version publiée gardée",
                        "echec": "erreur : dernière version publiée gardée, le passage sort en erreur",
                        "reporte": "budget de temps épuisé : dernière version publiée gardée"},
            "etapes": etapes}
