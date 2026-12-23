@@ -82,3 +82,48 @@ def test_une_cle_disparue_des_donnees_est_refusee(monkeypatch, rel, supprimer):
     _changer(monkeypatch, rel, supprimer)
     with pytest.raises(AssertionError):
         C.test_R15_fixtures_web_entrees_du_cas_type_egales_site()
+
+
+def _administrations(monkeypatch, plus):
+    """Rafraîchissement cohérent des comptes des administrations."""
+    def meta(d):
+        c = d["controle"]["arbre_administrations"]
+        c["somme_md"] += plus
+        c["total_consolide_s13_md"] += plus
+
+    def methode(d):
+        d["somme_administrations_md"] += plus
+        d["total_consolide_md"] += plus
+
+    _changer(monkeypatch, "meta.json", meta)
+    _changer(monkeypatch, "arbre_administrations/methode.json", methode)
+
+
+def test_des_comptes_des_administrations_rafraichis_ne_bloquent_pas(monkeypatch):
+    _administrations(monkeypatch, 0.1)
+    C.test_R28a_methode_administrations_ecart_egale_difference()
+
+
+def test_un_controle_invente_dans_la_fixture_est_refuse(monkeypatch):
+    vraie = C._fixture
+
+    def fausse(r):
+        d = vraie(r)
+        if r == "meta.json":
+            d["controle"]["arbre_administrations"]["somme_md"] += 1
+        return d
+
+    monkeypatch.setattr(C, "_fixture", fausse)
+    with pytest.raises(AssertionError):
+        C.test_R28a_methode_administrations_ecart_egale_difference()
+
+
+def test_une_cle_de_controle_disparue_est_refusee(monkeypatch):
+    _changer(monkeypatch, "meta.json", lambda d: d["controle"]["arbre_administrations"].pop("somme_md"))
+    with pytest.raises((AssertionError, KeyError)):
+        C.test_R28a_methode_administrations_ecart_egale_difference()
+
+
+def test_un_ordre_different_des_sources_ecartees_ne_bloque_pas(monkeypatch):
+    _changer(monkeypatch, "prelevements/affectation.json", lambda d: d["sources_ecartees"].reverse())
+    C.test_R15_fixtures_web_entrees_du_cas_type_egales_site()

@@ -395,6 +395,8 @@ def _cles_absentes(fixture, donnee, chemin=""):
     if isinstance(fixture, list) and fixture:
         if not isinstance(donnee, list):
             return [chemin]
+        if donnee and all(isinstance(x, dict) for x in donnee):  # l'ordre des éléments peut changer
+            return _cles_absentes(fixture[0], {k: v for x in reversed(donnee) for k, v in x.items()}, f"{chemin}/0")
         return _cles_absentes(fixture[0], donnee[0], f"{chemin}/0") if donnee else []
     return []
 
@@ -1037,6 +1039,9 @@ def test_R27_ecran3_part_empruntee_et_vues_arbre():
         assert abs(sum(c["md"] for c in r["enfants"]) - r["md"]) < 1e-4
 
 
+EMPREINTE_CONTROLE_ADMINISTRATIONS = "6cdd749892ae8c9db3663e968daea67c37b90a55e8191d99f83fcb4dec410780"
+
+
 def test_R28a_methode_administrations_ecart_egale_difference():
     m = lire("arbre_administrations/methode.json")
     assert abs(m["somme_administrations_md"] - m["total_consolide_md"] - m["ecart_consolidation_md"]) < 0.15
@@ -1044,9 +1049,11 @@ def test_R28a_methode_administrations_ecart_egale_difference():
     assert abs(c["somme_md"] - c["total_consolide_s13_md"] - c["ecart_consolidation_md"]) < 0.15
     # constat I1 (corrigé) : l'écart sur les dépenses totales (TE) est publié à part, sous un autre nom
     assert m["ecart_depenses_totales_md"] == c["ecart_depenses_totales_md"] >= m["ecart_consolidation_md"]
-    f = FIXT / "meta.json"
-    if f.exists():  # la fixture web porte les mêmes valeurs : le test de l'écran Méthode prouve la phrase affichée
-        assert json.loads(f.read_text(encoding="utf-8"))["controle"]["arbre_administrations"] == c
+    # la fixture web (écran Méthode) porte un contrôle publié, non retouché, de même forme que celui du jour
+    f = _fixture("meta.json")["controle"]["arbre_administrations"]
+    texte = json.dumps(f, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    assert hashlib.sha256(texte.encode()).hexdigest() == EMPREINTE_CONTROLE_ADMINISTRATIONS, "fixture retouchée"
+    assert not _cles_absentes(f, c), _cles_absentes(f, c)[:5]
 
 
 # Constat M13 : COFOG gov_10a_exp (1 671,8 Md€) et gov_10a_main TE (1 672,7 Md€) pour 2024, deux tables Eurostat.
