@@ -142,7 +142,7 @@ ETAPES: tuple[Etape, ...] = (
           collecter=(m("subventions", "collecter"),), produire=(m("subventions", "produire"),), duree_estimee_s=300),
     Etape("territoires", "Territoires : DETR/DSIL/DPV/DSID, SRU, aide sociale départementale", ("local",),
           ("site/data/territoires",), collecter=(m("territoires", "collecter"),),
-          produire=(m("territoires", "produire"),), duree_estimee_s=300),
+          produire=(m("territoires", "produire"),), code_incomplet=3, duree_estimee_s=300),
     Etape("prestations", "Prestations sociales (séries nationales et départementales)", ("secu",),
           ("site/data/prestations",), collecter=(m("prestations", "collecter"),),
           produire=(m("prestations", "produire"),), duree_estimee_s=120),

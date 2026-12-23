@@ -647,6 +647,12 @@ def lire_asd() -> tuple[dict, dict, dict, list]:
 def lire_isd() -> tuple[dict, dict]:
     import duckdb
     con = duckdb.connect()
+    colonnes = {c[0] for c in con.execute(f"describe select * from '{ISD_PARQUET}'").fetchall()}
+    absentes = sorted({"code_dep", "id_indicateur", "value"} - colonnes)
+    if absentes:   # format changé : rien n'est écrit, pipeline/tout.py garde la version publiée
+        print(f"DREES indicateurs financiers : colonne(s) {', '.join(absentes)} absente(s) (fichier non exploitable)",
+              flush=True)
+        raise SystemExit(3)
     rows = con.execute(f"""select code_dep, id_indicateur, code_isd, libelle_indicateur, annee, value
                            from '{ISD_PARQUET}' order by code_dep, id_indicateur, annee""").fetchall()
     isd, libelles = defaultdict(lambda: defaultdict(dict)), {}
