@@ -14,3 +14,10 @@ describe('tuile « L’État » de l’accueil', () => {
     expect(TUILE_ETAT.test(tuile(texte))).toBe(false)
   })
 })
+
+describe('tuile « L’État » suivie d’une autre tuile', () => {
+  const suivante = '<a data-caisse="secu"><span class="t-chiffre">827,9 Md€</span></a>'
+  it.each(['', 'NaN Md€'])('« %s » refusé', (texte) => {
+    expect(TUILE_ETAT.test(tuile(texte) + suivante)).toBe(false)
+  })
+})
