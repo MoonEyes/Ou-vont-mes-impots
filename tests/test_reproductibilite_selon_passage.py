@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-import conftest as C
+import passage_statuts as C
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline"))
 

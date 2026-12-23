@@ -5,7 +5,7 @@ import json
 import pytest
 
 import collecte as C
-from conftest import FauxResp, client
+from faux_reseau import FauxResp, client
 
 ODS = "https://ods.test"
 
