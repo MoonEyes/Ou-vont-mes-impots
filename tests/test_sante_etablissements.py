@@ -165,8 +165,9 @@ def categorie_admise(entree: dict | None, produite: bool) -> bool:
     """Étape produite (ou aucun passage) : le SIREN publié doit être connu comme personne morale. Étape conservée :
     la publication n'a pas changé et le cache d'entreprises peut être partiel, une catégorie inconnue est admise ; une
     personne physique connue reste refusée."""
-    cj = (entree or {}).get("cj")
-    return sirene.personne_morale(cj) if cj or produite else True
+    if entree is None:
+        return not produite
+    return sirene.personne_morale(entree.get("cj"))
 
 
 @publies

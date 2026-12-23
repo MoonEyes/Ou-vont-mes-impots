@@ -558,6 +558,8 @@ def passage(a: argparse.Namespace) -> int:
     ETAT_DIR.mkdir(parents=True, exist_ok=True)
     etat_path = ETAT_DIR / "etat.json"
     etat = json.loads(etat_path.read_text(encoding="utf-8")) if a.reprendre and etat_path.exists() else {}
+    # un passage interrompu ne doit pas laisser lire le journal du précédent (restauré avec le cache data/lake)
+    (ETAT_DIR / "journal.json").unlink(missing_ok=True)
     debut = time.monotonic()
     fin_budget = debut + a.budget
     trace_dir = None
