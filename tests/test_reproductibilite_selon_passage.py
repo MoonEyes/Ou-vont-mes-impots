@@ -22,3 +22,14 @@ def test_seule_la_reproductibilite_d_une_etape_non_produite_est_sautee():
                         ("test_marches", "test_synthetique_conforme_aux_schemas_et_reproductible"),
                         ("test_formation", "test_produire_deux_fois_donne_les_memes_octets")]:   # absente du journal
         assert C.motif_saut(module, nom, statuts) is None, nom
+
+
+def test_categorie_inconnue_admise_seulement_si_l_etape_n_est_pas_produite():
+    """Établissements de santé conservés : le cache d'entreprises peut ne pas les connaître tous. Une catégorie connue
+    de personne physique reste refusée dans tous les cas."""
+    import test_sante_etablissements as S
+    assert S.categorie_admise(None, produite=False)
+    assert not S.categorie_admise(None, produite=True)
+    assert not S.categorie_admise({"cj": "1000"}, produite=False)   # entrepreneur individuel
+    assert not S.categorie_admise({"cj": "1000"}, produite=True)
+    assert S.categorie_admise({"cj": "7364"}, produite=True)
