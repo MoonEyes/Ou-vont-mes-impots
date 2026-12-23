@@ -1,7 +1,7 @@
 """Tests hors reseau de la decouverte (parsing des catalogues ODS et data.gouv.fr) et du rapport."""
 import decouverte as D
 import rapport as R
-from conftest import FauxResp, client
+from faux_reseau import FauxResp, client
 
 
 def enregistrement_ods(did, titre, champs=(), n=100, desc="", pj=0):
