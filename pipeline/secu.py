@@ -605,6 +605,9 @@ REGIMES_DESTINATAIRES = {
 def lignes_cps(annee: str = "2024") -> tuple[list[dict], dict]:
     import pandas as pd
     d = pd.read_parquet(chemin("drees_cps"))
+    if "regime_nom" not in d.columns:   # format sans le détail par régime : rien n'est écrit, version publiée gardée
+        print("DREES CPS : colonne regime_nom absente (format changé, fichier non exploitable)", flush=True)
+        raise SystemExit(3)
     d = d[(d.annee == annee) & (~d.regime_nom.str.startswith("Total")) & (d.ps_niveau != "0")]
     if d.empty:
         raise SystemExit(f"DREES CPS : pas de données {annee}")

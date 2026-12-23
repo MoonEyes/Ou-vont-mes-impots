@@ -76,7 +76,7 @@ class Etape:
     produire: tuple[tuple[str, ...], ...] = ()    # commandes de production (sans réseau sauf `local`)
     a_relancer: int | None = None                 # code de sortie « passage partiel, relancer » (local.py : 3)
     code_incomplet: int | None = None             # code de sortie « entrée incomplète, rien écrit » : sorties gardées,
-                                                  # sans relance (ue.py, recouvrement.py : 3)
+                                                  # sans relance (ue, recouvrement, secu : 3)
     duree_estimee_s: int = 60                     # collecte comprise, cache chaud ; mesurée le 17/11/2026
     duree_max_s: int = 3600                       # garde-fou par commande
 
@@ -118,7 +118,7 @@ ETAPES: tuple[Etape, ...] = (
           collecter=(m("prelevements", "collecter"),), produire=(m("prelevements", "produire"),),
           duree_estimee_s=15),
     Etape("secu", "Sécurité sociale (OCR des tableaux en image, en cache)", ("prelevements",), ("site/data/secu",),
-          collecter=(m("secu", "collecter"),), produire=(m("secu", "produire"),), duree_estimee_s=15),
+          collecter=(m("secu", "collecter"),), produire=(m("secu", "produire"),), code_incomplet=3, duree_estimee_s=15),
     Etape("niches", "Dépenses fiscales et niches sociales (PDF tome II)", ("base",), ("site/data/niches",),
           collecter=(m("niches", "collecter"),), produire=(m("niches", "produire"),), duree_estimee_s=15),
     Etape("ue", "Union européenne (Kohesio, FTS, Horizon)", ("base",), ("site/data/ue",),
