@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+import conftest
+
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site" / "data"
 DOSSIER = SITE / "sante_etablissements"
@@ -159,9 +161,19 @@ def test_actes_ccam_departements_egale_national(index):
     assert not set(deps["departements"]) & set(se.DEP_CCAM), "codes FINESS d'outre-mer non convertis"
 
 
+def categorie_admise(entree: dict | None, produite: bool) -> bool:
+    """Étape produite (ou aucun passage) : le SIREN publié doit être connu comme personne morale. Étape conservée :
+    la publication n'a pas changé et le cache d'entreprises peut être partiel, une catégorie inconnue est admise ; une
+    personne physique connue reste refusée."""
+    if entree is None:
+        return not produite
+    return sirene.personne_morale(entree.get("cj"))
+
+
 @publies
 def test_etablissements_listes_personnes_morales_sans_titre_ni_coordonnees(index, par_dep):
     cache = se.categories_juridiques()
+    produite = conftest.statuts_du_passage(conftest.JOURNAL).get("sante_etablissements") in (None, "produit")
     cats = {x["code"]: x for x in index["categories"]}
     interdits = re.compile(r"adresse|telephone|courriel|email|voie|postal|dirigeant|responsable|prenom|latitude|longitude")
     n = 0
@@ -183,7 +195,7 @@ def test_etablissements_listes_personnes_morales_sans_titre_ni_coordonnees(index
             assert (cat["domaine"] == "hospitalier" or li[ix["categorie"]] == se.CATEGORIE_EHPAD
                     or any(li[i] is not None for i in actes + prix)), li[0]
             if cache:
-                assert sirene.personne_morale((cache.get(li[ix["siren"]]) or {}).get("cj")), li[0]
+                assert categorie_admise(cache.get(li[ix["siren"]]), produite), li[0]
             cles.append((li[ix["commune"]], se.nom_tri(li[ix["nom"]]), li[0]))
         assert cles == sorted(cles), dep
         assert d["non_nommes"]["total"] == sum(d["non_nommes"]["par_motif"].values())
