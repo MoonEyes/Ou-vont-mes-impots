@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-import conftest
+import passage_statuts
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site" / "data"
@@ -173,7 +173,7 @@ def categorie_admise(entree: dict | None, produite: bool) -> bool:
 @publies
 def test_etablissements_listes_personnes_morales_sans_titre_ni_coordonnees(index, par_dep):
     cache = se.categories_juridiques()
-    produite = conftest.statuts_du_passage(conftest.JOURNAL).get("sante_etablissements") in (None, "produit")
+    produite = passage_statuts.statuts_du_passage(passage_statuts.JOURNAL).get("sante_etablissements") in (None, "produit")
     cats = {x["code"]: x for x in index["categories"]}
     interdits = re.compile(r"adresse|telephone|courriel|email|voie|postal|dirigeant|responsable|prenom|latitude|longitude")
     n = 0

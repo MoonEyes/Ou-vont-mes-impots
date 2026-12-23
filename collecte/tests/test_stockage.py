@@ -18,7 +18,7 @@ pytest.importorskip("duckdb")  # deploy/requirements-vps.txt
 import collecte as C
 import conversion
 import stockage as S
-from conftest import FauxResp, client
+from faux_reseau import FauxResp, client
 
 DEPOT = Path(__file__).resolve().parents[2]
 
