@@ -39,7 +39,9 @@
             "annee",
             "md",
             "pct_pib",
-            "source"
+            "source",
+            "eurostat_md",
+            "dernier_trimestre"
           ],
           "properties": {
             "md": {
@@ -108,8 +110,10 @@
             "$ref": "commun.schema.json#/$defs/annee"
           },
           "additionalProperties": {
-            "type": "number"
-          }
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minProperties": 1
         },
         "cades": {
           "type": "object",

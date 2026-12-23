@@ -31,3 +31,23 @@ def test_encours_different_accepte(chemin):
 def test_dernier_trimestre_sans_valeur_refuse():
     doc = _index(("dernier_trimestre",), {"periode": "2099-Q1"})
     assert T._erreurs("dette_index.schema.json", doc)
+
+
+@pytest.mark.parametrize("valeur", [None, "", "292.6", -1, 0])
+def test_dette_sociale_annee_non_exploitable_refusee(valeur):
+    doc = copy.deepcopy(T._charger("dette/index.json"))
+    doc["dette_sociale"]["asso_maastricht_md"]["2025"] = valeur
+    assert T._erreurs("dette_index.schema.json", doc)
+
+
+def test_dette_sociale_serie_vide_refusee():
+    doc = copy.deepcopy(T._charger("dette/index.json"))
+    doc["dette_sociale"]["asso_maastricht_md"] = {}
+    assert T._erreurs("dette_index.schema.json", doc)
+
+
+@pytest.mark.parametrize("cle", ["eurostat_md", "dernier_trimestre"])
+def test_encours_absent_refuse(cle):
+    doc = copy.deepcopy(T._charger("dette/index.json"))
+    del doc["synthese"]["encours_maastricht"][cle]
+    assert T._erreurs("dette_index.schema.json", doc)
