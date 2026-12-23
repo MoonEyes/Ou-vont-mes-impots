@@ -602,6 +602,14 @@ REGIMES_DESTINATAIRES = {
     "complémentaire des salariés": "agirc_arrco", "UNEDIC et autres régimes": "unedic"}
 
 
+def verifier_format_cps() -> None:
+    """Fichier DREES sans le détail par régime (format changé) : code 3, pipeline/tout.py garde la version publiée."""
+    import pyarrow.parquet as pq
+    if "regime_nom" not in pq.read_schema(chemin("drees_cps")).names:
+        print("DREES CPS : colonne regime_nom absente (format changé, fichier non exploitable)", flush=True)
+        raise SystemExit(3)
+
+
 def lignes_cps(annee: str = "2024") -> tuple[list[dict], dict]:
     import pandas as pd
     d = pd.read_parquet(chemin("drees_cps"))
@@ -784,6 +792,7 @@ def produire() -> dict:
     if manquants:
         raise SystemExit(f"sources absentes de data/lake/secu/ : {manquants} ; lancer "
                          f"`python pipeline/secu.py collecter`")
+    verifier_format_cps()   # avant la première écriture
     verif = verifier_documents()
     vues = {}
     methode = ("Montants des comptes des organismes (comptabilité générale, droits constatés) : tableau d'équilibre "

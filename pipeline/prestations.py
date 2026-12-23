@@ -413,6 +413,9 @@ def lire_cps(annees: list[int]) -> tuple[dict, dict, dict]:
     """({code: {année: €}} tous régimes, {année: total des prestations}, {(si_code, régime): {année: €}} retraites)."""
     con = _duck()
     f = chemin("drees_cps")
+    if "regime_nom" not in [c[0] for c in con.execute(f"describe select * from '{f}'").fetchall()]:
+        print("DREES CPS : colonne regime_nom absente (format changé, fichier non exploitable)", flush=True)
+        raise SystemExit(3)
     codes = sorted({c for p in PRESTATIONS for c in p["cps"]})
     par_code: dict[str, dict[int, float]] = {c: {} for c in codes}
     for code, an, v in con.execute(
