@@ -375,20 +375,6 @@ def _fixture(rel):
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def test_R15_fixtures_web_entrees_du_cas_type_egales_site():
-    """Les entrées du calcul personnel dans les fixtures web sont celles publiées (sinon le test web ne prouve rien)."""
-    a = _fixture("prelevements/affectation.json")
-    b = lire("prelevements/affectation.json")
-    for k, p in b["prelevements"].items():
-        assert [(v["destinataire"], v["part"]) for v in a["prelevements"][k]["ventilation"]] == [
-            (v["destinataire"], v["part"]) for v in p["ventilation"]], k
-    a, b = _fixture("prelevements/tva_conso.json"), lire("prelevements/tva_conso.json")
-    assert a["tranches"] == b["tranches"] and a["deciles_niveau_de_vie"] == b["deciles_niveau_de_vie"]
-    assert _fixture("prelevements/taxe_fonciere/69.json")["communes"]["69123"] == lire("prelevements/taxe_fonciere/69.json")["communes"]["69123"]
-    assert _fixture("arbre/racine.json")["md"] == TOTAL_MD
-    assert _fixture("deficit.json")["etat"] == lire("deficit.json")["etat"]
-
-
 # Empreintes des fichiers publiés recopiés dans les fixtures web (git 9ea4156). Elles changent seulement quand on
 # recopie un nouvel instantané publié dans web/tests/fixtures/data/dette/.
 INSTANTANE_DETTE = {
@@ -419,9 +405,37 @@ def test_R15b_fixtures_web_dette_egales_site():
     et ne peut pas récrire les fixtures."""
     besoin(*INSTANTANE_DETTE)
     for rel, empreinte in INSTANTANE_DETTE.items():
-        f = _fixture(rel)
-        texte = json.dumps(f, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-        assert hashlib.sha256(texte.encode()).hexdigest() == empreinte, f"{rel} : fixture retouchée"
+        f = _instantane(rel, empreinte)
+        assert not _cles_absentes(f, lire(rel)), (rel, _cles_absentes(f, lire(rel))[:5])
+
+
+def _instantane(rel, empreinte):
+    """La fixture web est l'instantané publié, non retouché."""
+    f = _fixture(rel)
+    texte = json.dumps(f, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    assert hashlib.sha256(texte.encode()).hexdigest() == empreinte, f"{rel} : fixture retouchée"
+    return f
+
+
+# Entrées du calcul personnel (git 733bd8c ; taxe foncière du Rhône : extrait de 21 communes).
+INSTANTANE_CAS_TYPE = {
+    "prelevements/affectation.json": "ee43032560cdff3f170b66db15d4f6c453f43577d4e92fc4c73f6714d5ca0c02",
+    "prelevements/tva_conso.json": "c7aa79d30d9cb0c55cc4465c32d0b6365c51d921eb77f32c864c60dec614d6f3",
+    "prelevements/taxe_fonciere/69.json": "b042cb832c787aacccb258751fdcd994149db295071ed2357f1fd05a411e6c41",
+    "arbre/racine.json": "120ded1e1025f0daf0431e8675fd9b1bf7cc8003c568ea7de250db367f4a60c6",
+    "deficit.json": "71109f5cf486cde3a515d589b6f43902c4fbefeb746eb3e8d8a81637e790724d",
+}
+
+
+def test_R15_fixtures_web_entrees_du_cas_type_egales_site():
+    """Les entrées du calcul personnel dans les fixtures web sont des fichiers publiés, non retouchés (sinon le test
+    web ne prouve rien), de même forme que les données actuelles. L'égalité avec les données du jour n'est pas exigée :
+    la mise à jour hebdomadaire les change et ne peut pas récrire les fixtures."""
+    besoin(*INSTANTANE_CAS_TYPE)
+    for rel, empreinte in INSTANTANE_CAS_TYPE.items():
+        f = _instantane(rel, empreinte)
+        if rel == "prelevements/taxe_fonciere/69.json":  # seule Lyon entre dans le cas type
+            f = {**f, "communes": {"69123": f["communes"]["69123"]}}
         assert not _cles_absentes(f, lire(rel)), (rel, _cles_absentes(f, lire(rel))[:5])
 
 
