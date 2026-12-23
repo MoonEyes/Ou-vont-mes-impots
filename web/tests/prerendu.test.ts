@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { TUILE_ETAT } from './motifs'
 import { versChemin } from '../src/chemins'
 import { ROUTES } from '../src/routes'
 import { descriptionPage, titreDocument } from '../src/routeur'
@@ -210,7 +211,7 @@ describe('prérendu', () => {
     expect(texte(accueil).includes('découpé selon où va chaque euro.')).toBe(true)
     // Le billet découpé est dans la page servie, avec ses proportions (SVG en attributs), et les tuiles ont leurs chiffres.
     expect(/<svg class="billet-large"[^>]*role="group"/.test(contenu(accueil))).toBe(true)
-    expect(/data-caisse="etat">[\s\S]*?<span class="t-chiffre">\d+ Md€<\/span>/.test(contenu(accueil))).toBe(true)
+    expect(TUILE_ETAT.test(contenu(accueil))).toBe(true)
     expect(/<h2>À quoi servent mes impôts \?<\/h2>/.test(contenu(accueil))).toBe(true)
     expect(/Plus de \d+ sources publiques/.test(texte(accueil))).toBe(true)
     expect(contenu(accueil).includes('href="./calcul/"')).toBe(true)
