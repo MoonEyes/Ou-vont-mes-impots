@@ -76,7 +76,7 @@ class Etape:
     produire: tuple[tuple[str, ...], ...] = ()    # commandes de production (sans réseau sauf `local`)
     a_relancer: int | None = None                 # code de sortie « passage partiel, relancer » (local.py : 3)
     code_incomplet: int | None = None             # code de sortie « entrée incomplète, rien écrit » : sorties gardées,
-                                                  # sans relance (ue.py : 3, résolution des noms et SIREN à finir)
+                                                  # sans relance (ue.py, recouvrement.py : 3)
     duree_estimee_s: int = 60                     # collecte comprise, cache chaud ; mesurée le 17/11/2026
     duree_max_s: int = 3600                       # garde-fou par commande
 
@@ -160,7 +160,8 @@ ETAPES: tuple[Etape, ...] = (
     axe("marches", "Marchés publics", ("beneficiaires",)),
     axe("numerique_etat", "Numérique de l'État", ("base", "territoires"), collecte=False),
     axe("outremer", "Outre-mer", ("base",)),
-    axe("recouvrement", "Recouvrement", ("base",), collecte=False),
+    Etape("recouvrement", "Recouvrement", ("base",), ("site/data/recouvrement",),
+          produire=(m("recouvrement", "produire"),), code_incomplet=3, duree_estimee_s=300),
     axe("retraites", "Retraites par régime", ("base", "secu", "prestations"), duree_s=30),
     axe("sante_etablissements", "Établissements de santé", ("secu", "subventions")),
     axe("solidarites_departements", "Solidarités des départements (allocations, recettes rattachées, bénéficiaires)",
@@ -475,8 +476,8 @@ def lancer_etape(e: Etape, a: argparse.Namespace, fin_budget: float, trace_dir: 
                     break
                 if res.code != 0:
                     if e.code_incomplet is not None and res.code == e.code_incomplet:
-                        r.update(statut="conserve", motif="entrée incomplète (résolution à finir, passages "
-                                                          "suivants) : " + (res.fin[-1:] or ["?"])[-1][:200])
+                        r.update(statut="conserve", motif="entrée incomplète ou non exploitable (à reprendre à un "
+                                                          "passage suivant) : " + (res.fin[-1:] or ["?"])[-1][:200])
                     elif res.entree_absente and not res.reseau:
                         r.update(statut="conserve", motif="entrée absente de l'entrepôt data/lake : "
                                                           + res.entree_absente[-1][:300])

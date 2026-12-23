@@ -877,7 +877,9 @@ def _series_taux(lignes: list[dict]) -> dict:
     lignes = sorted(lignes, key=lambda l: l["dernier_jour_du_mois"])
     mois = [l["dernier_jour_du_mois"][:7] for l in lignes]
     if len(set(mois)) != len(mois):
-        raise SystemExit("taux d'impayés : mois en double")
+        # fichier d'une autre maille (ou abîmé) : rien n'est écrit, pipeline/tout.py garde la version publiée
+        print("taux d'impayés : mois en double (fichier non exploitable)", flush=True)
+        raise SystemExit(3)
     return {"mois": mois, **{nom: [_r(_nombre(l[col]), 4) for l in lignes] for col, nom in TAUX}}
 
 
