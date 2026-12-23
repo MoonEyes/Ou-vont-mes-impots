@@ -40,7 +40,33 @@
             "md",
             "pct_pib",
             "source"
-          ]
+          ],
+          "properties": {
+            "md": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "pct_pib": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "eurostat_md": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "dernier_trimestre": {
+              "type": "object",
+              "required": [
+                "md"
+              ],
+              "properties": {
+                "md": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            }
+          }
         },
         "interets_apu_d41": {
           "type": "object",
