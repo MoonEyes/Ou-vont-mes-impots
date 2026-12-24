@@ -461,3 +461,26 @@ def test_index_sans_beneficiaire_nomme_repris_seulement_si_son_jeu_n_est_pas_lu(
     doc = _json(tmp_path / "decisions" / MEGALIS_A / "index.json")
     assert doc["total_source_eur"] == 86719.0
     assert doc["deliberations_par_annee"] == {}   # rien de lu ni de repris : pas de recopie à l'aveugle
+
+
+@pytest.mark.parametrize("suffixe", ["csv", "parquet"])
+def test_sources_scdl_d_un_entrepot_sans_colonnes_au_manifeste(tmp_path, monkeypatch, suffixe):
+    """`tout.py entrepot` écrit le manifeste sans `colonnes` : les jeux sont reconnus d'après les fichiers."""
+    monkeypatch.setattr(local, "LAKE", tmp_path)
+    jeu, autre = tmp_path / f"jeu.{suffixe}", tmp_path / f"autre.{suffixe}"
+    for p, colonne_cle in ((jeu, "idBeneficiaire"), (autre, "objet")):
+        if suffixe == "csv":
+            p.write_text(f"idAttribuant;{colonne_cle};montant\n1;2;3\n", encoding="utf-8")
+        else:
+            local.ddb().execute(f"copy (select '1' idAttribuant, '2' {colonne_cle}, 3 montant) to '{p}' (format parquet)")
+    (tmp_path / "manifest.json").write_text(json.dumps(
+        {nom: {"fichiers": [{"chemin": str(p)}]} for nom, p in (("un_jeu", jeu), ("un_autre", autre))}), encoding="utf-8")
+    assert local.sources_scdl() == [("un_jeu", jeu)]
+
+
+def test_scdl_annee_d_un_export_parquet_ods(tmp_path):
+    """Un portail ODS nomme « ann_e » la colonne « Année » : sans elle, l'année viendrait du nom du fichier."""
+    p = tmp_path / "subventions-2018-2020.parquet"
+    local.ddb().execute(f"copy (select * from (values (2019, '21180033900882', '52420476500019', 10)) "
+                        f"t(ann_e, idattribuant, idbeneficiaire, montant)) to '{p}' (format parquet)")
+    assert [r["annee"] for r in local.lire_scdl(local.ddb(), p)] == ["2019"]

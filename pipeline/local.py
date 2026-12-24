@@ -923,14 +923,29 @@ def colonne(cols, *motifs):
     return None
 
 
+def colonnes_du_fichier(p: Path) -> list[str]:
+    """En-tête d'un fichier parquet ou CSV, lu comme à la collecte (collecte/collecte.py, decrire)."""
+    if str(ROOT / "collecte") not in sys.path:
+        sys.path.append(str(ROOT / "collecte"))
+    from collecte import decrire
+    return decrire(p).get("colonnes") or []
+
+
 def sources_scdl() -> list[tuple[str, Path]]:
-    """Fichiers de l'entrepot au format SCDL subventions (colonne idBeneficiaire), hors Region PdL (traitee a part)."""
+    """Fichiers de l'entrepot au format SCDL subventions (colonne idBeneficiaire), hors Region PdL (traitee a part).
+
+    Les colonnes sont relevées dans le manifeste par collecte/collecte.py ; un entrepôt rempli par
+    `tout.py entrepot` ou restauré du stockage ne les y note pas : elles sont alors lues dans le fichier, de la même
+    façon (collecte.decrire)."""
     m = json.loads((LAKE / "manifest.json").read_text(encoding="utf-8"))
     res = []
     for k, v in m.items():
         for f in v.get("fichiers") or []:
-            cols = [norm_col(c) for c in (f.get("colonnes") or [])]
             p = ROOT / f["chemin"]
+            noms = f.get("colonnes")
+            if noms is None and p.suffix in (".parquet", ".csv") and p.exists():
+                noms = colonnes_du_fichier(p)
+            cols = [norm_col(c) for c in (noms or [])]
             if any(c == "idbeneficiaire" for c in cols) and p.suffix in (".parquet", ".csv") and p.exists():
                 res.append((k, p))
     return res
@@ -949,7 +964,8 @@ def lire_scdl(con, p: Path, cle: str = "") -> list[dict]:
     c_mt = colonne(cols, "montant")
     c_date = colonne(cols, "dateconvention", "datedelaconventiondesubvention", "datededecision", "datedecision",
                      "convention")
-    c_an = colonne(cols, "anneedecision", "annee", "exercice")
+    # « ann_e » : « Année » dans l'export parquet d'un portail ODS. Nom exact seulement.
+    c_an = colonne(cols, "anneedecision", "annee", "exercice") or next((c for c in cols if norm_col(c) == "anne"), None)
     c_ref = colonne(cols, "referencedecision", "referencedeliberation", "decision")
     c_obj = colonne(cols, "objet")
     if not (c_att and c_ben and c_mt):
