@@ -17,8 +17,9 @@ de collecte/catalogue.json, plus secu_caf_s_ben_dep déjà déclaré pour pipeli
   petite_enfance/pe_caf_action_sociale_nat.parquet       CNAF, dépenses d'action sociale par fonction, France
   petite_enfance/pe_caf_depenses_nat.parquet             CNAF, dépenses tous régimes par prestation (lignes du CMG)
   petite_enfance/pe_caf_cmg_dep.parquet                  CNAF, foyers bénéficiaires du CMG par type et département
-  petite_enfance/pe_drees_offre_accueil_2024.xlsx        DREES, offre d'accueil des moins de 3 ans (volet PMI)
+  petite_enfance/pe_drees_offre_accueil_2025.xlsx        DREES, offre d'accueil des moins de 3 ans (volet PMI)
   secu/secu_caf_s_ben_dep.parquet                        CNAF, foyers et montants mensuels par prestation et département
+et, versionné, pipeline/donnees_ref/drees_offre_accueil_2024.json : les années DREES déjà publiées (voir Règles).
 Sorties :
   site/data/petite_enfance/index.json                  dispositifs, sources, écarts entre sources, liens, recherche
   site/data/petite_enfance/nationales.json             séries annuelles France
@@ -34,6 +35,9 @@ Règles :
     montants versés chaque mois pour le CMG, ancienne et nouvelle série de la CNAF) sont publiés tels quels ;
   - les deux séries de places de la CNAF (historique 2017-2022, nouvelle méthode depuis 2022) ne sont pas raccordées ;
   - une valeur absente ou non disponible à la source reste null avec une mention, jamais 0 ;
+  - l'édition 2025 du classeur DREES révise des années déjà publiées : jusqu'à 2024, les valeurs publiées sont
+    gardées (FIGE) ; le classeur ne donne que les années suivantes ;
+  - les millésimes des sources sont lus dans les données, jamais écrits à la main ;
   - toute date écrite vient de pipeline/reproductible.py : deux productions sur le même entrepôt sont identiques.
 """
 from __future__ import annotations
@@ -61,13 +65,16 @@ M = 1e6
 CAF = "https://data.caf.fr/explore/dataset/"
 CAF_API = "https://data.caf.fr/api/explore/v2.1/catalog/datasets/"
 DREES_331 = "https://data.drees.solidarites-sante.gouv.fr/explore/dataset/331_l-offre-d-accueil-du-jeune-enfant/"
+# Années DREES déjà publiées (classeur 2024, retiré par la DREES) : valeurs gardées telles quelles.
+FIGE = Path(__file__).resolve().parent / "donnees_ref" / "drees_offre_accueil_2024.json"
+# « millesime » : None ici, calculé à la production d'après les années présentes dans les données (millesimes).
 SOURCES = {
     "cnaf_places": {
         "fichiers": ["pe_caf_places_dep.parquet", "pe_caf_places_nat.parquet"],
         "url": f"{CAF_API}nbpla_pe_dep/exports/parquet", "page": f"{CAF}nbpla_pe_dep/",
         "titre": "CNAF, « Nombre de places offertes pour les enfants de moins de 3 ans » [Département] et [National] "
                  "(nbpla_pe_dep, nbpla_pe_nat) : places au mois de décembre, par mode d'accueil",
-        "producteur": "CNAF (indicateur de l'Observatoire national de la petite enfance)", "millesime": "2022 et 2023",
+        "producteur": "CNAF (indicateur de l'Observatoire national de la petite enfance)", "millesime": None,
         "licence": "Licence Ouverte 2.0", "verdict": "réutilisable tel quel (export parquet de l'API Opendatasoft)",
     },
     "cnaf_places_historique": {
@@ -75,7 +82,7 @@ SOURCES = {
         "url": f"{CAF_API}nbpla_pe_dep_hist/exports/parquet", "page": f"{CAF}nbpla_pe_dep_hist/",
         "titre": "CNAF, « Nombre de places offertes pour les enfants de moins de 3 ans, historique 2017-2022 » "
                  "[Département] et [National] (nbpla_pe_dep_hist, nbpla_pe_nat_hist)",
-        "producteur": "CNAF (indicateur de l'Observatoire national de la petite enfance)", "millesime": "2017 à 2022",
+        "producteur": "CNAF (indicateur de l'Observatoire national de la petite enfance)", "millesime": None,
         "licence": "Licence Ouverte 2.0", "verdict": "réutilisable tel quel (ancienne méthode, série distincte)",
     },
     "cnaf_couverture": {
@@ -83,7 +90,7 @@ SOURCES = {
         "url": f"{CAF_API}txcouv_pe_dep/exports/parquet", "page": f"{CAF}txcouv_pe_dep/",
         "titre": "CNAF, « Taux de couverture d'accueil du jeune enfant » [Département] et [National] (txcouv_pe_dep, "
                  "txcouv_pe_nat) : places pour 100 enfants de moins de 3 ans, par mode d'accueil",
-        "producteur": "CNAF (indicateur de l'Observatoire national de la petite enfance)", "millesime": "2022 et 2023",
+        "producteur": "CNAF (indicateur de l'Observatoire national de la petite enfance)", "millesime": None,
         "licence": "Licence Ouverte 2.0", "verdict": "réutilisable tel quel",
     },
     "cnaf_couverture_historique": {
@@ -91,7 +98,7 @@ SOURCES = {
         "url": f"{CAF_API}txcouv_pe_dep_hist/exports/parquet", "page": f"{CAF}txcouv_pe_dep_hist/",
         "titre": "CNAF, « Taux de couverture d'accueil du jeune enfant, historique 2017-2022 » [Département] et "
                  "[National] (txcouv_pe_dep_hist, txcouv_pe_nat_hist)",
-        "producteur": "CNAF (indicateur de l'Observatoire national de la petite enfance)", "millesime": "2017 à 2022",
+        "producteur": "CNAF (indicateur de l'Observatoire national de la petite enfance)", "millesime": None,
         "licence": "Licence Ouverte 2.0", "verdict": "réutilisable tel quel (ancienne méthode, série distincte)",
     },
     "cnaf_action_sociale": {
@@ -99,7 +106,7 @@ SOURCES = {
         "url": f"{CAF_API}vfdas_dep/exports/parquet", "page": f"{CAF}vfdas_dep/",
         "titre": "CNAF, « Dépenses d'action sociale » [Département] et [National] (vfdas_dep, vfdas_nat) : "
                  "ventilation fonctionnelle des dépenses d'action sociale des CAF au 31 décembre, en euros",
-        "producteur": "CNAF", "millesime": "2017 à 2025", "licence": "Licence Ouverte 2.0",
+        "producteur": "CNAF", "millesime": None, "licence": "Licence Ouverte 2.0",
         "verdict": "réutilisable tel quel (caisse rattachée à son département par son numéro d'organisme)",
     },
     "cnaf_depenses": {
@@ -107,7 +114,7 @@ SOURCES = {
         "url": f"{CAF_API}dep_tr_nat/exports/parquet", "page": f"{CAF}dep_tr_nat/",
         "titre": "CNAF, « Dépenses tous régimes [National] » (dep_tr_nat) : lignes du complément de libre choix du "
                  "mode de garde, tous régimes (CAF et MSA), France hors Mayotte, M€",
-        "producteur": "CNAF", "millesime": "2013 à 2025", "licence": "Licence Ouverte 2.0",
+        "producteur": "CNAF", "millesime": None, "licence": "Licence Ouverte 2.0",
         "verdict": "réutilisable tel quel (même jeu que pipeline/prestations.py, lignes de détail)",
     },
     "cnaf_cmg_foyers": {
@@ -115,7 +122,7 @@ SOURCES = {
         "url": f"{CAF_API}ndurcmg_s_sitfam_dep/exports/parquet", "page": f"{CAF}ndurcmg_s_sitfam_dep/",
         "titre": "CNAF, « CMG : répartition des allocataires selon le type de CMG et la situation familiale » "
                  "[Département] (ndurcmg_s_sitfam_dep) : foyers bénéficiaires chaque mois, champ CAF",
-        "producteur": "CNAF", "millesime": "juin 2016 à mars 2026 (mensuel)", "licence": "Licence Ouverte 2.0",
+        "producteur": "CNAF", "millesime": None, "licence": "Licence Ouverte 2.0",
         "verdict": "réutilisable tel quel (somme des situations familiales)",
     },
     "cnaf_cmg_montants": {
@@ -124,20 +131,22 @@ SOURCES = {
         "titre": "CNAF, « Toutes prestations : répartition des allocataires selon la prestation [Départemental] » "
                  "(s_ben_dep) : colonnes du complément de libre choix du mode de garde (foyers et montant versé "
                  "chaque mois), champ CAF",
-        "producteur": "CNAF", "millesime": "juin 2016 à mars 2026 (mensuel)", "licence": "Licence Ouverte 2.0",
+        "producteur": "CNAF", "millesime": None, "licence": "Licence Ouverte 2.0",
         "verdict": "réutilisable tel quel (même fichier que pipeline/prestations.py, autres colonnes)",
     },
     "drees_offre_accueil": {
-        "fichiers": ["pe_drees_offre_accueil_2024.xlsx"],
+        "fichiers": ["pe_drees_offre_accueil_2025.xlsx"],
         "url": "https://data.drees.solidarites-sante.gouv.fr/api/v2/catalog/datasets/331_l-offre-d-accueil-du-jeune-"
-               "enfant/attachments/l_offre_d_accueil_des_enfants_de_moins_de_3_ans_series_longues_et_resulats_"
-               "detailles_2024_xlsx",
+               "enfant/attachments/loffre_daccueil_des_enfants_de_moins_de_3_ans_series_longues_et_resulats_"
+               "detailles_2025xlsx",
         "page": DREES_331,
         "titre": "DREES, « L'offre d'accueil des enfants de moins de 3 ans : séries longues et résultats détaillés "
-                 "2024 » (enquête Aide sociale auprès des départements, volet protection maternelle et infantile) : "
+                 "2025 » (enquête Aide sociale auprès des départements, volet protection maternelle et infantile) : "
                  "places agréées en établissement au 31 décembre, agréments d'assistants maternels",
-        "producteur": "DREES", "millesime": "1993 à 2024 (France) ; 2010 à 2024 (départements)",
-        "licence": "Licence Ouverte 2.0", "verdict": "réutilisable tel quel (classeur, lecture des tableaux par titre)",
+        "producteur": "DREES", "millesime": None,
+        "licence": "Licence Ouverte 2.0",
+        "verdict": "réutilisable tel quel (classeur, lecture des tableaux par titre) ; jusqu'à 2024, valeurs de "
+                   "l'édition 2024 déjà publiées, que l'édition 2025 révise",
     },
 }
 
@@ -449,7 +458,8 @@ def _entete_annees(lignes: list[tuple]) -> tuple[int, dict[int, int]]:
 
 
 def lire_drees() -> dict:
-    """Places agréées par catégorie et département, agréments d'assistants maternels, séries nationales."""
+    """Places agréées par catégorie et département, agréments d'assistants maternels, séries nationales : années
+    publiées (FIGE) telles quelles, années suivantes lues dans le classeur."""
     import openpyxl
     wb = openpyxl.load_workbook(chemin("drees_offre_accueil"), read_only=True, data_only=True)
     noms: dict[str, str] = {}
@@ -469,14 +479,18 @@ def lire_drees() -> dict:
                     nd.append({"departement": code, "annee": an, "donnee": cat, "valeur_source": r[j],
                                "motif": motif_nd(code, an)})
                 dep_places.setdefault((code, an), {})[cat] = v
-    total_2024: dict = {}
+    totaux: dict = {}     # (dep, an) -> total des établissements ; Tab17 ne donne que la dernière année
     lignes = _feuille(wb, "Tab17-PMI")
+    titre = re.search(r"au 31 décembre (20\d\d)", str(lignes[0][0]))
+    if not titre:
+        raise SystemExit("classeur DREES : année du tableau 17 introuvable (le classeur a changé de forme)")
+    an_total = int(titre[1])
     entete = next(i for i, r in enumerate(lignes) if r[1] == "Code département")
     j_total = next(j for j, v in enumerate(lignes[entete]) if v and str(v).startswith("Total"))
     for r in lignes[entete + 1:]:
         code = str(r[1]).strip() if r[1] is not None else ""
         if CODE_DEP.match(code):
-            total_2024[code] = _cellule(r[j_total])
+            totaux[(code, an_total)] = _cellule(r[j_total])
     nat_places: dict = {}
     lignes = _feuille(wb, "Tab2-SL-Places-Nat")
     h, cols = _entete_annees(lignes)
@@ -488,7 +502,9 @@ def lire_drees() -> dict:
     lignes = _feuille(wb, "Tab3-SL-Assmat-Nat")
     h, cols = _entete_annees(lignes)
     for r in lignes[h + 1:]:
-        lib = str(r[0] or "")
+        # L'édition 2025 écrit « Assistantes maternelles agréées » là où la précédente écrivait « Assistants maternels
+        # agréés ».
+        lib = str(r[0] or "").replace("Assistantes maternelles agréées", "Assistants maternels agréés")
         for cle, debut in DREES_NAT_ASSMAT:
             if lib.startswith(debut):
                 nat_assmat[cle] = {an: _cellule(r[j]) for j, an in sorted(cols.items())}
@@ -496,8 +512,29 @@ def lire_drees() -> dict:
                 [c for c, _ in DREES_NAT_ASSMAT if c not in nat_assmat]
     if manquants:
         raise SystemExit(f"classeur DREES : lignes introuvables {manquants} (le classeur a changé de forme)")
-    return {"noms": noms, "dep": dep_places, "total_2024": total_2024, "nat_places": nat_places,
-            "nat_assmat": nat_assmat, "non_disponibles": nd}
+    return figer({"noms": noms, "dep": dep_places, "totaux": totaux, "nat_places": nat_places,
+                  "nat_assmat": nat_assmat, "non_disponibles": nd})
+
+
+def figer(lu: dict) -> dict:
+    """Remplace par les valeurs publiées (FIGE) tout ce que le classeur dit des années jusqu'à `derniere_annee` ;
+    le classeur ne complète qu'avec les années suivantes. `premiere_annee_dep` : première année des tableaux
+    départementaux ; `non_disponibles_anterieurs` : cellules non disponibles des années sans fichier départemental."""
+    ref = json.loads(FIGE.read_text(encoding="utf-8"))
+    fin = ref["derniere_annee"]
+    premiere = min(a for _, a in lu["dep"])
+    dep = {(c, int(a)): dict(v) for c, ans in ref["dep"].items() for a, v in ans.items()}
+    dep.update({k: v for k, v in lu["dep"].items() if k[1] > fin})
+    totaux = {(c, fin): v for c, v in ref["total_2024"].items()}
+    totaux.update({k: v for k, v in lu["totaux"].items() if k[1] > fin})
+    series = {}
+    for nom in ("nat_places", "nat_assmat"):
+        series[nom] = {c: {**{int(a): v for a, v in ref[nom][c].items()},
+                           **{a: v for a, v in s.items() if a > fin}} for c, s in lu[nom].items()}
+    return {"noms": {**lu["noms"], **ref["noms"]}, "dep": dep, "totaux": totaux, **series,
+            "non_disponibles": ref["non_disponibles"] + [x for x in lu["non_disponibles"] if x["annee"] > fin],
+            "non_disponibles_anterieurs": ref["non_disponibles_avant_2017"], "derniere_annee_figee": fin,
+            "premiere_annee_dep": premiere}
 
 
 # --- Production ---------------------------------------------------------------------------------------------------
@@ -522,6 +559,23 @@ def _serie(d: dict, annees) -> dict[str, object]:
     return {str(a): d.get(a) for a in annees}
 
 
+def periode(annees) -> str:
+    """« 2022 », « 2022 et 2023 » ou « 2017 à 2025 », d'après les années présentes."""
+    a, b = min(annees), max(annees)
+    if a == b:
+        return str(a)
+    return f"{a} et {b}" if b == a + 1 else f"{a} à {b}"
+
+
+MOIS = ("janvier février mars avril mai juin juillet août septembre octobre novembre décembre").split()
+
+
+def periode_mensuelle(cle: str) -> str:
+    """« juin 2016 à mars 2026 (mensuel) » d'après les dates du jeu."""
+    a, b = _duck().execute(f"select min(dtreffre), max(dtreffre) from '{chemin(cle)}'").fetchone()
+    return f"{MOIS[a.month - 1]} {a.year} à {MOIS[b.month - 1]} {b.year} (mensuel)"
+
+
 def produire() -> dict:
     manquants = [f"{c}:{f}" for c, s in SOURCES.items() for f in s["fichiers"] if not (BRUT / f).resolve().exists()]
     if manquants:
@@ -544,6 +598,23 @@ def produire() -> dict:
     # --- séries nationales ---
     an_places = sorted({a for (_, a) in places_nat})
     an_places_h = sorted({a for (_, a) in places_nat_h})
+    an_taux = sorted({a for (_, a) in taux_nat})
+    an_taux_h = sorted({a for (_, a) in taux_nat_h})
+    depenses = _duck().execute(f"select min(annee), max(annee) from '{chemin('cnaf_depenses')}' "
+                               f"where dep_ts_regimes is not null").fetchone()
+    millesimes = {
+        "cnaf_places": periode(an_places), "cnaf_places_historique": periode(an_places_h),
+        "cnaf_couverture": periode(an_taux), "cnaf_couverture_historique": periode(an_taux_h),
+        "cnaf_action_sociale": periode(as_nat), "cnaf_depenses": periode([int(a) for a in depenses]),
+        "cnaf_cmg_foyers": periode_mensuelle("cnaf_cmg_foyers"),
+        "cnaf_cmg_montants": periode_mensuelle("cnaf_cmg_montants"),
+        "drees_offre_accueil": f"{periode(drees['nat_places']['total'])} (France) ; "
+                               f"{periode([drees['premiere_annee_dep']] + [a for _, a in drees['dep']])} "
+                               f"(départements)",
+    }
+    figee = drees["derniere_annee_figee"]
+    note_figee = (f"DREES : jusqu'à {figee}, valeurs de l'édition {figee} du classeur ; les éditions suivantes les "
+                  "révisent, ces révisions ne sont pas reprises")
 
     def series_cnaf(d: dict, ans: list, modes: list) -> dict:
         return {m: {str(a): d[("FR", a)][m] for a in ans} for m, _, _ in modes}
@@ -610,11 +681,10 @@ def produire() -> dict:
         },
         "couverture_cnaf": {
             "series": [
-                {"id": "depuis_2022", "source": "cnaf_couverture", "annees": sorted({a for (_, a) in taux_nat}),
-                 "modes": series_cnaf(taux_nat, sorted({a for (_, a) in taux_nat}), MODES_TAUX)},
-                {"id": "historique_2017_2022", "source": "cnaf_couverture_historique",
-                 "annees": sorted({a for (_, a) in taux_nat_h}),
-                 "modes": series_cnaf(taux_nat_h, sorted({a for (_, a) in taux_nat_h}), MODES_TAUX)},
+                {"id": "depuis_2022", "source": "cnaf_couverture", "annees": an_taux,
+                 "modes": series_cnaf(taux_nat, an_taux, MODES_TAUX)},
+                {"id": "historique_2017_2022", "source": "cnaf_couverture_historique", "annees": an_taux_h,
+                 "modes": series_cnaf(taux_nat_h, an_taux_h, MODES_TAUX)},
             ],
             "note": LECTURE_SERIES,
         },
@@ -626,7 +696,7 @@ def produire() -> dict:
             "assistants_maternels": {c: {str(a): v for a, v in drees["nat_assmat"][c].items()}
                                      for c, _ in DREES_NAT_ASSMAT},
             "note": "France hors Mayotte ; chiffres arrondis à la dizaine par la DREES ; nomenclature des "
-                    "établissements modifiée en 2022 (réforme des modes d'accueil de 2021)",
+                    "établissements modifiée en 2022 (réforme des modes d'accueil de 2021). " + note_figee,
         },
     }
 
@@ -689,7 +759,7 @@ def produire() -> dict:
             dr = drees["dep"].get((code, an))
             ligne["drees"] = None if dr is None else {
                 "places_agreees": {c: dr.get(c) for c, _, _ in DREES_CATEGORIES},
-                "places_agreees_total": drees["total_2024"].get(code) if an == 2024 else None,
+                "places_agreees_total": drees["totaux"].get((code, an)),
                 "agrements_assistants_maternels": dr.get("agrements")}
             deps[code] = ligne
         autres = {}
@@ -697,7 +767,7 @@ def produire() -> dict:
             dr = drees["dep"].get((code, an))
             if dr and any(v is not None for v in dr.values()):
                 autres[code] = {"nom": nom, "places_agreees": {c: dr.get(c) for c, _, _ in DREES_CATEGORIES},
-                                "places_agreees_total": drees["total_2024"].get(code) if an == 2024 else None,
+                                "places_agreees_total": drees["totaux"].get((code, an)),
                                 "agrements_assistants_maternels": dr.get("agrements")}
         hd = {}
         for code in hors:
@@ -712,7 +782,10 @@ def produire() -> dict:
                 h["cmg_montant_annuel_eur"] = round(c["montant"]) if len(set(c["mois"])) == 12 else None
             if h:
                 hd[code] = h
-        notes = ["Mayotte : hors champ des places et taux de la CNAF et des tableaux de la DREES (null)",
+        mayotte = any(v is not None for v in drees["dep"].get(("976", an), {}).values())
+        notes = ["Mayotte : hors champ des places et taux de la CNAF (null) ; la DREES la publie cette année-là, "
+                 "hors de ses totaux nationaux" if mayotte else
+                 "Mayotte : hors champ des places et taux de la CNAF et des tableaux de la DREES (null)",
                  "codes hors département de la CNAF : 977 Saint-Barthélemy, 978 Saint-Martin, 99 et XX ou XXX "
                  "(résidence inconnue ou à l'étranger)",
                  "un montant annuel du complément est null quand un mois manque à la source",
@@ -723,6 +796,8 @@ def produire() -> dict:
             notes.append(RUPTURE_CMG)
         if an == 2022:
             notes.append(LECTURE_SERIES + " : les deux séries sont données pour 2022")
+        if an <= figee:
+            notes.append(note_figee)
         nd = nd_par_an.get(an, [])
         doc = {
             "millesime": f"Année {an}",
@@ -778,20 +853,22 @@ def produire() -> dict:
             "annee": 2024,
             "cmg_eur": cmg_nat[CMG_TOTAL].get(2024),
             "action_sociale_petite_enfance_eur": as_nat.get(2024, {}).get("petite_enfance"),
-            "places_cnaf": places_nat.get(("FR", 2023), {}).get("total"), "places_cnaf_annee": 2023,
-            "couverture_cnaf": taux_nat.get(("FR", 2023), {}).get("total"), "couverture_cnaf_annee": 2023,
+            "places_cnaf": places_nat[("FR", an_places[-1])]["total"], "places_cnaf_annee": an_places[-1],
+            "couverture_cnaf": taux_nat[("FR", an_taux[-1])]["total"], "couverture_cnaf_annee": an_taux[-1],
             "places_agreees_drees": drees["nat_places"]["total"].get(2024),
             "note": "chaque chiffre garde sa source et son année ; ils ne s'additionnent pas",
         },
         "ecarts": ecarts,
         "liens": LIENS,
         "couverture_departementale": {"departements": len(codes), "codes_hors_departement": hors,
-                                      "cellules_non_disponibles_drees": len(drees["non_disponibles"])},
+                                      "cellules_non_disponibles_drees":
+                                      drees["non_disponibles_anterieurs"] + len(drees["non_disponibles"])},
         "regle": "deux sources ne sont jamais additionnées ; les écarts sont publiés tels quels ; les deux séries de "
                  "la CNAF ne sont pas raccordées ; une valeur absente à la source reste null, jamais 0 ; le "
                  "complément de libre choix du mode de garde est déjà compté dans la prestation d'accueil du jeune "
                  "enfant (axe prestations) et ne s'y ajoute pas",
-        "sources": {k: {kk: vv for kk, vv in v.items() if kk != "fichiers"} for k, v in SOURCES.items()},
+        "sources": {k: {kk: (millesimes[k] if kk == "millesime" else vv) for kk, vv in v.items() if kk != "fichiers"}
+                    for k, v in SOURCES.items()},
         "sources_inaccessibles": INACCESSIBLES,
         "recherche_publique": RECHERCHE_PUBLIQUE,
     }

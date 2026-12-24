@@ -154,3 +154,69 @@ def test_sources_et_recherche_publique():
         assert s["url"].startswith("https://") and s["licence"] and s["verdict"], cle
     assert INDEX["recherche_publique"]["trouvailles"]
     assert len(INDEX["sources_inaccessibles"]) >= 2
+
+
+def test_millesimes_des_sources_suivent_les_donnees():
+    assert [pe.periode(a) for a in ([2022], [2023, 2022], [2022, 2023, 2024])] == ["2022", "2022 et 2023",
+                                                                                   "2022 à 2024"]
+    for cle, bloc, i in (("cnaf_places", "places_cnaf", 0), ("cnaf_places_historique", "places_cnaf", 1),
+                         ("cnaf_couverture", "couverture_cnaf", 0), ("cnaf_couverture_historique", "couverture_cnaf", 1)):
+        assert INDEX["sources"][cle]["millesime"] == pe.periode(NAT[bloc]["series"][i]["annees"]), cle
+    assert INDEX["sources"]["drees_offre_accueil"]["millesime"].startswith(
+        pe.periode(NAT["places_drees"]["annees"]) + " (France)")
+
+
+def test_drees_annees_deja_publiees_identiques_a_la_reference():
+    ref = json.loads(pe.FIGE.read_text(encoding="utf-8"))
+    for bloc, cle in (("places", "nat_places"), ("assistants_maternels", "nat_assmat")):
+        for c, serie in ref[cle].items():
+            assert {a: NAT["places_drees"][bloc][c][a] for a in serie} == serie, c
+    for code, annees in ref["dep"].items():
+        for an, v in annees.items():
+            d = DEPS[an]
+            publie = d["drees_autres_territoires"].get(code) or d["departements"][code]["drees"]
+            assert {**publie["places_agreees"], "agrements": publie["agrements_assistants_maternels"]} == v, (code, an)
+
+
+def _classeur_edition_2025(chemin: Path) -> None:
+    """Classeur au format de l'édition 2025, avec des valeurs volontairement différentes des valeurs publiées."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    for _, _, feuille in pe.DREES_CATEGORIES + [("agrements", "", "Tab33-PMI")]:
+        ws = wb.create_sheet(feuille)
+        ws.append(["Code région", "Code département", "Département", "2023", "2024", "2025"])
+        for code in ("01", "976"):
+            ws.append(["84", code, "Autre nom", 1, 2, 3])
+    ws = wb.create_sheet("Tab17-PMI")
+    ws.append(["Tableau 17 - Nombre de places en établissements agréés, au 31 décembre 2025"])
+    ws.append(["Code région", "Code département", "Département", "Total établissements"])
+    ws.append(["84", "01", "Ain", 15])
+    ws = wb.create_sheet("Tab2-SL-Places-Nat")
+    ws.append([None, "2023", "2024", "2025"])
+    for libelle in pe.DREES_NAT_PLACES:
+        ws.append([libelle, 1, 2, 3])
+    ws = wb.create_sheet("Tab3-SL-Assmat-Nat")
+    ws.append([None, "2023", "2024", "2025", "Taux d'évolution 2025/2024 (%)"])
+    for libelle in ("Assistantes maternelles agréées au 31 décembre",
+                    "Capacités totales d'accueil autorisées par les agréments",
+                    "Assistantes maternelles agréées en activité au 2ème trim.",
+                    "Estimation du nombre de places potentiellement offertes"):
+        ws.append([libelle, 1, 2, "ND2", -1.5])
+    wb.save(chemin)
+
+
+def test_drees_edition_2025_ne_change_pas_les_annees_publiees(tmp_path, monkeypatch):
+    classeur = tmp_path / "edition_2025.xlsx"
+    _classeur_edition_2025(classeur)
+    monkeypatch.setattr(pe, "chemin", lambda cle, i=0: classeur)
+    d = pe.lire_drees()
+    ref = json.loads(pe.FIGE.read_text(encoding="utf-8"))
+    ain = ref["dep"]["01"]["2024"]
+    assert d["dep"][("01", 2024)] == ain and d["totaux"][("01", 2024)] == ref["total_2024"]["01"]
+    assert d["nat_places"]["total"][2024] == ref["nat_places"]["total"]["2024"]
+    assert d["nat_assmat"]["agrements"][2024] == ref["nat_assmat"]["agrements"]["2024"]
+    assert ("976", 2024) not in d["dep"] and d["noms"]["01"] == ref["noms"]["01"]
+    # l'année nouvelle vient du classeur
+    assert set(d["dep"][("01", 2025)].values()) == {3} and d["totaux"][("01", 2025)] == 15
+    assert d["nat_places"]["total"][2025] == 3 and d["nat_assmat"]["agrements"][2025] is None
+    assert [x for x in d["non_disponibles"] if x["annee"] > 2024] == []

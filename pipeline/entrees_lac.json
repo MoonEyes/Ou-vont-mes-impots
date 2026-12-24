@@ -1998,8 +1998,8 @@
     "pe_caf_places_nat_hist": [
      "data/lake/petite_enfance/pe_caf_places_nat_hist.parquet"
     ],
-    "pe_drees_offre_accueil_2024": [
-     "data/lake/petite_enfance/pe_drees_offre_accueil_2024.xlsx"
+    "pe_drees_offre_accueil_2025": [
+     "data/lake/petite_enfance/pe_drees_offre_accueil_2025.xlsx"
     ],
     "secu_caf_s_ben_dep": [
      "data/lake/secu/secu_caf_s_ben_dep.parquet"
@@ -3175,7 +3175,7 @@
   "data/lake/petite_enfance/pe_caf_places_dep_hist.parquet": "https://data.caf.fr/api/explore/v2.1/catalog/datasets/nbpla_pe_dep_hist/exports/parquet",
   "data/lake/petite_enfance/pe_caf_places_nat.parquet": "https://data.caf.fr/api/explore/v2.1/catalog/datasets/nbpla_pe_nat/exports/parquet",
   "data/lake/petite_enfance/pe_caf_places_nat_hist.parquet": "https://data.caf.fr/api/explore/v2.1/catalog/datasets/nbpla_pe_nat_hist/exports/parquet",
-  "data/lake/petite_enfance/pe_drees_offre_accueil_2024.xlsx": "https://data.drees.solidarites-sante.gouv.fr/api/v2/catalog/datasets/331_l-offre-d-accueil-du-jeune-enfant/attachments/l_offre_d_accueil_des_enfants_de_moins_de_3_ans_series_longues_et_resulats_detailles_2024_xlsx",
+  "data/lake/petite_enfance/pe_drees_offre_accueil_2025.xlsx": "https://data.drees.solidarites-sante.gouv.fr/api/v2/catalog/datasets/331_l-offre-d-accueil-du-jeune-enfant/attachments/loffre_daccueil_des_enfants_de_moins_de_3_ans_series_longues_et_resulats_detailles_2025xlsx",
   "data/lake/secu/secu_caf_s_ben_dep.parquet": "https://data.caf.fr/api/explore/v2.1/catalog/datasets/s_ben_dep/exports/parquet",
   "data/lake/_restreint/subventions/subv_ademe_aides.csv": "https://data.ademe.fr/data-fair/api/v1/datasets/les-aides-financieres-de-l%27ademe/full",
   "data/lake/_restreint/subventions/subv_fonds_vert/fonds-vert-2023-export_ac2da594.csv": "https://static.data.gouv.fr/resources/fonds-vert-liste-des-projets-subventionnes-en-2023/20240731-110636/fonds-vert-2023-export.csv",
