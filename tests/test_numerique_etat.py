@@ -575,3 +575,81 @@ def test_collecte_incomplete_garde_la_version_publiee(entree, tmp_path, monkeypa
     with pytest.raises(SystemExit) as refus:
         ne.produire(tmp_path / "sortie")
     assert tout.FIN_ENTREE_ABSENTE.search(str(refus.value))
+
+
+# --- Format inattendu à la source : version publiée gardée ------------------------------------------------------------
+
+def _classeur(chemin, lignes, feuille="Feuil1"):
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.active.title = feuille
+    for r in lignes:
+        wb.active.append(r)
+    wb.save(chemin)
+
+
+ENTETE_PANORAMA = ["Nom du projet", "Date de publication", "Ministère porteur", "Coût estimé"]
+EDITION = [ENTETE_PANORAMA, ["PROJET A", "2025-12-01", "MI", 1]]
+
+
+def _entrepot_invente(tmp_path, monkeypatch, classeurs: dict) -> None:
+    """Entrepôt et manifeste inventés : {source: {nom de fichier: (lignes, feuille)}} ; les autres sources ont un
+    fichier quelconque."""
+    man = {}
+    for s in ne.SOURCES.values():
+        fichiers = classeurs.get(s["id"], {"autre.bin": None})
+        for nom, contenu in fichiers.items():
+            if nom.endswith(".xlsx"):
+                _classeur(tmp_path / nom, *contenu)
+            else:
+                (tmp_path / nom).write_text(contenu or "x", encoding="utf-8")
+        man[s["id"]] = {"statut": "ok", "fichiers": [{"chemin": n} for n in fichiers]}
+    (tmp_path / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    monkeypatch.setattr(ne, "ROOT", tmp_path)
+    monkeypatch.setattr(ne, "LAKE", tmp_path)
+    monkeypatch.setattr(ne, "MANIFESTE", tmp_path / "manifest.json")
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1798070400")
+
+
+def _conservee(tmp_path, capsys) -> str:
+    """La commande sort avec le code que l'orchestrateur traite en « conserve », sans rien écrire."""
+    import tout
+    code = ne.main(["produire", "--sortie", str(tmp_path / "sortie")])
+    assert code == tout.PAR_ID["numerique_etat"].code_incomplet == 3
+    assert not (tmp_path / "sortie").exists()
+    return capsys.readouterr().err.strip().splitlines()[-1]
+
+
+@pytest.mark.parametrize("second, motif", [
+    (([["Autre colonne"], ["x"]],), "date de publication illisible"),   # classeur ajouté sans les colonnes attendues
+    ((EDITION,), "deux fichiers pour la même édition"),                  # copie corrigée à côté de l'ancienne
+])
+def test_classeur_du_panorama_au_format_inattendu(second, motif, tmp_path, monkeypatch, capsys):
+    _entrepot_invente(tmp_path, monkeypatch, {
+        ne.SOURCES["panorama"]["id"]: {"a.xlsx": (EDITION,), "b.xlsx": second}})
+    assert motif in _conservee(tmp_path, capsys)
+
+
+@pytest.mark.parametrize("source, classeurs", [
+    ("france_relance", {"a.xlsx": ([["Autre colonne"], ["x"]],)}),
+    ("ditp", {"fitn8.xlsx": ([["Autre colonne"], ["x"]],), "itn7.xlsx": ([["SGAR"]], "Volet 1")}),
+    ("ftap", {"a.csv": "Autre colonne\nx\n"}),
+    ("fast", {"a.xlsx": ([["Autre colonne"], ["x"]],)}),
+])
+def test_autre_jeu_au_format_inattendu(source, classeurs, tmp_path, monkeypatch, capsys):
+    _entrepot_invente(tmp_path, monkeypatch, {ne.SOURCES[source]["id"]: classeurs})
+    for autre in ("panorama", "france_relance", "ditp", "ftap", "fast"):
+        if autre != source:
+            monkeypatch.setattr(ne, f"construire_{autre}", lambda *a: ({}, {}))
+    assert "colonne" in _conservee(tmp_path, capsys)
+
+
+def test_erreur_de_code_jamais_prise_pour_un_format(tmp_path, monkeypatch):
+    _entrepot_invente(tmp_path, monkeypatch, {})
+
+    def bogue(*_):
+        raise KeyError("faute dans le code")
+
+    monkeypatch.setattr(ne, "construire_panorama", bogue)
+    with pytest.raises(KeyError):
+        ne.main(["produire", "--sortie", str(tmp_path / "sortie")])

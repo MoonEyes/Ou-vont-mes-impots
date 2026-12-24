@@ -2133,7 +2133,7 @@ data/lake/aides_entreprises/aides_fonds_solidarite/*.csv + data/lake/fonds_solid
 
 ### 2.82 Salaires dans la fonction publique, séries longues et détail par métier (Insee) : `salaires_fonction_publique/` (pipeline/salaires_fonction_publique.py)
 
-Salaire net mensuel moyen en équivalent temps plein des agents des trois versants, tel que l'Insee le publie (base Siasp, Licence Ouverte 2.0) : `DS_DERA_PUBLIC_SERIES_LONGUES` (1995 à 2023, euros constants, par versant, statut et catégorie, sexe, âge, centiles ; évolutions et indice publiés par l'Insee) et `DS_DERA_PUBLIC_ANNUEL_2023` (euros courants et effectifs en EQTP, par versant, statut, métier PCS-ESE, sexe, âge, temps de travail). Identifiants `etat_insee_salaires_fonction_publique` et `insee_ds_dera_public_annuel` de `collecte/catalogue.json`. Commandes : `python pipeline/salaires_fonction_publique.py collecter` (réseau), `python pipeline/salaires_fonction_publique.py produire [--sortie DOSSIER]` (sans réseau). Tests : `pytest tests/test_salaires_fonction_publique.py`, `web/tests/salaires_fonction_publique.test.ts`.
+Salaire net mensuel moyen en équivalent temps plein des agents des trois versants, tel que l'Insee le publie (base Siasp, Licence Ouverte 2.0) : `DS_DERA_PUBLIC_SERIES_LONGUES` (depuis 1995, euros constants, par versant, statut et catégorie, sexe, âge, centiles ; évolutions et indice publiés par l'Insee) et `DS_DERA_PUBLIC_ANNUEL` (édition annuelle de la dernière année offerte par l'Insee, 2024 en décembre 2026 ; euros courants et effectifs en EQTP, par versant, statut, métier PCS-ESE, sexe, âge, temps de travail). Identifiants `etat_insee_salaires_fonction_publique` et `insee_ds_dera_public_annuel` de `collecte/catalogue.json`. Commandes : `python pipeline/salaires_fonction_publique.py collecter` (réseau), `python pipeline/salaires_fonction_publique.py produire [--sortie DOSSIER]` (sans réseau). Tests : `pytest tests/test_salaires_fonction_publique.py`, `web/tests/salaires_fonction_publique.test.ts`.
 
 ```
 data/lake/etat/etat_insee_salaires_fonction_publique.zip, insee_ds_dera_public_annuel.zip
@@ -2150,7 +2150,7 @@ data/lake/etat/etat_insee_salaires_fonction_publique.zip, insee_ds_dera_public_a
 
 **Pour l'écran** (bloc « Salaires nets moyens depuis 1995 » de `/explorer/fonction-publique`) : choix du versant (segmenté), salaire net moyen en euros constants par année, détail de la dernière année par statut et par centile, puis détail annuel par métier (salaire moyen et effectifs en EQTP).
 
-**Recherche publique (règle n°0, 20/11/2026).** Fichiers Melodi de l'Insee : réutilisables tels quels (Licence Ouverte 2.0, fichiers du 04/12/2025). API Melodi par dimension : à adapter (fichiers complets préférés). Insee Première 2100 à 2102 et rapport annuel de la DGAFP : déjà repris par `pipeline/fonction_publique.py`.
+**Recherche publique (règle n°0, 20/11/2026).** Fichiers Melodi de l'Insee : réutilisables tels quels (Licence Ouverte 2.0 ; détail annuel 2024 publié le 25/11/2026). API Melodi par dimension : à adapter (fichiers complets préférés). Insee Première 2100 à 2102 et rapport annuel de la DGAFP : déjà repris par `pipeline/fonction_publique.py`.
 
 ### 2.83 Jurisprudence administrative en matière fiscale et budgétaire (DILA, JADE) : `jurisprudence/` (pipeline/jurisprudence.py)
 
