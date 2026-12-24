@@ -81,10 +81,11 @@ class Etape:
     duree_max_s: int = 3600                       # garde-fou par commande
 
 
-def axe(id_: str, titre: str, deps: tuple[str, ...], collecte: bool = True, duree_s: int = 300) -> "Etape":
+def axe(id_: str, titre: str, deps: tuple[str, ...], collecte: bool = True, duree_s: int = 300,
+        code_incomplet: int | None = None) -> "Etape":
     """Déclaration d'un axe en une ligne : pipeline/<id>.py [collecter] produire -> site/data/<id>/."""
     return Etape(id_, titre, deps, (f"site/data/{id_}",), collecter=(m(id_, "collecter"),) if collecte else (),
-                 produire=(m(id_, "produire"),), duree_estimee_s=duree_s)
+                 produire=(m(id_, "produire"),), code_incomplet=code_incomplet, duree_estimee_s=duree_s)
 
 
 TOUTES = "*"   # dépendance spéciale : toutes les étapes déclarées avant (étape finale « datapackage »)
@@ -154,7 +155,7 @@ ETAPES: tuple[Etape, ...] = (
     axe("education_recherche", "Éducation et recherche", ("beneficiaires",)),
     axe("etat_actionnaire", "État actionnaire", ("base",)),
     axe("fonction_publique", "Fonction publique", ("base", "beneficiaires"), collecte=False),
-    axe("formation", "Formation professionnelle", ("operateurs",)),
+    axe("formation", "Formation professionnelle", ("operateurs",), code_incomplet=3),
     axe("justice_defense", "Justice et défense", ("realisations",)),
     axe("local_satellites", "Satellites des collectivités", ("local",)),
     axe("marches", "Marchés publics", ("beneficiaires",)),

@@ -307,3 +307,19 @@ def test_produire_deux_fois_donne_les_memes_octets(tmp_path):
     assert empreintes[0] == empreintes[1] and len(empreintes[0]) == 8
     publie = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in FICHIERS}
     assert empreintes[0] == publie, "site/data/formation ne correspond pas à l'entrepôt : relancer produire"
+
+
+def test_resolution_incomplete_rien_n_est_ecrit(tmp_path, monkeypatch, capsys):
+    """Organismes non vérifiés faute de budget : code « entrée incomplète », la version publiée est gardée."""
+    monkeypatch.setattr(formation, "BRUT", tmp_path)
+    for s in formation.SOURCES.values():
+        (tmp_path / s["fichier"]).write_text("x\n", encoding="utf-8")
+    monkeypatch.setattr(formation, "sirens_a_resoudre", lambda: ["130025265", "130025281"])
+    monkeypatch.setattr(formation.sirene, "siren_valide", lambda s: True)
+    (tmp_path / formation.ORGANISMES_SIRENE).write_text('{"130025265": {"trouve": true}}', encoding="utf-8")
+    assert formation.organismes_non_resolus() == 1
+    with pytest.raises(SystemExit) as e:
+        formation.produire()
+    assert e.value.code == formation.CODE_INCOMPLET and "1 SIREN" in capsys.readouterr().err
+    import tout
+    assert tout.PAR_ID["formation"].code_incomplet == formation.CODE_INCOMPLET
