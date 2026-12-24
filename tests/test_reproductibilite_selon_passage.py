@@ -62,3 +62,34 @@ def test_un_passage_interrompu_ne_laisse_pas_le_journal_du_precedent(tmp_path, m
     with pytest.raises(RuntimeError):
         tout.passage(argparse.Namespace(etapes="base", reprendre=False, budget=600, tracer=None, sans_reseau=True))
     assert not (tmp_path / "journal.json").exists()
+
+
+def test_page_refusee_seulement_en_429_sur_une_etape_non_produite(tmp_path):
+    f = tmp_path / "journal.json"
+    assert not C.page_refusee(f, "recouvrement", "page.html")
+
+    def journal(statut, constat):
+        f.write_text(json.dumps({"etapes": [{"etape": "recouvrement", "statut": statut, "sources_inaccessibles":
+                                             [{"commande": "x", "constat": constat}]}]}), encoding="utf-8")
+        return C.page_refusee(f, "recouvrement", "page.html")
+
+    assert journal("conserve", "data/lake/x/page.html : HTTP 429 (accès refusé, non contourné)")
+    assert not journal("conserve", "data/lake/x/page.html : HTTP 404 (introuvable)")
+    assert not journal("conserve", "data/lake/x/autre.html : HTTP 429 (accès refusé, non contourné)")
+    assert not journal("produit", "data/lake/x/page.html : HTTP 429 (accès refusé, non contourné)")
+
+
+def test_refus_et_versions_gardees_se_lisent_dans_le_resume(tmp_path, monkeypatch):
+    import tout
+    chemin = "data/lake/recouvrement/recouvrement_ce_ecart_tva/vat_gap_en.html"
+    monkeypatch.setattr(tout, "ETAT_DIR", tmp_path)
+    (tmp_path / "refus.json").write_text(json.dumps({chemin: "HTTP 429 (accès refusé, non contourné)"}),
+                                         encoding="utf-8")
+    r = {"etape": "recouvrement", "statut": "conserve", "motif": "entrée absente", "sources_inaccessibles": [],
+         "duree_s": 1.0, "gardes": []}
+    tout.nommer_refus(tout.PAR_ID["recouvrement"], r)
+    assert r["motif"].startswith("source non obtenue (vat_gap_en.html : HTTP 429")
+    assert "HTTP 429" in r["sources_inaccessibles"][0]["constat"]
+    md = tout.resume_markdown([r, {**r, "etape": "deliberations", "statut": "produit", "motif": None,
+                                   "sources_inaccessibles": [], "gardes": ["exercice 2026 : 415 publiées, 34 lues"]}], 60)
+    assert "HTTP 429" in md and "- deliberations : exercice 2026 : 415 publiées, 34 lues" in md

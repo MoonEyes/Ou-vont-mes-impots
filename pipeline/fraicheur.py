@@ -1095,6 +1095,9 @@ def dump(path: Path, obj) -> None:
 def produire(sortie: Path = SORTIE, racine: Path = ROOT) -> dict:
     doc = construire(charger(racine))
     dump(sortie / "index.json", doc)
+    repris = sum(1 for x in doc["sources"] if (x["publication_source"] or {}).get("nature", "").endswith(ANTERIEURE))
+    if repris:
+        print(f"GARDÉ : {repris} date(s) de publication relevée(s) à une collecte précédente", flush=True)
     print(f"{sortie / 'index.json'} : {doc['total']} sources, "
           + ", ".join(f"{k} {v}" for k, v in doc["comptes"].items()), flush=True)
     return doc

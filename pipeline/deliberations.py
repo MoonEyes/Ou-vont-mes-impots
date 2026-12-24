@@ -629,12 +629,16 @@ def conserver_exercices(doc: dict, ancien: dict, rangs_anciens: list[str], rangs
     et ses « récentes » publiés, qui repassent par les filtres actuels. Limites : un retrait volontaire de plus de la
     moitié d'un exercice est gardé aussi (à retirer à la main) ; un fichier de collectivité qui disparaît en entier
     n'est pas traité ici. Modifie `doc`, renvoie les exercices gardés."""
-    gardes = []
+    gardes, releves = [], {}
+    releve = re.search(r"\d{4}-\d{2}-\d{2}", ancien.get("millesime") or "")
     for a, publie in (ancien.get("comptes") or {}).items():
         lues, publiees = sum(doc["comptes"].get(a, {}).values()), sum(publie.values())
         if not exercice_tronque(lues, publiees):
             continue
         gardes.append(a)
+        releves[a] = (ancien.get("annees_conservees") or {}).get(a) or (releve[0] if releve else None)
+        print(f"GARDÉ : délibérations de {doc.get('nom')} ({doc.get('siren')}), exercice {a} : {publiees} publiées, "
+              f"{lues} lues ; relevé du {releves[a]}", file=sys.stderr)
         doc["comptes"][a] = publie
         doc["exclus"].pop(a, None)
         if a in (ancien.get("exclus") or {}):
@@ -658,7 +662,10 @@ def conserver_exercices(doc: dict, ancien: dict, rangs_anciens: list[str], rangs
     if gardes:
         for k in ("comptes", "exclus", "recentes", "matieres", "motifs"):
             doc[k] = dict(sorted(doc[k].items()))
-        doc["annees_conservees"] = sorted(gardes)
+        doc["annees_conservees"] = dict(sorted(releves.items()))
+        doc["note_conservation"] = " ".join(
+            f"Exercice {a} : chiffres d'un relevé précédent ({'/'.join(reversed(d.split('-'))) if d else 'non daté'}) ; "
+            "le fichier publié aujourd'hui par la source n'en donne qu'une partie." for a, d in sorted(releves.items()))
     return gardes
 
 
@@ -714,7 +721,7 @@ def produire(sortie: Path = OUT) -> dict:
     mill = f"Jeux publiés sur data.gouv.fr relevés le {jd['releve_le']}"
     source = (f"data.gouv.fr, jeux déclarés au schéma national « Délibérations » ({DOC_SCHEMA['deliberations']}), "
               f"liste {jd['liste']}")
-    anciens, rangs_anciens = lire_publie(sortie)
+    anciens, rangs_anciens = lire_publie(OUT)
     vider(sortie / "collectivites")
     collectivites, autres = {}, Counter()
     for s in sorted(par):

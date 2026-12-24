@@ -56,6 +56,7 @@ export interface DelibColl {
   motifs: Record<string, string>
   recentes: Record<string, [string, string | null, string, string | null, number][]>
   par_matiere: number
+  note_conservation?: string
 }
 export interface BudgetsPublies {
   millesime: string
@@ -137,6 +138,7 @@ export function blocDeliberations(d: DelibIndex, coll: DelibColl | null, nom: st
   const motifs = Object.keys(coll.motifs)
   return `<h4>${h(coll.nom)}</h4>
 <p>${new Intl.NumberFormat('fr-FR').format(total)} délibérations publiées en données ouvertes${annees.length ? ` (${h(annees[annees.length - 1])} à ${h(annees[0])})` : ''}.${exclus ? ` ${new Intl.NumberFormat('fr-FR').format(exclus)} n’apparaissent pas ci-dessous : leur objet peut désigner une personne (${h(motifs.map((k) => coll.motifs[k]).join(' ; '))}) ; elles sont comptées dans le tableau.` : ''}</p>
+${coll.note_conservation ? `<p class="aide">${h(coll.note_conservation)}</p>` : ''}
 ${tableau}${recentes}
 ${source(`${coll.source} ; jeux : ${coll.jeux.map((j) => `${j.titre} (${j.licence})`).join(', ')}`, coll.millesime)}`
 }

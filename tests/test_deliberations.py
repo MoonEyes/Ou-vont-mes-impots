@@ -172,10 +172,12 @@ def test_exercice_tronque_a_la_source_garde_la_version_publiee():
                     {"7": [["2026-05-01", "7.5", "Subvention au club de football", None, 1],
                            ["2026-04-01", "7.5", "Aide à Mme Durand", None, 1]]})
     publie["exclus"] = {"2026": {"nom_possible": 4}}
+    publie["millesime"] = "Jeux publiés sur data.gouv.fr relevés le 2026-11-18"
     doc = _fiche({"2025": {"7": 28}, "2026": {"7": 34}}, {"7": [["2026-09-01", "7.1", "Budget primitif", None, 0]]})
     assert dl.conserver_exercices(doc, publie, ["autre", "jeu"], {"jeu": 0}) == ["2026"]
     assert doc["comptes"] == {"2025": {"7": 28}, "2026": {"7": 415}}   # 2025 : petite baisse, la source fait foi
-    assert doc["exclus"] == {"2026": {"nom_possible": 4}} and doc["annees_conservees"] == ["2026"]
+    assert doc["exclus"] == {"2026": {"nom_possible": 4}} and doc["annees_conservees"] == {"2026": "2026-11-18"}
+    assert "18/11/2026" in doc["note_conservation"]
     # les « récentes » gardées repassent par les filtres, et désignent le jeu par son rang d'aujourd'hui
     assert [r[2] for r in doc["recentes"]["7"]] == ["Subvention au club de football"]
     assert doc["recentes"]["7"][0][4] == 0
@@ -185,3 +187,14 @@ def test_exercice_tronque_a_la_source_garde_la_version_publiee():
                                                    (415, 415, False), (500, 415, False)])
 def test_seuil_exercice_tronque(lues, publiees, tronque):
     assert dl.exercice_tronque(lues, publiees) is tronque
+
+
+def test_exercice_garde_dit_au_passage_et_date_du_premier_releve(capsys):
+    publie = _fiche({"2026": {"7": 415}}, {})
+    publie.update(millesime="Jeux publiés relevés le 2026-12-24", annees_conservees={"2026": "2026-11-18"})
+    doc = _fiche({"2026": {"7": 34}}, {})
+    doc.update(nom="Cher", siren="221800014")
+    dl.conserver_exercices(doc, publie, [], {})
+    assert doc["annees_conservees"] == {"2026": "2026-11-18"}   # la date ne glisse pas de passage en passage
+    err = capsys.readouterr().err
+    assert err.startswith("GARDÉ : ") and "415 publiées, 34 lues" in err

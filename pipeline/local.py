@@ -1452,6 +1452,9 @@ def decisions(con, sirens_coll: dict, g: dict) -> dict:
         "regle": "Beneficiaires nommes : personnes morales seulement (SIRENE). Personnes physiques, entrepreneurs "
                  "individuels et lignes sans SIREN de personne morale : montants agreges, jamais nommes.",
         "limites": limites_decisions(couv)})
+    if conserves:
+        print(f"GARDÉ : subventions de {len(conserves)} collectivité(s) sans ligne lue : dernière version publiée",
+              file=sys.stderr)
     return {"attribuants": len(par_att), "conservees": len(conserves),
             **{t: couv[t]["couvertes_subventions"] for t in couv}}
 
