@@ -162,3 +162,29 @@ def test_octets_annonces():
     assert fetch.octets_annonces(R({"Content-Length": "42"})) == 42
     assert fetch.octets_annonces(R({"Content-Length": "42", "Content-Encoding": "gzip"})) is None
     assert fetch.octets_annonces(R({})) is None
+
+
+def test_integrite_jamais_partagee_a_moitie_chargee(monkeypatch):
+    """`tout.py entrepot` télécharge avec quatre fils : un second appel pendant le chargement de collecte/integrite.py
+    ne doit pas recevoir un module à moitié vide. Le second appel est provoqué au milieu du chargement, sans hasard."""
+    import importlib.machinery
+    import threading
+
+    import fetch
+    monkeypatch.setitem(sys.modules, "integrite", None)
+    monkeypatch.delitem(sys.modules, "integrite")   # repartir d'un module non chargé, rétabli après l'essai
+    charger = importlib.machinery.SourceFileLoader.exec_module
+    pendant: list = []
+
+    def lent(loader, module):
+        if module.__name__ == "integrite" and not pendant:
+            pendant.append("en cours")
+            fil = threading.Thread(target=lambda: pendant.append(hasattr(fetch._integrite(), "verifier_fichier")))
+            fil.start()
+            fil.join(timeout=10)
+        charger(loader, module)
+
+    monkeypatch.setattr(importlib.machinery.SourceFileLoader, "exec_module", lent)
+    premier = fetch._integrite()
+    assert pendant == ["en cours", True]
+    assert fetch._integrite() is premier is sys.modules["integrite"]
