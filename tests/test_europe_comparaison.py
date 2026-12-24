@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "site" / "data" / "comparaison"
 LAKE = ROOT / "data" / "lake" / "europe"
 sys.path.insert(0, str(ROOT / "tests"))
+from date_publiee import env_publie  # noqa: E402
 from test_neutralite import fautes, textes  # noqa: E402
 
 PAYS_UE = {"AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "EL", "ES", "FI", "FR", "HR", "HU", "IE", "IT", "LT", "LU",
@@ -139,7 +140,7 @@ def _textes_francais(x, cle=None):
 def test_produire_reproductible_et_identique_au_depot(tmp_path):
     empreintes = []
     for graine, sortie in (("1", tmp_path / "a"), ("2", tmp_path / "b")):
-        env = {**{k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}, "PYTHONHASHSEED": graine}
+        env = {**env_publie(DATA / "index.json", "europe"), "PYTHONHASHSEED": graine}
         r = subprocess.run([sys.executable, str(ROOT / "pipeline" / "europe_comparaison.py"), "produire",
                             "--sortie", str(sortie)], capture_output=True, text=True, env=env, timeout=300)
         assert r.returncode == 0, r.stderr[-2000:]

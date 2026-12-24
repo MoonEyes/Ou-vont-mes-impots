@@ -165,6 +165,25 @@ jobs:
           pytest -q
           echo "resultat=ok" >> "$GITHUB_OUTPUT"
 
+      # Diagnostic d'un refus : garder 3 jours ce que la validation a refuse, sous un nom qui le dit. Le job publier
+      # ne telecharge que l'artifact "donnees" (tests/test_workflow_data.py). Depot public, donnees non validees :
+      # jamais data/lake ni une zone _restreint, et rien n'est joint si un essai de confidentialite echoue.
+      - name: Preparer les donnees refusees (jamais publiables)
+        id: refus
+        if: failure() && steps.tests.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          pytest -q -p no:cacheprovider tests -k "confidential or confidentiel or personne or restreint or nominati or physique or nomme or noms"
+          git add -- data/raw data/processed site/data docs/datapackage
+          git diff --cached --binary -- data/raw data/processed site/data docs/datapackage ':(exclude,glob)**/_restreint/**' > donnees-refusees.patch
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && steps.refus.outcome == 'success'
+        with:
+          name: donnees-refusees-NON-PUBLIABLES
+          path: donnees-refusees.patch
+          retention-days: 3
+
       - name: Correctif de donnees (si une donnee a change hors genere_le)
         id: correctif
         run: |

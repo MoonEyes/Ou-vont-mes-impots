@@ -129,10 +129,30 @@ def test_un_ordre_different_des_sources_ecartees_ne_bloque_pas(monkeypatch):
     C.test_R15_fixtures_web_entrees_du_cas_type_egales_site()
 
 
+def _ecarts_figes():
+    """Deux écarts par détenteur de l'instantané publié : la source du jour peut n'en avoir plus aucun."""
+    return copy.deepcopy([e for e in C._fixture("dette/detenteurs.json")["ecarts"] if "agregat" not in e][:2])
+
+
+def _ecart_sans_detenteur(d):
+    d["ecarts"] = _ecarts_figes()
+    d["ecarts"][0].pop("detenteur")
+
+
+@pytest.mark.parametrize("ecarts", [
+    lambda: [],                                                                  # plus aucun écart à la source
+    lambda: [{"annee": "2025", "agregat": "Ensemble APU", "ecart_md": 0.4}],     # seule la ligne d'ensemble reste
+    _ecarts_figes,
+])
+def test_des_ecarts_de_la_dette_qui_disparaissent_ne_bloquent_pas(monkeypatch, ecarts):
+    _changer(monkeypatch, "dette/detenteurs.json", lambda d: d.update(ecarts=ecarts()))
+    C.test_R15b_fixtures_web_dette_egales_site()
+
+
 @pytest.mark.parametrize("rel,supprimer,essai", [
     ("prelevements/affectation.json", lambda d: d["prelevements"]["tva"]["ventilation"][0].pop("part"),
      "test_R15_fixtures_web_entrees_du_cas_type_egales_site"),
-    ("dette/detenteurs.json", lambda d: d["ecarts"][0].pop("detenteur"), "test_R15b_fixtures_web_dette_egales_site"),
+    ("dette/detenteurs.json", _ecart_sans_detenteur, "test_R15b_fixtures_web_dette_egales_site"),
 ])
 def test_une_cle_disparue_d_un_seul_element_est_refusee(monkeypatch, rel, supprimer, essai):
     C.lire(rel)

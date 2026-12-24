@@ -405,8 +405,12 @@ def test_R15b_fixtures_web_dette_egales_site():
     et ne peut pas récrire les fixtures."""
     besoin(*INSTANTANE_DETTE)
     for rel, empreinte in INSTANTANE_DETTE.items():
-        f = _instantane(rel, empreinte)
-        assert not _cles_absentes(f, lire(rel)), (rel, _cles_absentes(f, lire(rel))[:5])
+        f, donnee = _instantane(rel, empreinte), lire(rel)
+        if rel == "dette/detenteurs.json":
+            # ecarts : lignes par détenteur, puis une ligne d'ensemble (« agregat », sans détenteur). La source peut
+            # faire disparaître les premières : on compare les lignes par détenteur entre elles
+            f, donnee = ({**x, "ecarts": [e for e in x["ecarts"] if "agregat" not in e]} for x in (f, donnee))
+        assert not _cles_absentes(f, donnee), (rel, _cles_absentes(f, donnee)[:5])
 
 
 def _instantane(rel, empreinte):
