@@ -1,0 +1,20 @@
+# Titres et sociétés de presse relus à la main, que le filtre des noms de personnes masquerait à tort.
+# Lu par pipeline/culture_medias.py seulement ; les autres axes ne l'utilisent pas.
+# Une chaîne exacte par ligne : correspondance sur la chaîne entière (casse comprise), après le nettoyage des espaces
+# et, pour les groupes, des parenthèses. Chaque entrée est une chaîne des tableaux du ministère de la Culture.
+# Ne jamais y écrire un nom de personne, ni une raison sociale ou un nom de domaine bâti sur le nom d'une personne.
+ACTEURS DU FRANCO-ALLEMAND / acteursdufrancoallemand.com
+CHARLIE HEBDO / charliehebdo.fr
+CLARA MAGAZINE
+J'AIME LIRE
+J'AIME LIRE MAX
+J'AIME RIRE
+LE JOURNAL DES MONSIEUR ET MADAME
+MARIANNE / marianne.net
+MARIANNE SA
+MARIE CLAIRE
+MARIE CLAIRE IDEES
+MARIE CLAIRE MAISON
+MES PREMIERS J'AIME LIRE
+VAN TRIP
+marcelle.media
