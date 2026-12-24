@@ -27,7 +27,18 @@ Pour un axe couvert par une exception valide, le contrôle se fait fichier par f
 - aucun autre fichier de l'axe ne perd une ligne ou ne disparaît, même si une hausse ailleurs compense ;
 - `jusqu_au` est inclus, jugé à la date de Paris (la plus tardive des deux dates, UTC ou Paris : la plus stricte
   pour la fin) ; une entrée incomplète, périmée ou incohérente ne vaut rien et un avertissement l'annonce.
-Un axe sans exception valide garde exactement le contrôle général ci-dessus. Bibliothèque standard seulement.
+Un axe sans exception valide garde exactement le contrôle général ci-dessus.
+
+Contrôle par sous-dossier, EN PLUS du précédent (il n'admet rien que celui-ci refuse) : des hausses ailleurs dans
+l'axe peuvent cacher des fichiers disparus. Chaque dossier (ses fichiers directs) est refusé s'il a moins de
+fichiers qu'avant, ou s'il perd plus de la moitié de ses lignes. La tolérance sur les lignes laisse passer les
+révisions ordinaires d'une source (fenêtre d'exercices qui glisse, correction), que le contrôle par axe borne déjà.
+Admis : les pertes exactes d'une exception valide, et une entrée `pertes` valide qui nomme le dossier ou son axe
+(`lignes_max` au moins égal aux lignes perdues par le dossier).
+Une seule fenêtre glissante est reconnue, dans ce contrôle seulement : l'index des décisions d'une collectivité ne
+liste les délibérations de subvention que des 3 dernières années (pipeline/local.py). Une année plus récente qui
+entre fait sortir la plus ancienne : avant de refuser le dossier pour ses lignes, la comparaison est refaite sans ces
+deux années, si l'année sortie garde son compte dans `deliberations_par_annee`. Bibliothèque standard seulement.
 """
 from __future__ import annotations
 
@@ -35,16 +46,20 @@ import argparse
 import csv
 import io
 import json
+import re
 import subprocess
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 
 ROOT = Path(__file__).resolve().parent.parent
 AUTORISATIONS = ROOT / "pipeline" / "pertes_autorisees.json"
 DOSSIERS = ("site/data", "data/processed")
 CODE_PERTE = 7
 IGNORES = {"site/data/meta.json", "site/data/mise_a_jour.json"}
+INDEX_DECISIONS = re.compile(r"site/data/local/decisions/[^/]+/index\.json")
+FENETRE_DELIBERATIONS = 3   # années listées par l'index (pipeline/local.py, `[-3:]`)
 
 
 def compter(octets: bytes, nom: str) -> int:
@@ -287,6 +302,78 @@ def controler(avant: dict[str, int], apres: dict[str, int], permis: dict[str, di
     return refus, admises
 
 
+def par_dossier(fichiers: dict[str, int]) -> dict[str, tuple[int, int]]:
+    """(nombre de fichiers, nombre de lignes) par dossier, fichiers directs seulement."""
+    comptes: dict[str, tuple[int, int]] = {}
+    for c, n in fichiers.items():
+        d = c.rsplit("/", 1)[0]
+        nf, nl = comptes.get(d, (0, 0))
+        comptes[d] = (nf + 1, nl + n)
+    return comptes
+
+
+def fenetre_glissee(avant: bytes, apres: bytes) -> tuple[int, int]:
+    """(lignes des années sorties, lignes des années entrées) de la fenêtre des délibérations d'un index de
+    décisions ; (0, 0) si rien n'a glissé ou si le contenu n'a pas la forme attendue."""
+    try:
+        a, doc = json.loads(avant)["deliberations_subventions"], json.loads(apres)
+        b, comptes = doc["deliberations_subventions"], doc["deliberations_par_annee"]
+        if len(b) != FENETRE_DELIBERATIONS or not all(y.isdigit() for y in (*a, *b)):
+            return 0, 0
+        entrees = [y for y in b if y not in a and all(y > x for x in a)]
+        sorties = [y for y in a if y not in b and y < min(b) and comptes.get(y)]
+        if not entrees or not sorties or len(sorties) > len(entrees):
+            return 0, 0
+        return _compter_json({y: a[y] for y in sorties}), _compter_json({y: b[y] for y in entrees})
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return 0, 0
+
+
+def controler_dossiers(avant: dict[str, int], apres: dict[str, int], exceptions: list[dict], permis: dict[str, dict],
+                       lire: Callable[[str], tuple[bytes, bytes]] | None = None) -> tuple[list[str], list[str]]:
+    """(refus, pertes admises) par dossier : moins de fichiers, ou plus de la moitié des lignes perdues."""
+    apres = dict(apres)
+    for e in exceptions:   # une perte nommée et exacte ne compte pas ici ; tout autre écart reste compté
+        for c, n in e["fichiers"].items():
+            if c in avant and c in apres and avant[c] - apres[c] == n:
+                apres[c] = avant[c]
+    refus, admises = [], []
+    d_apres = par_dossier(apres)
+    for d, (nf, nl) in sorted(par_dossier(avant).items()):
+        nf2, nl2 = d_apres.get(d, (0, 0))
+        if nf2 >= nf and 2 * nl2 >= nl:
+            continue
+        if nf2 >= nf and lire is not None:   # lignes seulement : un fichier disparu n'est jamais une fenêtre
+            glisse = [fenetre_glissee(*lire(c)) for c in avant
+                      if c.rsplit("/", 1)[0] == d and c in apres and INDEX_DECISIONS.fullmatch(c)]
+            if 2 * (nl2 - sum(e for _, e in glisse)) >= nl - sum(s for s, _ in glisse):
+                continue
+        texte = f"{d} : {nf} -> {nf2} fichiers, {nl} -> {nl2} lignes"
+        p = permis.get(d) or permis.get(axe(d + "/x"))
+        if p and nl - nl2 <= p["lignes_max"]:
+            admises.append(f"{texte}, admis : {p['motif']}")
+        else:
+            refus.append(texte)
+    return refus, admises
+
+
+def chemins_versionnes(base: str = "HEAD") -> set[str]:
+    """Chemins de données de la révision `base` (ensemble vide si git ne répond pas : rien n'est alors nommé)."""
+    try:
+        sortie = _git("ls-tree", "-r", "-z", "--name-only", base, "--", *DOSSIERS)
+    except (OSError, subprocess.CalledProcessError):
+        return set()
+    return {c.decode("utf-8", "replace") for c in sortie.split(b"\0") if c}
+
+
+def fichiers_disparus(d: str, avant: dict[str, int], apres: dict[str, int], connus: set[str], n: int = 20) -> list[str]:
+    """Les fichiers disparus du dossier `d`, `n` au plus (diagnostic : ne change aucun verdict). Seuls les chemins
+    déjà versionnés sont nommés (les noms nouveaux viennent des données), jamais ceux d'une zone restreinte."""
+    perdus = sorted(c for c in avant if c.rsplit("/", 1)[0] == d and c not in apres and c in connus)
+    noms = [c if _nommable(c) else "[chemin restreint, non nommé]" for c in perdus[:n]]
+    return noms + ([f"... et {len(perdus) - n} autre(s)"] if len(perdus) > n else [])
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--base", default="HEAD", help="révision de référence (défaut : HEAD, la version publiée)")
@@ -300,15 +387,29 @@ def main(argv: list[str] | None = None) -> int:
     a_avant = {k: v for k, v in par_axe(f_avant).items() if k not in axes_e}
     refus, admises = controler(a_avant, par_axe(f_apres), autorisations())
     refus, admises = refus_e + refus, admises_e + admises
+    refus_d, admises_d = controler_dossiers(
+        f_avant, f_apres, exactes, autorisations(),
+        lambda c: (_git("show", f"{a.base}:{c}"), (ROOT / c).read_bytes()))
+    admises += admises_d
     for l in admises:
         print(f"perte admise : {_diagnostic_public(l)}")
     for l in refus:
         print(f"::error::perte de lignes refusée : {_diagnostic_public(l)}")
         for d in detail_pertes(l.split(" : ", 1)[0], f_avant, f_apres):
             print(f"    plus forte perte : {d}")
+    for l in refus_d[:50]:
+        print(f"::error::perte dans un sous-dossier refusée : {_diagnostic_public(l)}")
+        for c in fichiers_disparus(l.split(" : ", 1)[0], f_avant, f_apres, set(f_avant)):   # f_avant : lu dans git
+            print(f"    disparu : {c}")
+    if len(refus_d) > 50:
+        print(f"    ... et {len(refus_d) - 50} autre(s) sous-dossier(s)")
     if refus:
         print(f"{len(refus)} axe(s) perdent des lignes sans motif compté : publication refusée "
               f"(ajouter le motif et le nombre dans {AUTORISATIONS.relative_to(ROOT)} si la perte est voulue)")
+    if refus_d:
+        print(f"{len(refus_d)} sous-dossier(s) perdent des fichiers ou plus de la moitié de leurs lignes : "
+              f"publication refusée (si la perte est voulue, une entrée `pertes` peut nommer le sous-dossier)")
+    if refus or refus_d:
         return CODE_PERTE
     print("garde-fou : aucun axe publié ne perd de lignes sans motif compté")
     return 0
