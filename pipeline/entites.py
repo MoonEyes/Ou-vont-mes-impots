@@ -1181,7 +1181,7 @@ def produire(sortie: Path = SORTIE) -> dict:
         if len(f["canaux"]) >= MIN_CANAUX or f.get("probables"):
             fiches[s] = f
 
-    publies = {d: {p.stem for p in (sortie / d).glob("*.json")} for d in ("fiches", "recherche")}
+    publies = {d: {p.stem for p in (SORTIE / d).glob("*.json")} for d in ("fiches", "recherche")}
     if sortie.exists():
         shutil.rmtree(sortie)
     (sortie / "fiches").mkdir(parents=True)

@@ -1621,8 +1621,13 @@ def produire(sortie: Path = SORTIE_DEFAUT) -> dict:
               "52": construire_lycees("52", pdl, annuaire, unites)}
     collectivites = construire_collectivites(lire(con, "budget_collectivites",
                                                   BRUT / "edrech_budget_collectivites_esr.parquet"))
+    publies = rattachements_publies(SORTIE_DEFAUT / "etudiants.json")
     etudiants = construire_etudiants(eff, collectivites, rattachement,
-                                     rattachements_publies(sortie / "etudiants.json"))
+                                     publies)
+    repris = sum(1 for r in etudiants["etablissements"] if r[2] and not (rattachement.get(r[4]) or {}).get("siren"))
+    if repris:
+        print(f"GARDÉ : {repris} établissement(s) au SIREN repris de la version publiée (nom introuvable dans SIRENE)",
+              file=sys.stderr)
     compte = construire_compte_education(lire_compte_education())
     index = construire_index(resume, lycees, collectivites, etudiants, compte)
 
