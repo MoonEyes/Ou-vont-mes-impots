@@ -102,3 +102,70 @@ def test_etape_nomme_les_disparus_versionnes(tmp_path, monkeypatch, capsys):
     sortie = capsys.readouterr().out
     assert "disparu : site/data/axe/sous/publie.json" in sortie
     assert [l.strip() for l in sortie.splitlines() if "disparu :" in l] == ["disparu : site/data/axe/sous/publie.json"]
+
+
+IDX = "site/data/local/decisions/212901151/index.json"
+
+
+def _index(**annees) -> bytes:
+    """Index de décisions : `annees` = {a2023: nombre de délibérations listées} ; les comptes gardent toutes les années."""
+    listes = {a[1:]: [["d", "r", "objet", "u"]] * n for a, n in annees.items()}
+    return json.dumps({"deliberations_subventions": listes,
+                       "deliberations_par_annee": {str(a): 10 for a in range(2021, 2027)}}).encode()
+
+
+def _glisse(avant: bytes, apres: bytes):
+    n = lambda o: gl.compter(o, IDX)
+    return gl.controler_dossiers({IDX: n(avant)}, {IDX: n(apres)}, [], {}, lambda c: (avant, apres))[0]
+
+
+AVANT = _index(a2023=12, a2024=4, a2025=3)   # 95 lignes, le cas de la commune 212901151
+
+
+def test_annee_qui_sort_de_la_fenetre_n_est_pas_une_perte():
+    apres = _index(a2024=4, a2025=3, a2026=1)   # 40 lignes
+    assert (gl.compter(AVANT, IDX), gl.compter(apres, IDX)) == (95, 40)
+    assert gl.fenetre_glissee(AVANT, apres) == (60, 5)
+    assert _glisse(AVANT, apres) == []
+
+
+def test_vraie_chute_du_meme_dossier_refusee():
+    for apres in (_index(a2023=1, a2024=4, a2025=3),     # rien n'a glissé
+                  _index(a2024=1, a2025=1, a2026=1),     # la fenêtre glisse, mais les années restées s'effondrent
+                  _index(a2024=4, a2025=3),              # l'année sort sans qu'une autre entre
+                  _index(a2026=1)):                      # fenêtre incomplète
+        assert _glisse(AVANT, apres), apres
+
+
+def test_annee_sortie_sans_compte_n_est_pas_un_glissement():
+    doc = json.loads(_index(a2024=4, a2025=3, a2026=1))
+    del doc["deliberations_par_annee"]["2023"]
+    assert _glisse(AVANT, json.dumps(doc).encode())
+
+
+def test_index_disparu_reste_refuse():
+    assert gl.controler_dossiers({IDX: 95}, {}, [], {}, lambda c: (AVANT, b""))[0]
+
+
+def test_etape_et_main_admettent_le_glissement(tmp_path, monkeypatch):
+    f = tmp_path / IDX
+    f.parent.mkdir(parents=True)
+    f.write_bytes(AVANT)
+    g = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run([*g, "add", "site"], check=True)
+    subprocess.run([*g, "commit", "-qm", "i"], check=True)
+    monkeypatch.setattr(tout, "ROOT", tmp_path)
+    monkeypatch.setattr(gl, "ROOT", tmp_path)
+    monkeypatch.setattr(gl, "AUTORISATIONS", tmp_path / "absent.json")
+    e = tout.Etape("local", "Local fictif", (), ("site/data/local",), produire=(), duree_estimee_s=1)
+    copie = tmp_path / "copie"
+    tout.sauvegarder(e, copie)
+    # une autre hausse dans l'axe : la garde par axe, inchangée, reste verte
+    (tmp_path / "site/data/local/autre.json").write_text(json.dumps(list(range(100))), encoding="utf-8")
+    f.write_bytes(_index(a2024=4, a2025=3, a2026=1))
+    assert tout.pertes(e, copie) == []
+    assert gl.main([]) == 0
+    f.write_bytes(_index(a2024=1, a2025=1, a2026=1))
+    assert tout.pertes(e, copie)
+    assert gl.main([]) == gl.CODE_PERTE

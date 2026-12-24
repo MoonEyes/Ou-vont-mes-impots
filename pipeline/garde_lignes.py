@@ -34,7 +34,11 @@ l'axe peuvent cacher des fichiers disparus. Chaque dossier (ses fichiers directs
 fichiers qu'avant, ou s'il perd plus de la moitié de ses lignes. La tolérance sur les lignes laisse passer les
 révisions ordinaires d'une source (fenêtre d'exercices qui glisse, correction), que le contrôle par axe borne déjà.
 Admis : les pertes exactes d'une exception valide, et une entrée `pertes` valide qui nomme le dossier ou son axe
-(`lignes_max` au moins égal aux lignes perdues par le dossier). Bibliothèque standard seulement.
+(`lignes_max` au moins égal aux lignes perdues par le dossier).
+Une seule fenêtre glissante est reconnue, dans ce contrôle seulement : l'index des décisions d'une collectivité ne
+liste les délibérations de subvention que des 3 dernières années (pipeline/local.py). Une année plus récente qui
+entre fait sortir la plus ancienne : avant de refuser le dossier pour ses lignes, la comparaison est refaite sans ces
+deux années, si l'année sortie garde son compte dans `deliberations_par_annee`. Bibliothèque standard seulement.
 """
 from __future__ import annotations
 
@@ -42,16 +46,20 @@ import argparse
 import csv
 import io
 import json
+import re
 import subprocess
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 
 ROOT = Path(__file__).resolve().parent.parent
 AUTORISATIONS = ROOT / "pipeline" / "pertes_autorisees.json"
 DOSSIERS = ("site/data", "data/processed")
 CODE_PERTE = 7
 IGNORES = {"site/data/meta.json", "site/data/mise_a_jour.json"}
+INDEX_DECISIONS = re.compile(r"site/data/local/decisions/[^/]+/index\.json")
+FENETRE_DELIBERATIONS = 3   # années listées par l'index (pipeline/local.py, `[-3:]`)
 
 
 def compter(octets: bytes, nom: str) -> int:
@@ -304,8 +312,25 @@ def par_dossier(fichiers: dict[str, int]) -> dict[str, tuple[int, int]]:
     return comptes
 
 
-def controler_dossiers(avant: dict[str, int], apres: dict[str, int], exceptions: list[dict],
-                       permis: dict[str, dict]) -> tuple[list[str], list[str]]:
+def fenetre_glissee(avant: bytes, apres: bytes) -> tuple[int, int]:
+    """(lignes des années sorties, lignes des années entrées) de la fenêtre des délibérations d'un index de
+    décisions ; (0, 0) si rien n'a glissé ou si le contenu n'a pas la forme attendue."""
+    try:
+        a, doc = json.loads(avant)["deliberations_subventions"], json.loads(apres)
+        b, comptes = doc["deliberations_subventions"], doc["deliberations_par_annee"]
+        if len(b) != FENETRE_DELIBERATIONS or not all(y.isdigit() for y in (*a, *b)):
+            return 0, 0
+        entrees = [y for y in b if y not in a and all(y > x for x in a)]
+        sorties = [y for y in a if y not in b and y < min(b) and comptes.get(y)]
+        if not entrees or not sorties or len(sorties) > len(entrees):
+            return 0, 0
+        return _compter_json({y: a[y] for y in sorties}), _compter_json({y: b[y] for y in entrees})
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return 0, 0
+
+
+def controler_dossiers(avant: dict[str, int], apres: dict[str, int], exceptions: list[dict], permis: dict[str, dict],
+                       lire: Callable[[str], tuple[bytes, bytes]] | None = None) -> tuple[list[str], list[str]]:
     """(refus, pertes admises) par dossier : moins de fichiers, ou plus de la moitié des lignes perdues."""
     apres = dict(apres)
     for e in exceptions:   # une perte nommée et exacte ne compte pas ici ; tout autre écart reste compté
@@ -318,6 +343,11 @@ def controler_dossiers(avant: dict[str, int], apres: dict[str, int], exceptions:
         nf2, nl2 = d_apres.get(d, (0, 0))
         if nf2 >= nf and 2 * nl2 >= nl:
             continue
+        if nf2 >= nf and lire is not None:   # lignes seulement : un fichier disparu n'est jamais une fenêtre
+            glisse = [fenetre_glissee(*lire(c)) for c in avant
+                      if c.rsplit("/", 1)[0] == d and c in apres and INDEX_DECISIONS.fullmatch(c)]
+            if 2 * (nl2 - sum(e for _, e in glisse)) >= nl - sum(s for s, _ in glisse):
+                continue
         texte = f"{d} : {nf} -> {nf2} fichiers, {nl} -> {nl2} lignes"
         p = permis.get(d) or permis.get(axe(d + "/x"))
         if p and nl - nl2 <= p["lignes_max"]:
@@ -357,7 +387,9 @@ def main(argv: list[str] | None = None) -> int:
     a_avant = {k: v for k, v in par_axe(f_avant).items() if k not in axes_e}
     refus, admises = controler(a_avant, par_axe(f_apres), autorisations())
     refus, admises = refus_e + refus, admises_e + admises
-    refus_d, admises_d = controler_dossiers(f_avant, f_apres, exactes, autorisations())
+    refus_d, admises_d = controler_dossiers(
+        f_avant, f_apres, exactes, autorisations(),
+        lambda c: (_git("show", f"{a.base}:{c}"), (ROOT / c).read_bytes()))
     admises += admises_d
     for l in admises:
         print(f"perte admise : {_diagnostic_public(l)}")

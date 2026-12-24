@@ -369,7 +369,9 @@ def pertes(e: Etape, dossier: Path) -> list[str]:
     refus, _, axes = garde_lignes.controler_exact(avant, apres, exactes)
     reste = {a: n for a, n in garde_lignes.par_axe(avant).items() if a not in axes}
     refus += garde_lignes.controler(reste, garde_lignes.par_axe(apres), garde_lignes.autorisations())[0]
-    refus_d = garde_lignes.controler_dossiers(avant, apres, exactes, garde_lignes.autorisations())[0]
+    refus_d = garde_lignes.controler_dossiers(
+        avant, apres, exactes, garde_lignes.autorisations(),
+        lambda c: ((dossier / c).read_bytes(), (ROOT / c).read_bytes()))[0]
     refus += refus_d
     connus = garde_lignes.chemins_versionnes() if refus_d else set()
     for r in refus:
