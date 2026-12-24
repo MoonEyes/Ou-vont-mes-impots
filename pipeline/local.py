@@ -499,9 +499,10 @@ def fonctions_pilote(con, annees, g: dict, sirens_coll: dict) -> dict:
     stats = {"megalis_collectivites": 0, "nantes": 0}
     pop_com = {c["siren"]: c.get("population") for c in g["communes"] if c.get("siren")}
     pop_epci = {k: v.get("population") for k, v in g["epcis"].items()}
+    publie = lire_fonctions_publiees(OUT / "budgets" / "fonctions")
     vider(OUT / "budgets" / "fonctions", garder={"departements.json"})
     # Megalis : M57 generalisee au 1er janvier 2024 ; avant, M14 (codes de fonction differents) : on ne garde que >= 2024
-    if (COLL / "collectivites_megalis_budgets").exists():
+    if any((COLL / "collectivites_megalis_budgets").glob("budget-*.csv")):
         p = megalis_fonctions(con)
         par = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: [0.0, 0.0])))
         for r in rows(con, f"select * from '{p}' where annee >= '2024'"):
@@ -575,7 +576,35 @@ def fonctions_pilote(con, annees, g: dict, sirens_coll: dict) -> dict:
                 "unite": "euros, operations reelles, hors chapitre 16 (emprunts) et depenses imprevues",
                 "nomenclature": "M57, fonctions de niveau 1", "fonctions": fonctions})
             stats["nantes"] += 1
+    stats["conservees"] = len(conserver_fonctions_publiees(publie, int(annees[0]) - 1))
+    if stats["conservees"]:
+        print(f"  fonctions : {stats['conservees']} collectivites non relues en entier (source absente ou "
+              "partielle), derniere version publiee conservee", file=sys.stderr)
     return stats
+
+
+def lire_fonctions_publiees(d: Path) -> dict[str, bytes]:
+    """Version publiée de budgets/fonctions/<siren>.json : nom de fichier -> octets, avant que le dossier soit vidé."""
+    return {f.name: f.read_bytes() for f in sorted(d.glob("[0-9]*.json"))}
+
+
+def conserver_fonctions_publiees(publie: dict[str, bytes], annee_min: int) -> list[str]:
+    """Un détail par fonction publié que ce passage ne réécrit pas, ou réécrit avec un exercice en moins (jeu Mégalis
+    ou Nantes absent ou incomplet), est remis à l'identique. Même principe que conserver_publie pour decisions/.
+    Les exercices antérieurs à `annee_min` sortent normalement de la fenêtre et ne comptent pas. Renvoie les noms
+    des fichiers conservés."""
+    def exercices(doc: dict) -> set[str]:
+        return {a for f in doc["fonctions"].values() for a in f["eur"] if int(a) >= annee_min}
+
+    conserves = []
+    for nom, octets in sorted(publie.items()):
+        cible = OUT / "budgets" / "fonctions" / nom
+        nouveau = charger(cible)
+        if nouveau is not None and exercices(json.loads(octets.decode("utf-8"))) <= exercices(nouveau):
+            continue
+        cible.write_bytes(octets)
+        conserves.append(nom)
+    return conserves
 
 
 def vider(dossier: Path, garder=frozenset()) -> None:
@@ -1123,8 +1152,8 @@ def conserver_publie(ancien: dict[str, dict[str, bytes]], ancien_index: dict, pa
         if att in par_att or att not in sirens_coll or "index.json" not in fichiers:
             continue
         ancien_idx = json.loads(fichiers["index.json"].decode("utf-8"))
-        if not ancien_idx.get("annees"):
-            continue   # collectivité qui n'avait que des délibérations : rien à conserver
+        if not ancien_idx.get("annees") and not ancien_idx.get("lignes_source"):
+            continue   # que des délibérations : conserver_deliberations s'en charge
         base = OUT / "decisions" / att
         for nom, octets in fichiers.items():
             if nom != "index.json":
@@ -1143,6 +1172,27 @@ def conserver_publie(ancien: dict[str, dict[str, bytes]], ancien_index: dict, pa
             "lignes": ancien_idx.get("lignes_source", 0), "annees": sorted(ancien_idx["annees"]),
             "total_eur": ancien_idx.get("total_source_eur", 0.0)}), "conservee": True}
         conserves.append(att)
+    return conserves
+
+
+def conserver_deliberations(ancien: dict[str, dict[str, bytes]], delib: dict, sirens_coll: dict) -> list[str]:
+    """Une collectivité dont un exercice de délibérations publié n'est plus lu à ce passage (fichier absent de
+    l'entrepôt ou de la source) garde ses délibérations publiées, comptes et liste ; `delib` est complété avant
+    l'écriture des index. Sans cela, l'index d'une collectivité sans subventions disparaît. Renvoie les SIREN."""
+    conserves = []
+    for att, fichiers in sorted(ancien.items()):
+        if att not in sirens_coll or "index.json" not in fichiers:
+            continue
+        publie = json.loads(fichiers["index.json"].decode("utf-8"))
+        comptes = publie.get("deliberations_par_annee") or {}
+        if set(comptes) <= set(delib["comptes"].get(att, {})):
+            continue
+        delib["comptes"][att] = comptes
+        delib["subventions"][att] = publie.get("deliberations_subventions") or {}
+        conserves.append(att)
+    if conserves:
+        print(f"  decisions : {len(conserves)} collectivites aux deliberations non relues en entier, version "
+              "publiee conservee", file=sys.stderr)
     return conserves
 
 
@@ -1168,6 +1218,7 @@ def decisions(con, sirens_coll: dict, g: dict) -> dict:
             ignores[r["nom_attribuant"] or r["attribuant"] or "?"] += 1
     cj = sirene_cj({r["beneficiaire"] for r in lignes if r["beneficiaire"]})
     delib = deliberations_subventions(con)
+    conserver_deliberations(ancien, delib, sirens_coll)
     par_att = defaultdict(list)
     for r in lignes:
         par_att[r["attribuant"]].append(r)

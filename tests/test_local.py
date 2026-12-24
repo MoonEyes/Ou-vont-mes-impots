@@ -290,3 +290,92 @@ def test_decisions_collectivite_sans_ligne_lue_garde_sa_version_publiee(tmp_path
     assert resume["243100633"]["annees"] == ["inconnue"] and not (tmp_path / "decisions" / "999999999").exists()
     # une collectivité lue à ce passage n'est jamais touchée
     assert local.conserver_publie(ancien, {}, {"243100633": []}, sirens, couverts, {}) == []
+
+
+# --- Détail par fonction : une source absente ou incomplète ne retire rien ---------------------------------------------
+
+MEGALIS_A, MEGALIS_B = "200000001", "200000002"
+
+
+def _publie(dossier: Path, siren: str, annees: list[str]) -> bytes:
+    doc = {"millesime": "Comptes administratifs " + ", ".join(annees), "source": "publie",
+           "fonctions": {"0": {"eur": {a: [1, 1] for a in annees}, "eur_hab": {}}}}
+    dossier.mkdir(parents=True, exist_ok=True)
+    (dossier / f"{siren}.json").write_text(json.dumps(doc), encoding="utf-8")
+    return (dossier / f"{siren}.json").read_bytes()
+
+
+def _fonctions_pilote(tmp_path, monkeypatch, budgets: list[tuple[str, str]]) -> dict:
+    """Lance fonctions_pilote sur un entrepôt de poche : `budgets` = (SIREN, exercice) présents dans Mégalis."""
+    monkeypatch.setattr(local, "OUT", tmp_path / "site")
+    for nom in ("LAKE", "COLL", "CACHE"):
+        monkeypatch.setattr(local, nom, tmp_path / nom)
+    if budgets:
+        d = tmp_path / "COLL" / "collectivites_megalis_budgets"
+        d.mkdir(parents=True)
+        lignes = ["BGT_ANNEE,BGT_SIRET,BGT_NOM,BGT_SECTION,BGT_FONCTION,BGT_MTREAL,BGT_NATDEC,BGT_OPBUDG,"
+                  "BGT_CODRD,BGT_NATURE"]
+        lignes += [f"{a},{s}00012,N,fonctionnement,{f},100,compte administratif,réel,dépense,611"
+                   for s, a in budgets for f in "012"]
+        (d / "budget-test.csv").write_text("\n".join(lignes) + "\n", encoding="utf-8")
+    sirens = {s: ("epci", s) for s in (MEGALIS_A, MEGALIS_B, "244400404")}
+    return local.fonctions_pilote(local.ddb(), ["2025", "2026"], {"communes": [], "epcis": {}}, sirens)
+
+
+def test_fonctions_source_absente_garde_la_version_publiee(tmp_path, monkeypatch):
+    d = tmp_path / "site" / "budgets" / "fonctions"
+    avant = {s: _publie(d, s, ["2024", "2025"]) for s in (MEGALIS_A, "244400404")}
+    stats = _fonctions_pilote(tmp_path, monkeypatch, [])
+    assert {s: (d / f"{s}.json").read_bytes() for s in avant} == avant
+    assert stats["conservees"] == 2
+
+
+def test_fonctions_source_partielle_ou_complete(tmp_path, monkeypatch):
+    d = tmp_path / "site" / "budgets" / "fonctions"
+    avant_a, avant_b = (_publie(d, s, ["2024", "2025"]) for s in (MEGALIS_A, MEGALIS_B))
+    stats = _fonctions_pilote(tmp_path, monkeypatch,
+                              [(MEGALIS_A, "2024"), (MEGALIS_A, "2025"), (MEGALIS_B, "2025")])
+    nouveau = _json(d / f"{MEGALIS_A}.json")
+    assert (d / f"{MEGALIS_A}.json").read_bytes() != avant_a   # relue en entier : remplacée
+    assert set(nouveau["fonctions"]["0"]["eur"]) == {"2024", "2025"}
+    assert (d / f"{MEGALIS_B}.json").read_bytes() == avant_b   # 2024 manque : rien n'est retiré
+    assert stats["conservees"] == 1
+
+
+def test_fonctions_un_exercice_sorti_de_la_fenetre_ne_bloque_pas_la_mise_a_jour(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "OUT", tmp_path)
+    d = tmp_path / "budgets" / "fonctions"
+    ancien = {f"{MEGALIS_A}.json": _publie(d, MEGALIS_A, ["2023", "2024"])}
+    nouveau = _publie(d, MEGALIS_A, ["2024", "2025"])
+    assert local.conserver_fonctions_publiees(ancien, 2024) == []
+    assert (d / f"{MEGALIS_A}.json").read_bytes() == nouveau
+
+
+def test_deliberations_source_absente_ne_fait_pas_disparaitre_l_index(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "OUT", tmp_path / "site")
+    monkeypatch.setattr(local, "LAKE", tmp_path / "lake")      # entrepôt vide : aucun jeu n'est lu
+    monkeypatch.setattr(local, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(local, "sirene_cj", lambda sirens: {})
+    (tmp_path / "lake").mkdir()
+    (tmp_path / "lake" / "manifest.json").write_text("{}", encoding="utf-8")
+    index = tmp_path / "site" / "decisions" / MEGALIS_A / "index.json"
+    local.dump(index, {"collectivite": {"type": "epci", "code": MEGALIS_A, "siren": MEGALIS_A}, "annees": {},
+                       "deliberations_subventions": {"2026": [["2026-01-15", "1", "Subvention", None]]},
+                       "deliberations_par_annee": {"2026": 4}})
+    avant = _json(index)
+    g = {"communes": [], "epcis": {MEGALIS_A: {}}, "departements": {}, "regions": {}}
+    local.decisions(local.ddb(), {MEGALIS_A: ("epci", MEGALIS_A)}, g)
+    apres = _json(index)
+    assert apres["deliberations_par_annee"] == avant["deliberations_par_annee"]
+    assert apres["deliberations_subventions"] == avant["deliberations_subventions"]
+
+
+def test_index_sans_beneficiaire_nomme_conserve_si_son_jeu_n_est_plus_lu(tmp_path, monkeypatch):
+    """Toutes les lignes exclues (aucune personne morale) : `annees` est vide, l'index publié porte pourtant des
+    montants agrégés."""
+    monkeypatch.setattr(local, "OUT", tmp_path)
+    idx = {"annees": {}, "lignes_source": 82, "total_source_eur": 86719.0}
+    ancien = {MEGALIS_A: {"index.json": json.dumps(idx).encode()}}
+    couverts = {"commune": set(), "epci": set(), "departement": set(), "region": set()}
+    assert local.conserver_publie(ancien, {}, {}, {MEGALIS_A: ("epci", MEGALIS_A)}, couverts, {}) == [MEGALIS_A]
+    assert _json(tmp_path / "decisions" / MEGALIS_A / "index.json")["total_source_eur"] == 86719.0
