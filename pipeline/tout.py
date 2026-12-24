@@ -369,11 +369,16 @@ def pertes(e: Etape, dossier: Path) -> list[str]:
     refus, _, axes = garde_lignes.controler_exact(avant, apres, exactes)
     reste = {a: n for a, n in garde_lignes.par_axe(avant).items() if a not in axes}
     refus += garde_lignes.controler(reste, garde_lignes.par_axe(apres), garde_lignes.autorisations())[0]
-    refus += garde_lignes.controler_dossiers(avant, apres, exactes, garde_lignes.autorisations())[0]
+    refus_d = garde_lignes.controler_dossiers(avant, apres, exactes, garde_lignes.autorisations())[0]
+    refus += refus_d
+    connus = garde_lignes.chemins_versionnes() if refus_d else set()
     for r in refus:
         print(f"::warning::étape {e.id}, version publiée gardée : {garde_lignes._diagnostic_public(r)}", flush=True)
         for d in garde_lignes.detail_pertes(r.split(" : ", 1)[0], avant, apres):
             print(f"    plus forte perte : {d}", flush=True)
+        if r in refus_d:
+            for c in garde_lignes.fichiers_disparus(r.split(" : ", 1)[0], avant, apres, connus):
+                print(f"    disparu : {c}", flush=True)
     return [garde_lignes._diagnostic_public(r) for r in refus]
 
 

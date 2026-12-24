@@ -327,6 +327,23 @@ def controler_dossiers(avant: dict[str, int], apres: dict[str, int], exceptions:
     return refus, admises
 
 
+def chemins_versionnes(base: str = "HEAD") -> set[str]:
+    """Chemins de données de la révision `base` (ensemble vide si git ne répond pas : rien n'est alors nommé)."""
+    try:
+        sortie = _git("ls-tree", "-r", "-z", "--name-only", base, "--", *DOSSIERS)
+    except (OSError, subprocess.CalledProcessError):
+        return set()
+    return {c.decode("utf-8", "replace") for c in sortie.split(b"\0") if c}
+
+
+def fichiers_disparus(d: str, avant: dict[str, int], apres: dict[str, int], connus: set[str], n: int = 20) -> list[str]:
+    """Les fichiers disparus du dossier `d`, `n` au plus (diagnostic : ne change aucun verdict). Seuls les chemins
+    déjà versionnés sont nommés (les noms nouveaux viennent des données), jamais ceux d'une zone restreinte."""
+    perdus = sorted(c for c in avant if c.rsplit("/", 1)[0] == d and c not in apres and c in connus)
+    noms = [c if _nommable(c) else "[chemin restreint, non nommé]" for c in perdus[:n]]
+    return noms + ([f"... et {len(perdus) - n} autre(s)"] if len(perdus) > n else [])
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--base", default="HEAD", help="révision de référence (défaut : HEAD, la version publiée)")
@@ -350,6 +367,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"    plus forte perte : {d}")
     for l in refus_d[:50]:
         print(f"::error::perte dans un sous-dossier refusée : {_diagnostic_public(l)}")
+        for c in fichiers_disparus(l.split(" : ", 1)[0], f_avant, f_apres, set(f_avant)):   # f_avant : lu dans git
+            print(f"    disparu : {c}")
     if len(refus_d) > 50:
         print(f"    ... et {len(refus_d) - 50} autre(s) sous-dossier(s)")
     if refus:

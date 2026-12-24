@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "pipeline"))
 import garde_lignes as gl  # noqa: E402
+import tout  # noqa: E402
 
 B = "site/data/local/budgets/fonctions"
 AUTRE = "site/data/local/taux/01.json"
@@ -66,4 +67,38 @@ def test_main_refuse_un_fichier_disparu_compense(tmp_path, monkeypatch, capsys):
     (d / "sous/a.json").unlink()
     (d / "gros.json").write_text(json.dumps([1, 2, 3]), encoding="utf-8")
     assert gl.main([]) == gl.CODE_PERTE
-    assert "site/data/axe/sous : 1 -> 0 fichiers" in capsys.readouterr().out
+    sortie = capsys.readouterr().out
+    assert "site/data/axe/sous : 1 -> 0 fichiers" in sortie
+    assert "disparu : site/data/axe/sous/a.json" in sortie
+
+
+def test_fichiers_disparus_versionnes_seulement_et_vingt_au_plus():
+    avant = {f"{B}/{i:02}.json": 1 for i in range(25)}
+    avant[f"{B}/nouveau.json"] = 1
+    connus = {c for c in avant if not c.endswith("nouveau.json")}
+    noms = gl.fichiers_disparus(B, avant, {}, connus)
+    assert noms == [f"{B}/{i:02}.json" for i in range(20)] + ["... et 5 autre(s)"]
+    assert gl.fichiers_disparus("site/data/local", avant, {}, connus) == []   # fichiers directs seulement
+
+
+def test_etape_nomme_les_disparus_versionnes(tmp_path, monkeypatch, capsys):
+    d = tmp_path / "site/data/axe/sous"
+    d.mkdir(parents=True)
+    (d / "publie.json").write_text("[1]", encoding="utf-8")
+    g = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run([*g, "add", "site"], check=True)
+    subprocess.run([*g, "commit", "-qm", "i"], check=True)
+    (d / "jamais_versionne.json").write_text("[1]", encoding="utf-8")
+    monkeypatch.setattr(tout, "ROOT", tmp_path)
+    monkeypatch.setattr(gl, "ROOT", tmp_path)
+    monkeypatch.setattr(gl, "AUTORISATIONS", tmp_path / "absent.json")
+    e = tout.Etape("axe", "Axe fictif", (), ("site/data/axe",), produire=(), duree_estimee_s=1)
+    copie = tmp_path / "copie"
+    tout.sauvegarder(e, copie)
+    for f in d.iterdir():
+        f.unlink()
+    assert tout.pertes(e, copie)
+    sortie = capsys.readouterr().out
+    assert "disparu : site/data/axe/sous/publie.json" in sortie
+    assert [l.strip() for l in sortie.splitlines() if "disparu :" in l] == ["disparu : site/data/axe/sous/publie.json"]
