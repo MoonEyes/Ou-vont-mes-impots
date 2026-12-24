@@ -667,9 +667,33 @@ def sirens_titulaires() -> list[str]:
     return tour_de_role([glob] + list(par_min.values()))
 
 
+def completer_au_stock(sirens: set[str], cache: dict) -> dict:
+    """Titulaires que l'API n'a pas encore vérifiés (budget épuisé) : catégorie juridique lue dans le stock SIRENE, le
+    même que celui de l'étape `local` (local.sirene_cj le télécharge s'il manque). Sans lui, ils seraient publiés
+    « non vérifiés » alors que la version précédente les rattachait. Nom d'une personne morale seulement
+    s'il est publiable (sirene.nom_publiable_personne_morale), sinon le titulaire reste non vérifié ; une personne
+    physique n'a jamais de nom."""
+    manquants = {s for s in sirens if sirene.siren_valide(s) and s not in cache}
+    if not manquants:
+        return cache
+    import local
+    if not (local.CACHE / "sirene_unite_legale.parquet").exists():
+        local.sirene_cj(manquants)   # télécharge le stock (une fois ; l'étape `local` le relit ensuite)
+    ajouts = {}
+    for s, (cj, raison, diffusion) in local.raisons_sociales(manquants).items():
+        if not sirene.personne_morale(cj):
+            ajouts[s] = {"cj": cj, "trouve": True}
+        elif nom := sirene.nom_publiable_personne_morale(s, cj, raison, diffusion):
+            ajouts[s] = {"cj": cj, "nom": nom, "trouve": True}
+    print(f"marchés : {len(ajouts)} titulaires sur {len(manquants)} non vérifiés par l'API lus dans le stock SIRENE",
+          file=sys.stderr)
+    return {**cache, **ajouts}
+
+
 def marches() -> dict:
     cache = sirene.charger_cache()
     lignes = _marches_etat(cache)
+    cache = completer_au_stock({str(r["titulaire_id"] or "")[:9] for r in lignes if r["tid"] == "SIRET"}, cache)
 
     def vide():
         return {"total": 0.0, "marches": set(), "pm": {}, "nv": non_verifies(),
