@@ -484,15 +484,25 @@ def test_citation_retrouvee_malgre_les_coupures():
 # Avec l'entrepôt : relecture des sources, citations, reproductibilité
 # ------------------------------------------------------------------------------------------------------------
 
+# La Commission répond parfois 429 à cette page (non contourné). Sans elle, `produire` s'arrête avant d'écrire et
+# l'étape garde la version publiée : il n'y a rien de nouveau à vérifier contre elle.
+SANS_PAGE_CE = "page HTML de la Commission européenne non obtenue : étape recouvrement conservée"
+
+
 @entrepot
 def test_citations_presentes_dans_les_documents_collectes(estimations):
     pytest.importorskip("pdfplumber")
-    page_ce = [rec.texte_html(LAKE / rec.SOURCES["ce_ecart_tva_2025"]["fichier_collecte"])]
+    html = LAKE / rec.SOURCES["ce_ecart_tva_2025"]["fichier_collecte"]
+    page_ce = [rec.texte_html(html)] if html.exists() else None
     for e in rec.ESTIMATIONS + rec.CONSTATS:
+        if e["document"].endswith(".html") and page_ce is None:
+            continue   # page non obtenue (voir plus bas) : les citations des PDF sont relues quand même
         t = page_ce if e["document"].endswith(".html") else rec.textes_page(e["document"], e["page"])
         assert rec.citation_presente(e["citation"], t), e["id"]
     v = estimations["verification_documents"]
     assert v["citations"] == v["retrouvees"] == len(rec.ESTIMATIONS) + len(rec.CONSTATS) + len(rec.SECURITE_SOCIALE)
+    if page_ce is None:
+        pytest.skip(SANS_PAGE_CE)
 
 
 @entrepot
@@ -506,6 +516,8 @@ def test_sommes_urssaf_relues_dans_le_csv(urssaf):
 
 @entrepot
 def test_production_reproductible(tmp_path):
+    if not (LAKE / rec.SOURCES["ce_ecart_tva_2025"]["fichier_collecte"]).exists():
+        pytest.skip(SANS_PAGE_CE)
     pytest.importorskip("pdfplumber")
     pytest.importorskip("xlrd")
     empreintes = []
