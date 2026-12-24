@@ -371,3 +371,18 @@ def test_produire_deux_fois_donne_les_memes_octets(tmp_path):
         empreintes.append({str(f.relative_to(d)): hashlib.sha256(f.read_bytes()).hexdigest()
                            for f in sorted(d.rglob("*.json"))})
     assert empreintes[0] == empreintes[1]
+
+
+def test_contradiction_avec_les_prestations_gardees_logement_n_est_pas_ecrit(monkeypatch):
+    """CNAF révisée, prestations gardées à leur ancienne version : logement garde la sienne (code 3)."""
+    prest = {"departements": {"33": {"aides_logement": [169492, 392997875, 203.3]},
+                              "75": {"aides_logement": [10, 1000, 1.0]}}}
+    monkeypatch.setattr(logement, "_charger", lambda rel: prest)
+    doc = {"renvoi_total": {"fichier": "x", "cle": "aides_logement"},
+           "departements": {"33": {"aides": {"ensemble": [169492, 392999551, 203.3]}},
+                            "75": {"aides": {"ensemble": [10, 1008, 1.0]}}}}   # 8 euros : arrondis de la source
+    assert logement.contredit_les_prestations(doc) == ["33"]
+    assert logement.contredit_les_prestations({**doc, "renvoi_total": None}) == []
+    import tout
+    assert tout.PAR_ID["logement"].code_incomplet == logement.CODE_INCOMPLET
+    assert "prestations" in tout.PAR_ID["logement"].deps
