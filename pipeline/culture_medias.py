@@ -630,11 +630,21 @@ LIBELLES_COLONNES = {
 RELUS = Path(__file__).resolve().parent / "donnees_ref" / "presse_titres_societes.txt"
 
 
+def _lire_relus() -> set[str]:
+    """Liste relue (lignes « # » = en-tête). Fichier absent ou vide : erreur, jamais de repli."""
+    if not RELUS.exists():
+        raise RuntimeError(f"{RELUS} absent : la liste relue est versionnée dans le dépôt ; aucun repli")
+    relus = {li.strip() for li in RELUS.read_text(encoding="utf-8").splitlines()
+             if li.strip() and not li.startswith("#")}
+    if not relus:
+        raise RuntimeError(f"{RELUS} vide : aucun repli")
+    return relus
+
+
 def _filtre_noms():
     import local  # pipeline/local.py : filtre des noms de personnes (prénoms fréquents, civilités)
     liste = local.prenoms()
-    relus = {li.strip() for li in RELUS.read_text(encoding="utf-8").splitlines()
-             if li.strip() and not li.startswith("#")}
+    relus = _lire_relus()
     return lambda texte: texte if texte in relus else local.objet_publiable(texte, liste, longueur=200)
 
 

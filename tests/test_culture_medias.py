@@ -156,6 +156,17 @@ def test_liste_relue_versionnee():
         assert local.objet_publiable(e, longueur=200) is None, f"entrée inutile : {e}"
 
 
+@pytest.mark.parametrize("contenu", [None, "", "# en-tête seul\n\n"])
+def test_liste_relue_absente_ou_vide_echoue(tmp_path, monkeypatch, contenu):
+    """Comme les listes de prénoms : erreur, jamais de repli qui remasquerait les titres sans le dire."""
+    chemin = tmp_path / "presse_titres_societes.txt"
+    if contenu is not None:
+        chemin.write_text(contenu, encoding="utf-8")
+    monkeypatch.setattr(cm, "RELUS", chemin)
+    with pytest.raises(RuntimeError, match="presse_titres_societes.txt (absent|vide)"):
+        cm._filtre_noms()
+
+
 @pytest.mark.skipif(not (LAKE / "culture_medias_presse_titres").exists() or
                     not (LAKE / "culture_medias_presse_groupes").exists(),
                     reason="entrepôt data/lake/culture_medias absent")
