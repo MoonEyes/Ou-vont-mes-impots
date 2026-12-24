@@ -226,8 +226,9 @@ def lire_plf_annee(annee: int) -> dict:
     motif = {2021: "economie__projet-de-loi-de-finances-pour-2021-*/PLF_2021_credits.csv",
              2022: "economie__projet-de-loi-de-finances-pour-2022-*/PLF_2022_Credits_Destination_Nature.csv"}[annee]
     fichiers = sorted(base.glob(motif))
-    if not fichiers:
-        return {}
+    if not fichiers:   # jamais un {} : l'année publiée serait vidée et l'étape se dirait produite
+        raise SystemExit(f"source absente de data/lake : etat/{motif} (python pipeline/tout.py entrepot) ; "
+                         "dernière version publiée gardée")
     brut = fichiers[0].read_bytes()
     try:
         texte = brut.decode("utf-8-sig")

@@ -25,3 +25,10 @@ def test_un_fichier_jamais_obtenu_est_une_entree_absente_pour_duckdb():
     ligne = ('_duckdb.IOException: IO Error: No files found that match the pattern '
              '"/depot/data/lake/_restreint/beneficiaires/benef_decp/decp_11cea8e8.parquet"')
     assert tout.FIN_ENTREE_ABSENTE.search(ligne)
+
+
+def test_credits_plf_2021_et_2022_ont_une_adresse():
+    """Sans adresse, `tout.py entrepot` ne les obtient pas (« aucune URL relevée ») : pouvoirs_publics en dépend."""
+    d = json.loads(tout.ENTREES.read_text(encoding="utf-8"))
+    chemins = [c for v in d["etapes"]["pouvoirs_publics"]["sources"].values() for c in v if "/PLF_202" in c]
+    assert chemins and all(c in d["urls"] for c in chemins)
