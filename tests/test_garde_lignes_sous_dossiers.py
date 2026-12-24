@@ -1,0 +1,69 @@
+"""Contrôle par sous-dossier de la garde anti-perte : des hausses ailleurs dans l'axe ne cachent plus des fichiers
+disparus. Il s'ajoute au contrôle par axe. Fichiers fictifs, aucun réseau."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "pipeline"))
+import garde_lignes as gl  # noqa: E402
+
+B = "site/data/local/budgets/fonctions"
+AUTRE = "site/data/local/taux/01.json"
+
+
+def _juger(avant, apres, exceptions=(), permis=None):
+    return gl.controler_dossiers(avant, apres, list(exceptions), permis or {})
+
+
+def test_fichiers_disparus_vus_malgre_une_hausse_ailleurs():
+    avant = {f"{B}/1.json": 5, f"{B}/2.json": 5, "site/data/local/decisions/9/index.json": 3, AUTRE: 10}
+    apres = {f"{B}/1.json": 5, AUTRE: 100}
+    assert gl.controler(gl.par_axe(avant), gl.par_axe(apres), {}) == ([], [])   # l'axe ne voit rien
+    refus, _ = _juger(avant, apres)
+    assert [r.split(" : ")[0] for r in refus] == [B, "site/data/local/decisions/9"]
+
+
+def test_seuil_des_lignes_a_la_moitie():
+    assert _juger({f"{B}/1.json": 10}, {f"{B}/1.json": 5}) == ([], [])
+    assert _juger({f"{B}/1.json": 10}, {f"{B}/1.json": 4})[0]
+
+
+def test_fichier_remplace_par_un_autre_accepte():
+    assert _juger({f"{B}/2023.json": 10}, {f"{B}/2026.json": 9}) == ([], [])
+
+
+def test_autorisation_par_dossier_ou_par_axe_bornee_en_lignes():
+    avant, apres = {f"{B}/1.json": 5, f"{B}/2.json": 5}, {f"{B}/1.json": 5}
+    for cle in (B, "site/data/local"):
+        assert _juger(avant, apres, permis={cle: {"lignes_max": 5, "motif": "m"}})[0] == []
+        assert _juger(avant, apres, permis={cle: {"lignes_max": 4, "motif": "m"}})[0]
+
+
+def test_exception_exacte_admise_seulement_au_nombre_exact():
+    c = f"{B}/1.json"
+    e = [{"fichiers": {c: 9}}]
+    assert _juger({c: 10}, {c: 1}, e) == ([], [])
+    assert _juger({c: 10}, {c: 0}, e)[0]
+    assert _juger({c: 10}, {}, e)[0]
+
+
+def test_main_refuse_un_fichier_disparu_compense(tmp_path, monkeypatch, capsys):
+    r = tmp_path / "depot"
+    d = r / "site/data/axe"
+    (d / "sous").mkdir(parents=True)
+    (d / "sous/a.json").write_text(json.dumps([1]), encoding="utf-8")
+    (d / "gros.json").write_text(json.dumps([1]), encoding="utf-8")
+    g = ["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(r)], check=True)
+    subprocess.run([*g, "add", "."], check=True)
+    subprocess.run([*g, "commit", "-qm", "i"], check=True)
+    monkeypatch.setattr(gl, "ROOT", r)
+    monkeypatch.setattr(gl, "AUTORISATIONS", r / "absent.json")
+    (d / "sous/a.json").unlink()
+    (d / "gros.json").write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+    assert gl.main([]) == gl.CODE_PERTE
+    assert "site/data/axe/sous : 1 -> 0 fichiers" in capsys.readouterr().out

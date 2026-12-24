@@ -27,7 +27,14 @@ Pour un axe couvert par une exception valide, le contrôle se fait fichier par f
 - aucun autre fichier de l'axe ne perd une ligne ou ne disparaît, même si une hausse ailleurs compense ;
 - `jusqu_au` est inclus, jugé à la date de Paris (la plus tardive des deux dates, UTC ou Paris : la plus stricte
   pour la fin) ; une entrée incomplète, périmée ou incohérente ne vaut rien et un avertissement l'annonce.
-Un axe sans exception valide garde exactement le contrôle général ci-dessus. Bibliothèque standard seulement.
+Un axe sans exception valide garde exactement le contrôle général ci-dessus.
+
+Contrôle par sous-dossier, EN PLUS du précédent (il n'admet rien que celui-ci refuse) : des hausses ailleurs dans
+l'axe peuvent cacher des fichiers disparus. Chaque dossier (ses fichiers directs) est refusé s'il a moins de
+fichiers qu'avant, ou s'il perd plus de la moitié de ses lignes. La tolérance sur les lignes laisse passer les
+révisions ordinaires d'une source (fenêtre d'exercices qui glisse, correction), que le contrôle par axe borne déjà.
+Admis : les pertes exactes d'une exception valide, et une entrée `pertes` valide qui nomme le dossier ou son axe
+(`lignes_max` au moins égal aux lignes perdues par le dossier). Bibliothèque standard seulement.
 """
 from __future__ import annotations
 
@@ -287,6 +294,39 @@ def controler(avant: dict[str, int], apres: dict[str, int], permis: dict[str, di
     return refus, admises
 
 
+def par_dossier(fichiers: dict[str, int]) -> dict[str, tuple[int, int]]:
+    """(nombre de fichiers, nombre de lignes) par dossier, fichiers directs seulement."""
+    comptes: dict[str, tuple[int, int]] = {}
+    for c, n in fichiers.items():
+        d = c.rsplit("/", 1)[0]
+        nf, nl = comptes.get(d, (0, 0))
+        comptes[d] = (nf + 1, nl + n)
+    return comptes
+
+
+def controler_dossiers(avant: dict[str, int], apres: dict[str, int], exceptions: list[dict],
+                       permis: dict[str, dict]) -> tuple[list[str], list[str]]:
+    """(refus, pertes admises) par dossier : moins de fichiers, ou plus de la moitié des lignes perdues."""
+    apres = dict(apres)
+    for e in exceptions:   # une perte nommée et exacte ne compte pas ici ; tout autre écart reste compté
+        for c, n in e["fichiers"].items():
+            if c in avant and c in apres and avant[c] - apres[c] == n:
+                apres[c] = avant[c]
+    refus, admises = [], []
+    d_apres = par_dossier(apres)
+    for d, (nf, nl) in sorted(par_dossier(avant).items()):
+        nf2, nl2 = d_apres.get(d, (0, 0))
+        if nf2 >= nf and 2 * nl2 >= nl:
+            continue
+        texte = f"{d} : {nf} -> {nf2} fichiers, {nl} -> {nl2} lignes"
+        p = permis.get(d) or permis.get(axe(d + "/x"))
+        if p and nl - nl2 <= p["lignes_max"]:
+            admises.append(f"{texte}, admis : {p['motif']}")
+        else:
+            refus.append(texte)
+    return refus, admises
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--base", default="HEAD", help="révision de référence (défaut : HEAD, la version publiée)")
@@ -300,15 +340,25 @@ def main(argv: list[str] | None = None) -> int:
     a_avant = {k: v for k, v in par_axe(f_avant).items() if k not in axes_e}
     refus, admises = controler(a_avant, par_axe(f_apres), autorisations())
     refus, admises = refus_e + refus, admises_e + admises
+    refus_d, admises_d = controler_dossiers(f_avant, f_apres, exactes, autorisations())
+    admises += admises_d
     for l in admises:
         print(f"perte admise : {_diagnostic_public(l)}")
     for l in refus:
         print(f"::error::perte de lignes refusée : {_diagnostic_public(l)}")
         for d in detail_pertes(l.split(" : ", 1)[0], f_avant, f_apres):
             print(f"    plus forte perte : {d}")
+    for l in refus_d[:50]:
+        print(f"::error::perte dans un sous-dossier refusée : {_diagnostic_public(l)}")
+    if len(refus_d) > 50:
+        print(f"    ... et {len(refus_d) - 50} autre(s) sous-dossier(s)")
     if refus:
         print(f"{len(refus)} axe(s) perdent des lignes sans motif compté : publication refusée "
               f"(ajouter le motif et le nombre dans {AUTORISATIONS.relative_to(ROOT)} si la perte est voulue)")
+    if refus_d:
+        print(f"{len(refus_d)} sous-dossier(s) perdent des fichiers ou plus de la moitié de leurs lignes : "
+              f"publication refusée (si la perte est voulue, une entrée `pertes` peut nommer le sous-dossier)")
+    if refus or refus_d:
         return CODE_PERTE
     print("garde-fou : aucun axe publié ne perd de lignes sans motif compté")
     return 0
