@@ -328,6 +328,14 @@ def citation_presente(citation: str, textes: list[str]) -> bool:
     return any(c in serrer(t) for t in textes)
 
 
+def page_ce_lisible(chemin: Path) -> bool:
+    """La page reçue porte-t-elle encore les citations reprises ? Sinon (page de vérification, page déplacée ou
+    réécrite), pipeline/tout.py garde la page déjà collectée."""
+    textes = [texte_html(chemin)]
+    return all(citation_presente(e["citation"], textes) for e in ESTIMATIONS + CONSTATS
+               if e["document"].endswith(".html"))
+
+
 def lignes_tableau(nom: str, page: int) -> list[dict]:
     """Lignes d'une page de PDF, mots regroupés en cellules : deux mots séparés de moins de 4 points forment une
     même cellule (séparateur de milliers), au-delà une nouvelle colonne."""
