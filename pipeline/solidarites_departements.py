@@ -687,6 +687,7 @@ def lire_onglet_drees(ws) -> dict:
     if hi is None:
         raise SystemExit(f"DREES {ws.title} : en-tête « Code région » introuvable (le classeur a changé de forme)")
     cols = _annees_entete(rows[hi])
+    revisees = sorted(a for j, a in cols.items() if propre(rows[hi][j]).replace(" ", "").endswith("(r)"))
     valeurs, noms, totaux, marques = {}, {}, {}, defaultdict(int)
     for r in rows[hi + 1:]:
         tete = propre(r[0]) if r else ""
@@ -700,7 +701,7 @@ def lire_onglet_drees(ws) -> dict:
                 break
             continue
         code = propre(r[1])
-        if not re.fullmatch(r"\d{2,3}|2A|2B|6AE|6EA|69D|69M", code):
+        if not re.fullmatch(r"\d{2,3}|2A|2B|20R|6AE|6EA|69D|69M", code):
             if totaux:
                 break  # bloc suivant (par région)
             continue
@@ -716,7 +717,19 @@ def lire_onglet_drees(ws) -> dict:
     if len(valeurs) < 95:
         raise SystemExit(f"DREES {ws.title} : {len(valeurs)} collectivités lues (le classeur a changé de forme)")
     return {"titre": titre, "annees": sorted(set(cols.values())), "valeurs": valeurs, "noms": noms,
-            "totaux": totaux, "marques": dict(marques)}
+            "totaux": totaux, "marques": dict(marques), "revisees": revisees}
+
+
+def note_revisions(benef: dict) -> str | None:
+    """Phrase publiée quand un classeur de l'aide sociale à l'enfance marque des années « (r) » (révisées)."""
+    series = [s for s in benef.values() if s["classeur"] == "ase"]
+    revisees = sorted({a for s in series for a in s.get("revisees", [])})
+    if not revisees:
+        return None
+    edition = max(a for s in series for a in s["annees"])
+    return (f"Aide sociale à l'enfance : l'édition {edition} des séries longues de la DREES révise des valeurs "
+            f"publiées par l'édition précédente (années marquées « (r) » par la DREES : "
+            f"{', '.join(map(str, revisees))}) ; les valeurs révisées sont reprises.")
 
 
 def lire_rsa_drees(wb) -> dict:
@@ -951,6 +964,8 @@ def produire(sortie: Path = SORTIE_DEFAUT) -> dict:
             d["rupture"] = RUPTURES[sid]
         if s["marques"]:
             d["marques_source"] = dict(sorted(s["marques"].items()))
+        if s.get("revisees"):
+            d["annees_revisees"] = s["revisees"]
         series_doc.append(d)
         for code, v in s["valeurs"].items():
             x = coll_b.setdefault(code, {"nom": s["noms"].get(code), "departements": departements_de(code),
@@ -965,7 +980,9 @@ def produire(sortie: Path = SORTIE_DEFAUT) -> dict:
         if code in benef.get("rsa", {}).get("ancien_2016", {}):
             x["rsa_2016_ancien_systeme"] = benef["rsa"]["ancien_2016"][code]
     annees_b = sorted({a for s in series_doc for a in s["annees"]})
+    note = note_revisions(benef)
     doc_benef = {
+        **({"revisions": note} if note else {}),
         "millesime": f"Bénéficiaires {annees_b[0]} à {annees_b[-1]} (fin d'année)" if annees_b else "aucune série",
         "source": " ; ".join(SOURCES[k]["titre"] for k in ("drees_paph", "drees_ase", "drees_minima")),
         "unite": "nombre de bénéficiaires, d'aides ou d'allocataires (voir series[].definition)",
@@ -1169,7 +1186,7 @@ def produire(sortie: Path = SORTIE_DEFAUT) -> dict:
                                 "par_grandeur": dict(sorted(par_grandeur.items()))},
         "rsa_recentralise": recentralise,
         "methode": METHODE,
-        "limites": LIMITES,
+        "limites": LIMITES + ([revisions] if (revisions := note_revisions(benef)) else []),
         "regle": REGLE,
         "ordre": ORDRE,
         "sources": sources,
