@@ -1208,3 +1208,24 @@ def test_apres_un_tableau_sans_guillemet_fermant_les_instructions_sont_encore_lu
                "«", "Revenu", "Taux",
                "« 2° L’article L. 136-8 est abrogé. »"]
     assert ("CSS", "L. 136-8") in Q.citations_modifiees(alineas)
+
+
+def test_temoin_un_article_reecrit_sans_guillemets_garde_son_texte_insere_ignore():
+    """« Rédiger ainsi cet article » ne dit pas que le texte proposé est cité : ici ses instructions sont en clair et
+    seul le texte à insérer dans le code est entre guillemets, à un seul niveau et sans « Art. »."""
+    alineas = ["Rédiger ainsi cet article :",
+               "Le code de la sécurité sociale est ainsi modifié :",
+               "1° L’article L. 241-1 est ainsi rétabli :",
+               "« Le taux prévu à l’article L. 136-8 du code de la sécurité sociale est porté à la connaissance des "
+               "cotisants. »",
+               "2° L’article L. 241-2 est complété par un alinéa ainsi rédigé :",
+               "« Le présent alinéa ne modifie pas l’article L. 136-8 du même code. »"]
+    assert Q.citations_modifiees(alineas) == [("CSS", "L. 241-1"), ("CSS", "L. 241-2")]
+    assert ("CSS", "L. 136-8") not in Q.citations(alineas)
+
+
+def test_un_numero_de_section_avant_le_premier_guillemet_n_empeche_pas_la_lecture():
+    alineas = ["Rédiger ainsi cet article :", "I- « " + UNE_LIGNE]
+    alineas += ["« II. – Au II de l’article L. 136-8 du code de la sécurité sociale, le taux : « 6,2 % » est remplacé "
+                "par le taux : « 6,6 % ». »"]
+    assert Q.citations_modifiees(alineas) == [("CSS", "L. 136-8")]

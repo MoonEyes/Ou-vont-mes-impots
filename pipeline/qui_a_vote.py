@@ -302,16 +302,21 @@ REECRITURE = re.compile(r"^(?:[IVX]+\s*\.\s*[-–—]\s*)?(?:R[ée]tablir|R[ée]
 # Une instruction du projet (« Le tableau de l'article L. 423-23 est ainsi rédigé : ») met fin au texte inséré resté ouvert
 REPRISE = re.compile(r"\barticles?\s+(?:L\.\s?|LO\s|R\.\s?)?\d[^«]*\b(?:est|sont) ainsi (?:modifi|r[ée]dig|r[ée]tabli|compl[ée]t)"
                      r"[ée]e?s?\s*:$")
+CITE_D_ENTREE = re.compile(r"^(?:[IVX]+\s*\.?\s*[-–—]\s*)?«")
 ANNONCE_TEXTE = re.compile(r"(?:\bainsi (?:r[ée]dig[ée]|r[ée]tabli)e?s?|\bsuivante?s?)\s*:$")
 
 
 def _instructions(alineas: list[str]) -> list[str]:
     """Les alinéas tels qu'il faut les lire : après « Rétablir cet article » ou « Rédiger ainsi cet article », les
-    alinéas cités sont les instructions de l'article proposé, et perdent ce premier guillemet. Le texte à insérer dans
+    alinéas cités sont les instructions de l'article proposé, et perdent ce premier guillemet. Cela suppose que le premier
+    alinéa proposé soit lui-même cité : sinon les instructions sont en clair et les alinéas cités sont le texte à insérer.
+    Le texte à insérer dans
     le code garde le sien (donc reste ignoré), qu'il ait un second niveau ou non : dans ce dernier cas on le reconnaît à
     « Art. » ou à l'annonce qui le précède, et il dure jusqu'au guillemet fermant."""
-    out, ouvert, insere, annonce = [], False, False, False
+    out, ouvert, insere, annonce, premier = [], False, False, False, False
     for l in alineas:
+        if premier:  # l'article proposé n'est cité que si son premier alinéa l'est ; sinon seul le texte inséré l'est
+            premier, ouvert = False, bool(CITE_D_ENTREE.match(l))
         if ouvert and l.startswith("«"):
             t = l[1:].strip()
             if t and not t.startswith("«"):
@@ -326,7 +331,7 @@ def _instructions(alineas: list[str]) -> list[str]:
             else:
                 annonce = False  # texte à deux niveaux, déjà ignoré, ou « « » seul devant un tableau
         elif REECRITURE.match(l):
-            ouvert, insere, annonce = True, False, False
+            premier, ouvert, insere, annonce = True, False, False, False
         else:
             annonce = False  # ligne de tableau : le texte annoncé est là
             insere = insere and l.count("»") <= l.count("«")
