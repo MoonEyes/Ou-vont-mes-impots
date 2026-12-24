@@ -21,6 +21,7 @@ DATA = ROOT / "site" / "data" / "recouvrement"
 LAKE = ROOT / "data" / "lake" / "recouvrement"
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "pipeline"))
+from passage_statuts import JOURNAL, page_refusee  # noqa: E402
 from test_neutralite import fautes, textes  # noqa: E402
 import recouvrement as rec  # noqa: E402
 
@@ -484,16 +485,17 @@ def test_citation_retrouvee_malgre_les_coupures():
 # Avec l'entrepôt : relecture des sources, citations, reproductibilité
 # ------------------------------------------------------------------------------------------------------------
 
-# La Commission répond parfois 429 à cette page (non contourné). Sans elle, `produire` s'arrête avant d'écrire et
-# l'étape garde la version publiée : il n'y a rien de nouveau à vérifier contre elle.
-SANS_PAGE_CE = "page HTML de la Commission européenne non obtenue : étape recouvrement conservée"
+# La Commission répond parfois 429 à cette page (non contourné) : l'étape garde alors la version publiée. Seul ce cas,
+# noté au journal du passage, dispense de relire la page ; toute autre absence reste une erreur.
+SANS_PAGE_CE = "page HTML de la Commission européenne refusée (HTTP 429) : ses citations ne sont pas relues"
 
 
 @entrepot
 def test_citations_presentes_dans_les_documents_collectes(estimations):
     pytest.importorskip("pdfplumber")
     html = LAKE / rec.SOURCES["ce_ecart_tva_2025"]["fichier_collecte"]
-    page_ce = [rec.texte_html(html)] if html.exists() else None
+    refusee = not html.exists() and page_refusee(JOURNAL, "recouvrement", html.name)
+    page_ce = None if refusee else [rec.texte_html(html)]
     for e in rec.ESTIMATIONS + rec.CONSTATS:
         if e["document"].endswith(".html") and page_ce is None:
             continue   # page non obtenue (voir plus bas) : les citations des PDF sont relues quand même
@@ -501,7 +503,10 @@ def test_citations_presentes_dans_les_documents_collectes(estimations):
         assert rec.citation_presente(e["citation"], t), e["id"]
     v = estimations["verification_documents"]
     assert v["citations"] == v["retrouvees"] == len(rec.ESTIMATIONS) + len(rec.CONSTATS) + len(rec.SECURITE_SOCIALE)
-    if page_ce is None:
+    if refusee:
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+                f.write(f"\n**Essai sauté** : {SANS_PAGE_CE} ; les citations des PDF sont relues.\n")
         pytest.skip(SANS_PAGE_CE)
 
 
@@ -516,8 +521,6 @@ def test_sommes_urssaf_relues_dans_le_csv(urssaf):
 
 @entrepot
 def test_production_reproductible(tmp_path):
-    if not (LAKE / rec.SOURCES["ce_ecart_tva_2025"]["fichier_collecte"]).exists():
-        pytest.skip(SANS_PAGE_CE)
     pytest.importorskip("pdfplumber")
     pytest.importorskip("xlrd")
     empreintes = []

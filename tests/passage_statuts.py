@@ -17,6 +17,15 @@ def statuts_du_passage(journal: Path) -> dict[str, str]:
     return {e["etape"]: e["statut"] for e in json.loads(journal.read_text(encoding="utf-8"))["etapes"]}
 
 
+def page_refusee(journal: Path, etape: str, fichier: str) -> bool:
+    """Étape non produite à ce passage ET ce fichier refusé par sa source en 429 (noté par tout.py)."""
+    if not journal.exists():
+        return False
+    return any(e["etape"] == etape and e["statut"] != "produit"
+               and any(fichier in s["constat"] and "HTTP 429" in s["constat"] for s in e.get("sources_inaccessibles", []))
+               for e in json.loads(journal.read_text(encoding="utf-8"))["etapes"])
+
+
 def motif_saut(module: str, nom: str, statuts: dict[str, str]) -> str | None:
     etape = module.removeprefix("test_")
     statut = statuts.get(etape)
