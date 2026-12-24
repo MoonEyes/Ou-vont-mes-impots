@@ -161,3 +161,27 @@ def test_fichiers_petits_sans_personne():
                 assert lien is None or lien.startswith("http")
         texte = f.read_text(encoding="utf-8").lower()
         assert "vote_pour" not in texte and "vote_contre" not in texte
+
+
+def _fiche(comptes, recentes):
+    return {"comptes": comptes, "exclus": {}, "motifs": {}, "matieres": {}, "recentes": recentes}
+
+
+def test_exercice_tronque_a_la_source_garde_la_version_publiee():
+    publie = _fiche({"2025": {"7": 30}, "2026": {"7": 415}},
+                    {"7": [["2026-05-01", "7.5", "Subvention au club de football", None, 1],
+                           ["2026-04-01", "7.5", "Aide à Mme Durand", None, 1]]})
+    publie["exclus"] = {"2026": {"nom_possible": 4}}
+    doc = _fiche({"2025": {"7": 28}, "2026": {"7": 34}}, {"7": [["2026-09-01", "7.1", "Budget primitif", None, 0]]})
+    assert dl.conserver_exercices(doc, publie, ["autre", "jeu"], {"jeu": 0}) == ["2026"]
+    assert doc["comptes"] == {"2025": {"7": 28}, "2026": {"7": 415}}   # 2025 : petite baisse, la source fait foi
+    assert doc["exclus"] == {"2026": {"nom_possible": 4}} and doc["annees_conservees"] == ["2026"]
+    # les « récentes » gardées repassent par les filtres, et désignent le jeu par son rang d'aujourd'hui
+    assert [r[2] for r in doc["recentes"]["7"]] == ["Subvention au club de football"]
+    assert doc["recentes"]["7"][0][4] == 0
+
+
+@pytest.mark.parametrize("lues,publiees,tronque", [(34, 415, True), (0, 20, True), (5, 24, False), (208, 415, False),
+                                                   (415, 415, False), (500, 415, False)])
+def test_seuil_exercice_tronque(lues, publiees, tronque):
+    assert dl.exercice_tronque(lues, publiees) is tronque
