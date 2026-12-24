@@ -1191,3 +1191,20 @@ def test_temoin_un_bloc_ouvert_dans_un_texte_insere_ne_deborde_pas_sur_la_suite(
                "« « Le code de la sécurité sociale est ainsi modifié : » »",
                "« L’article L. 136-8 est abrogé. »"]
     assert ("CSS", "L. 136-8") not in Q.citations_modifiees(alineas)
+
+
+def test_temoin_un_texte_retabli_a_un_seul_niveau_reste_un_texte_insere():
+    alineas = [RETABLIR,
+               "« Le i du 1° du I de l’article 31 du code général des impôts est ainsi rétabli :",
+               "« i) Pour les logements loués au sens de l’article 279-0 bis A du même code, la déduction est majorée. »"]
+    assert ("CGI", "279-0 bis A") not in Q.citations_modifiees(alineas)
+    assert ("CGI", "279-0 bis A") not in Q.citations(alineas)
+
+
+def test_apres_un_tableau_sans_guillemet_fermant_les_instructions_sont_encore_lues():
+    alineas = [RETABLIR,
+               "« Le code de la sécurité sociale est ainsi modifié :",
+               "« 1° Le tableau de l’article L. 241-1 est ainsi rédigé :",
+               "«", "Revenu", "Taux",
+               "« 2° L’article L. 136-8 est abrogé. »"]
+    assert ("CSS", "L. 136-8") in Q.citations_modifiees(alineas)

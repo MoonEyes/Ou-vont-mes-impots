@@ -297,12 +297,50 @@ def _blanchir(m: re.Match) -> str:
     return " " * len(m.group(0))
 
 
+# Amendement qui rétablit ou réécrit un article : tout le texte proposé est cité, chaque alinéa commençant par « « ».
+REECRITURE = re.compile(r"^(?:[IVX]+\s*\.\s*[-–—]\s*)?(?:R[ée]tablir|R[ée]diger)(?:\s+ainsi)?\s+cet\s+article\b")
+# Une instruction du projet (« Le tableau de l'article L. 423-23 est ainsi rédigé : ») met fin au texte inséré resté ouvert
+REPRISE = re.compile(r"\barticles?\s+(?:L\.\s?|LO\s|R\.\s?)?\d[^«]*\b(?:est|sont) ainsi (?:modifi|r[ée]dig|r[ée]tabli|compl[ée]t)"
+                     r"[ée]e?s?\s*:$")
+ANNONCE_TEXTE = re.compile(r"(?:\bainsi (?:r[ée]dig[ée]|r[ée]tabli)e?s?|\bsuivante?s?)\s*:$")
+
+
+def _instructions(alineas: list[str]) -> list[str]:
+    """Les alinéas tels qu'il faut les lire : après « Rétablir cet article » ou « Rédiger ainsi cet article », les
+    alinéas cités sont les instructions de l'article proposé, et perdent ce premier guillemet. Le texte à insérer dans
+    le code garde le sien (donc reste ignoré), qu'il ait un second niveau ou non : dans ce dernier cas on le reconnaît à
+    « Art. » ou à l'annonce qui le précède, et il dure jusqu'au guillemet fermant."""
+    out, ouvert, insere, annonce = [], False, False, False
+    for l in alineas:
+        if ouvert and l.startswith("«"):
+            t = l[1:].strip()
+            if t and not t.startswith("«"):
+                insere = not REPRISE.search(t) and (insere or annonce or t.startswith("Art."))
+                ferme = t.count("»") > t.count("«")
+                if ferme and t.endswith("»"):
+                    t = t[:-1].rstrip()
+                annonce = not insere and bool(ANNONCE_TEXTE.search(t))
+                if not insere:
+                    l = t
+                insere = insere and not ferme
+            else:
+                annonce = False  # texte à deux niveaux, déjà ignoré, ou « « » seul devant un tableau
+        elif REECRITURE.match(l):
+            ouvert, insere, annonce = True, False, False
+        else:
+            annonce = False  # ligne de tableau : le texte annoncé est là
+            insere = insere and l.count("»") <= l.count("«")
+            ouvert = ouvert and not SECTION.match(l)
+        out.append(l)
+    return out
+
+
 def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int, int]]:
     """[(code, article, indice de l'alinéa, position de la citation dans l'alinéa)] dans l'ordre de lecture, une entrée
     par alinéa citant (voir `citations`)."""
     out: list[tuple[str, str, int, int]] = []
     ctx = None
-    for k, l in enumerate(alineas):
+    for k, l in enumerate(_instructions(alineas)):
         l = re.sub(r"[\u2010\u2011]", "-", l).replace("\u00a0", " ").replace("\u202f", " ")
         if SECTION.match(l):
             ctx = None
@@ -519,7 +557,8 @@ def role_citation(alinea: str, position: int) -> str:
 
 def _citations_qui_modifient(alineas: list[str]) -> list[tuple[str, str, int]]:
     """[(code, article, indice de l'alinéa)] des seules citations dont l'article est modifié (`role_citation`)."""
-    return [(c, a, k) for c, a, k, pos in _citations_par_alinea(alineas) if role_citation(alineas[k], pos) == "modifie"]
+    lus = _instructions(alineas)
+    return [(c, a, k) for c, a, k, pos in _citations_par_alinea(alineas) if role_citation(lus[k], pos) == "modifie"]
 
 
 def citations_modifiees(alineas: list[str]) -> list[tuple[str, str]]:
@@ -606,8 +645,9 @@ def en_partie_de_l_impot(impot: str, alineas: list[str]) -> str | None:
     mod, pert, ks = _modifications_de_l_impot(impot, alineas)
     if not pert or len(pert) == len(mod):
         return None
-    pris = sorted({j for k in ks for j in _bloc(alineas, k)})
-    return _montrer(" ".join(re.sub(r"\s+", " ", alineas[j]).strip() for j in pris), LONGUEUR_PASSAGE)
+    lus = _instructions(alineas)
+    pris = sorted({j for k in ks for j in _bloc(lus, k)})
+    return _montrer(" ".join(re.sub(r"\s+", " ", lus[j]).strip() for j in pris), LONGUEUR_PASSAGE)
 
 
 def impots_cites(cits: list[tuple[str, str]]) -> dict[str, list[str]]:
