@@ -23,15 +23,43 @@ def test_validateur_passe_sur_les_donnees_du_depot():
     assert " 0 non conformes" in r.stdout
 
 
-def test_tout_fichier_versionne_de_site_data_a_un_schema():
-    """Un JSON committe dans site/data sans schema = contrat a completer (les fichiers en cours, non suivis, passent)."""
-    r = subprocess.run(["git", "ls-files", "site/data"], cwd=ROOT, capture_output=True, text=True)
+def _json_suivis() -> set:
+    """JSON de site/data suivis par git (ce qui est publié)."""
+    r = subprocess.run(["git", "ls-files", "-z", "site/data"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0:
         pytest.skip("pas de depot git")
-    suivis = {ROOT / f for f in r.stdout.split() if f.endswith(".json")}
+    return {ROOT / f for f in r.stdout.split("\0") if f.endswith(".json")}
+
+
+def _absents(suivis: set) -> list[str]:
+    return sorted(str(p.relative_to(ROOT)) for p in suivis if not p.is_file())
+
+
+def _sans_schema(suivis: set) -> list[str]:
     couverts = {Path(p) for _, motif, _ in vc.FICHIERS for p in glob.glob(str(SITE / motif))}
-    orphelins = sorted(str(p.relative_to(ROOT)) for p in suivis - couverts)
+    return sorted(str(p.relative_to(ROOT)) for p in suivis - couverts if p.is_file())
+
+
+def test_aucun_fichier_versionne_de_site_data_n_a_disparu():
+    """Un JSON suivi par git mais absent du disque : le passage ne l'a pas reproduit, perte de données possible."""
+    absents = _absents(_json_suivis())
+    assert not absents, (f"{len(absents)} fichiers publiés absents du disque (non reproduits par le passage, "
+                         f"perte possible) : {absents[:10]}")
+
+
+def test_tout_fichier_versionne_de_site_data_a_un_schema():
+    """Un JSON committe dans site/data sans schema = contrat a completer (les fichiers en cours, non suivis, passent)."""
+    orphelins = _sans_schema(_json_suivis())
     assert not orphelins, f"sans schema : {orphelins[:10]}"
+
+
+def test_fichier_absent_et_fichier_sans_schema_sont_deux_cas_distincts():
+    disparu = SITE / "local" / "budgets" / "fonctions" / "000000000.json"
+    hors_contrat = ROOT / "tests" / "conftest.py"   # présent sur le disque, couvert par aucun schéma
+    present = SITE / "meta.json"
+    suivis = {disparu, hors_contrat, present}
+    assert _absents(suivis) == ["site/data/local/budgets/fonctions/000000000.json"]
+    assert _sans_schema(suivis) == ["tests/conftest.py"]
 
 
 def _erreurs(schema, doc):
