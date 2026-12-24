@@ -1,5 +1,6 @@
 """Accueil du jeune enfant (pipeline/petite_enfance.py) : cohérence des fichiers publiés, sans réseau."""
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -72,13 +73,28 @@ def test_action_sociale_somme_des_caisses_egale_au_national():
         assert 0 < v < nat[an]
 
 
+def _annees_versionnees() -> dict:
+    """Années des séries de places dans le dernier commit ; vide hors dépôt git."""
+    r = subprocess.run(["git", "show", "HEAD:site/data/petite_enfance/nationales.json"], cwd=ROOT,
+                       capture_output=True, text=True, encoding="utf-8")
+    if r.returncode:
+        return {}
+    return {s["id"]: s["annees"] for s in json.loads(r.stdout)["places_cnaf"]["series"]}
+
+
 def test_series_cnaf_distinctes_et_ecart_2022_publie():
     ids = [s["id"] for s in NAT["places_cnaf"]["series"]]
     assert ids == ["depuis_2022", "historique_2017_2022"]
-    d22 = DEPS["2022"]["departements"]["01"]["places_cnaf"]
-    assert [p["serie"] for p in d22] == ["depuis_2022", "historique_2017_2022"]
-    assert len(DEPS["2019"]["departements"]["01"]["places_cnaf"]) == 1
-    assert DEPS["2024"]["departements"]["01"]["places_cnaf"] == []
+    annees = {s["id"]: s["annees"] for s in NAT["places_cnaf"]["series"]}
+    assert annees["historique_2017_2022"] == list(range(2017, 2023))   # série close par la CNAF
+    nouvelle = annees["depuis_2022"]   # s'allonge quand la CNAF publie une année, sans trou
+    assert nouvelle == list(range(2022, nouvelle[-1] + 1)) and nouvelle[-1] >= 2023
+    # une année déjà publiée (version versionnée, HEAD) ne disparaît pas
+    assert set(_annees_versionnees().get("depuis_2022", [])) <= set(nouvelle)
+    # par département : exactement les séries qui publient l'année, jamais raccordées (2022 figure dans les deux)
+    for an in INDEX["annees"]:
+        p = DEPS[str(an)]["departements"]["01"]["places_cnaf"]
+        assert [x["serie"] for x in p] == [i for i in ids if an in annees[i]], an
     paires = {(e["sujet"], e["annee"], e["source"], e["autre_source"]) for e in INDEX["ecarts"]}
     assert ("ensemble des places offertes", 2022, "cnaf_places", "cnaf_places_historique") in paires
     assert ("places en crèche", 2023, "cnaf_places", "drees_offre_accueil") in paires

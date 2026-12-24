@@ -158,12 +158,33 @@ jobs:
         id: tests
         run: |
           set -euo pipefail
+          echo "controle=frictionless" >> "$GITHUB_OUTPUT"
           frictionless validate datapackage.json
+          echo "controle=contrat" >> "$GITHUB_OUTPUT"
           python docs/valider_contrat.py --quiet --strict
           # garde-fou : aucun axe publie ne perd de lignes sans motif compte (pipeline/pertes_autorisees.json)
+          echo "controle=garde_lignes" >> "$GITHUB_OUTPUT"
           python pipeline/garde_lignes.py
-          pytest -q
+          echo "controle=pytest" >> "$GITHUB_OUTPUT"
+          pytest -q --junitxml="$RUNNER_TEMP/essais.xml"
           echo "resultat=ok" >> "$GITHUB_OUTPUT"
+
+      # Diagnostic d'un refus : joindre 3 jours le nom du controle, des essais rouges et des fichiers touches, sans
+      # aucune donnee. Depot public et donnees non validees : elles ne sortent pas du runner (aucun controle ne peut
+      # garantir qu'elles sont sans donnee personnelle). Le job publier ne telecharge que l'artifact "donnees".
+      - name: Resumer le refus (noms seulement)
+        id: refus
+        if: failure() && steps.tests.outcome == 'failure'
+        env:
+          CONTROLE: ${{ steps.tests.outputs.controle }}
+        run: python .github/scripts/resume_refus.py "$CONTROLE" "$RUNNER_TEMP/essais.xml" "$RUNNER_TEMP/refus.txt"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && steps.refus.outcome == 'success'
+        with:
+          name: refus-noms-seulement
+          path: ${{ runner.temp }}/refus.txt
+          retention-days: 3
 
       - name: Correctif de donnees (si une donnee a change hors genere_le)
         id: correctif
