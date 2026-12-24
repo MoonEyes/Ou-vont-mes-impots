@@ -4,7 +4,7 @@ Sources (Insee, base Siasp, Licence Ouverte 2.0), déjà déclarées dans collec
   etat_insee_salaires_fonction_publique   DS_DERA_PUBLIC_SERIES_LONGUES : salaire net mensuel moyen en équivalent
                                           temps plein (EQTP), en euros constants, depuis 1995, par versant, statut et
                                           catégorie, sexe, âge, centiles ; évolutions et indice publiés par l'Insee
-  insee_ds_dera_public_annuel             DS_DERA_PUBLIC_ANNUEL_2023 : salaire net mensuel moyen en EQTP (euros
+  insee_ds_dera_public_annuel             DS_DERA_PUBLIC_ANNUEL_2024 : salaire net mensuel moyen en EQTP (euros
                                           courants) et effectifs en EQTP, par versant, statut, métier (PCS-ESE),
                                           sexe, âge et temps de travail
 Ce module reprend les agrégats tels que l'Insee les publie : aucun salaire individuel, aucun calcul par personne,
@@ -49,10 +49,11 @@ JEUX = {
     "annuel": {
         "id": "insee_ds_dera_public_annuel",
         "zip": LAKE / "insee_ds_dera_public_annuel.zip",
-        "url": "https://api.insee.fr/melodi/file/DS_DERA_PUBLIC_ANNUEL/DS_DERA_PUBLIC_ANNUEL_2023_CSV_FR",
+        "url": "https://api.insee.fr/melodi/file/DS_DERA_PUBLIC_ANNUEL/DS_DERA_PUBLIC_ANNUEL_2024_CSV_FR",
         "page": "https://catalogue-donnees.insee.fr/fr/catalogue/recherche/DS_DERA_PUBLIC_ANNUEL",
         "titre": "Insee, « Salaires dans la fonction publique par catégorie socioprofessionnelle détaillée » "
-                 "(DS_DERA_PUBLIC_ANNUEL, 2023, Siasp)",
+                 "(DS_DERA_PUBLIC_ANNUEL, 2024, Siasp)",
+        "fichier": "DS_DERA_PUBLIC_ANNUEL_2024_data.csv",   # édition attendue dans le zip
         "dimensions": ["DERA_MEASURE", "PUBLIC_LEGAL_FORM", "CIVILSERVANT_STATUS", "PCS_ESE", "SEX", "AGE", "WKTIME",
                        "UNIT_MEASURE"],
     },
@@ -61,7 +62,7 @@ CONSTANTES = {"FREQ": "A", "GEO": "F", "GEO_OBJECT": "FRANCE"}   # une seule mod
 
 RECHERCHE_PUBLIQUE = [
     {"trouvaille": "Insee Melodi, DS_DERA_PUBLIC_SERIES_LONGUES et DS_DERA_PUBLIC_ANNUEL (fichiers CSV)",
-     "verdict": "réutilisable tel quel", "licence": LICENCE, "date": "fichiers du 04/12/2025 (données 2023)"},
+     "verdict": "réutilisable tel quel", "licence": LICENCE, "date": "séries longues et détail annuel : données 2024 (détail publié le 25/11/2026)"},
     {"trouvaille": "Insee Première n° 2100 à 2102 (salaires 2024 par versant, déjà repris par "
                    "pipeline/fonction_publique.py dans fonction_publique/remunerations.json)",
      "verdict": "réutilisable tel quel", "licence": LICENCE,
@@ -112,6 +113,10 @@ def dump(path: Path, obj) -> int:
 
 def table(cle: str) -> tuple[dict, dict]:
     j = JEUX[cle]
+    if j.get("fichier") and j["zip"].exists():
+        with zipfile.ZipFile(j["zip"]) as z:
+            if j["fichier"] not in z.namelist():   # cache d'une édition précédente : jamais sous le nouveau titre
+                raise SystemExit(f"source absente de l'entrepôt : {j['id']} ({j['fichier']} non obtenu)")
     lignes, libelles, variables = lire_zip(j["zip"])
     dims = j["dimensions"]
     obs, absents, annees = [], 0, set()
@@ -197,8 +202,9 @@ def produire(sortie: Path = SORTIE_DEFAUT) -> dict:
 
 
 def collecter() -> int:
-    return subprocess.call([sys.executable, str(ROOT / "collecte" / "collecte.py"),
+    code = subprocess.call([sys.executable, str(ROOT / "collecte" / "collecte.py"),
                             *[j["id"] for j in JEUX.values()]])
+    return 0 if code == 1 else code   # 1 : aucune source n'a répondu, la production décide
 
 
 def main(argv=None) -> None:

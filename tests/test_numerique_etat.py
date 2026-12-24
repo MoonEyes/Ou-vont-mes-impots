@@ -536,3 +536,42 @@ def test_rattachement_ministere_et_programme(projets):
 def test_sommes_par_edition_signalees(editions):
     assert editions["calculs"]["calcule_par_le_site"] is True
     assert lire("panorama/ministeres.json")["calculs"]["calcule_par_le_site"] is True
+
+
+# --- Collecte par la mise à jour officielle ----------------------------------------------------------------------------
+
+JEU_PANORAMA = "6b17c9c79ade1b78dac2bfb8"   # l'ancien jeu 582e1e2888ee386b7ac65bb4 répond 404 depuis décembre 2026
+
+
+def test_jeu_panorama_actuel_dans_le_module_et_au_catalogue():
+    cat = json.loads((ROOT / "collecte" / "catalogue.json").read_text(encoding="utf-8"))["sources"]
+    assert ne.SOURCES["panorama"]["jeu"] == JEU_PANORAMA
+    assert next(s for s in cat if s["id"] == "numerique_panorama_projets")["dataset"] == JEU_PANORAMA
+
+
+def test_le_passage_officiel_collecte_les_cinq_sources(monkeypatch):
+    import tout
+    assert tout.PAR_ID["numerique_etat"].collecter == (("pipeline/numerique_etat.py", "collecter"),)
+    appels = []
+    monkeypatch.setattr(ne.subprocess, "call", lambda cmd, **k: appels.append(cmd) or 1)   # 1 : rien n'a répondu
+    assert ne.main(["collecter"]) == 0   # la production décide ; pas d'étape en échec
+    assert set(appels[0][2:]) == {s["id"] for s in ne.SOURCES.values()}
+
+
+@pytest.mark.parametrize("entree", [
+    {"statut": "partiel", "fichiers": [{"chemin": "a.xlsx"}], "erreurs_fichiers": [{"url": "u", "erreur": "HTTP 503"}]},
+    {"statut": "delai_depasse", "fichiers": [{"chemin": "a.xlsx"}]},
+    {"statut": "erreur", "fichiers": []},
+])
+def test_collecte_incomplete_garde_la_version_publiee(entree, tmp_path, monkeypatch):
+    """Des éditions manquantes ne sont pas publiées comme une série complète : l'étape reste « conservée »."""
+    import tout
+    (tmp_path / "a.xlsx").write_bytes(b"x")
+    man = tmp_path / "manifest.json"
+    man.write_text(json.dumps({s["id"]: entree for s in ne.SOURCES.values()}), encoding="utf-8")
+    monkeypatch.setattr(ne, "ROOT", tmp_path)
+    monkeypatch.setattr(ne, "LAKE", tmp_path)
+    monkeypatch.setattr(ne, "MANIFESTE", man)
+    with pytest.raises(SystemExit) as refus:
+        ne.produire(tmp_path / "sortie")
+    assert tout.FIN_ENTREE_ABSENTE.search(str(refus.value))

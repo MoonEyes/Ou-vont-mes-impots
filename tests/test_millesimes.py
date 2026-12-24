@@ -159,3 +159,41 @@ def test_reproductible(tmp_path):
             assert a == b, p
         else:
             assert p.read_bytes() == publie.read_bytes(), p
+
+
+def test_entrepot_obtient_les_fichiers_lus(tmp_path, monkeypatch):
+    """`tout.py entrepot` ne télécharge que les fichiers déclarés avec une adresse dans entrees_lac.json : les quatre
+    annexes lues par millesimes doivent l'être (réponses inventées, aucun réseau)."""
+    import argparse
+
+    import requests
+    sys.path.insert(0, str(ROOT / "pipeline"))
+    import tout
+    corps = b"Mission;Programme;Depenses_constatees\nM;P - 101;1\n"
+    demandes = []
+
+    class Reponse:
+        status_code, headers = 200, {"Content-Length": str(len(corps))}
+
+        def __init__(self, url, **_):
+            demandes.append(url)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, _n):
+            yield corps
+
+    monkeypatch.setattr(requests, "get", Reponse)
+    monkeypatch.setattr(tout, "ROOT", tmp_path)
+    monkeypatch.setattr(tout, "LAKE", tmp_path / "data" / "lake")
+    tout.entrepot(argparse.Namespace(etapes="millesimes", rafraichir=False, budget=60, plafond_go=1))
+    attendus = [f"data/lake/etat/etat_plrg_{a}/Annexe{n}-Etat_CP-{a}.csv" for a in (2024, 2025) for n in (1, 2)]
+    assert [c for c in attendus if not (tmp_path / c).exists()] == []
+    assert len(demandes) == 4 and all("/attachments/annexe" in u for u in demandes)

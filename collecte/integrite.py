@@ -138,6 +138,8 @@ def _csv(f, taille):
     entete, derniere = lignes[0], texte_queue.splitlines()[-1]
     sep = max([";", ",", "\t", "|"], key=entete.count)
     n_entete = len(next(csv.reader([entete], delimiter=sep)))
+    if entete.startswith("finess;") and len(lignes) > 2:  # FINESS : la 1re ligne est un titre, pas un en-tete
+        n_entete = len(next(csv.reader([lignes[1]], delimiter=sep)))
     if derniere.count('"') % 2:
         raise IntegriteInvalide("CSV : derniere ligne coupee au milieu d'un champ entre guillemets")
     n_derniere = len(next(csv.reader([derniere], delimiter=sep)))

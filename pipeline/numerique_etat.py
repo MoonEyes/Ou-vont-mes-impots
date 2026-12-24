@@ -24,8 +24,7 @@ liens supprimées à la lecture (certaines contiennent des courriels ou des tél
 local.objet_publiable. Un montant absent à la source est null, jamais 0.
 
 Commandes :
-    python collecte/collecte.py numerique_panorama_projets numerique_france_relance_mtfp numerique_ftap_guichets \
-        numerique_fast numerique_ditp_guichets          (réseau ; sources déclarées dans collecte/catalogue.json)
+    python pipeline/numerique_etat.py collecter         (réseau : collecte/collecte.py sur les cinq identifiants)
     python pipeline/numerique_etat.py produire [--sortie DOSSIER]   (sans réseau)
 
 Sorties (site/data/numerique_etat/, contrat docs/contrat_interface.md, schémas docs/schemas/numerique_etat_*.json) :
@@ -44,6 +43,7 @@ import datetime as dt
 import json
 import re
 import shutil
+import subprocess
 import sys
 import unicodedata
 import warnings
@@ -62,7 +62,7 @@ SORTIE = SITE / "numerique_etat"
 DATAGOUV = "https://www.data.gouv.fr/fr/datasets/"
 
 SOURCES = {
-    "panorama": {"id": "numerique_panorama_projets", "jeu": "582e1e2888ee386b7ac65bb4",
+    "panorama": {"id": "numerique_panorama_projets", "jeu": "6b17c9c79ade1b78dac2bfb8",
                  "titre": "Panorama des grands projets numériques de l’État",
                  "producteur": "Direction interministérielle du numérique (DINUM)"},
     "france_relance": {"id": "numerique_france_relance_mtfp", "jeu": "604b41376268c26e7f983c50",
@@ -224,6 +224,17 @@ def fichiers_source(sid: str) -> list[dict]:
     if not out:  # entrepôt sans manifeste : fichiers présents, URL inconnue
         out = [{"chemin": p, "url": None, "ressource_modifiee_le": None} for p in sorted((LAKE / sid).glob("*"))]
     return sorted(out, key=lambda x: x["chemin"].name)
+
+
+def incomplete(sid: str) -> bool:
+    """La dernière collecte n'a pas tout obtenu et aucune version précédente complète ne la remplace."""
+    e = manifeste().get(sid) or {}
+    anciens = sum(bool(f.get("donnees_anterieures")) for f in e.get("fichiers", []))
+    if e.get("statut") in (None, "ok"):
+        return False
+    if e.get("statut") == "partiel":
+        return len(e.get("erreurs_fichiers", [])) > anciens
+    return not e.get("fichiers") or anciens < len(e["fichiers"])
 
 
 def nombre(v) -> tuple[float | None, str | None]:
@@ -1027,7 +1038,7 @@ def construire_fast(prenoms: set, arbre: dict, collecte_le: str) -> dict:
 
 def produire(sortie: Path) -> None:
     for s in SOURCES.values():
-        if not fichiers_source(s["id"]):
+        if not fichiers_source(s["id"]) or incomplete(s["id"]):
             raise SystemExit(f"source absente de l'entrepôt : {s['id']} (python collecte/collecte.py {s['id']})")
     prenoms = local.prenoms()
     arbre = programmes_arbre()
@@ -1145,11 +1156,19 @@ def produire(sortie: Path) -> None:
           f"rapprochés ; France Relance {fr['total']} ; FTAP {ftap['total']} ; FAST {fast['total']}")
 
 
-def main() -> int:
+def collecter() -> int:
+    ids = [s["id"] for s in SOURCES.values()]
+    code = subprocess.call([sys.executable, str(ROOT / "collecte" / "collecte.py"), *ids])
+    return 0 if code == 1 else code   # 1 : aucune source n'a répondu, la production décide
+
+
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("commande", choices=["produire"])
+    ap.add_argument("commande", choices=["collecter", "produire"])
     ap.add_argument("--sortie", type=Path, default=SORTIE)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
+    if a.commande == "collecter":
+        return collecter()
     produire(a.sortie)
     return 0
 
