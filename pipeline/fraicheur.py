@@ -901,8 +901,30 @@ def mise_a_jour_hebdomadaire(E: Entrees) -> dict:
 
 # --- Construction -----------------------------------------------------------------------------------------------------
 
+ANTERIEURE = " (relevée à une collecte précédente)"
+
+
+def reprendre_dates(c: dict, pub: dict | None, ancien: dict | None) -> tuple[dict, dict | None]:
+    """Quand l'entrepôt ne date plus une source (absente du manifeste, collecte en erreur, manifeste sans la date de la
+    source), la date déjà publiée reste : elle n'est pas effacée. Une erreur de ce passage reste dite."""
+    if not ancien:
+        return c, pub
+    if not c["derniere_collecte"] and not c["version_plus_recente"] and ancien.get("derniere_collecte"):
+        c = dict(c, derniere_collecte=ancien["derniere_collecte"],
+                 derniere_verification=c["derniere_verification"] or ancien.get("derniere_verification"),
+                 origine=c["origine"] or ancien.get("collecte_origine"))
+        if c["statut_collecte"] in ("erreur", "delai_depasse"):
+            c.update(partiel=True, constat=f"dernière tentative en erreur : {c['constat']}")
+        c["statut_collecte"] = c["statut_collecte"] or ancien.get("statut_collecte")
+    if not pub and ancien.get("publication_source"):
+        p = ancien["publication_source"]
+        pub = {"date": p["date"], "nature": p["nature"].removesuffix(ANTERIEURE) + ANTERIEURE}
+    return c, pub
+
+
 def construire(E: Entrees) -> dict:
     sources = inventaire(E)
+    anciens = {x["id"]: x for x in (_lire_json(E.site / "fraicheur" / "index.json", {}) or {}).get("sources") or []}
     par_source = etapes_des_sources(E, sources)
     pages = details_des_pages(E, {s["id"] for s in sources})
     etats = etats_des_etapes(E)
@@ -931,8 +953,7 @@ def construire(E: Entrees) -> dict:
     sortie = []
     for s in sources:
         eids = par_source.get(s["id"], [])
-        c = collecte(E, s, pages)
-        pub = publication(E, s)
+        c, pub = reprendre_dates(collecte(E, s, pages), publication(E, s), anciens.get(s["id"]))
         prochaine = None
         famille = edition = None
         if s.get("_famille"):

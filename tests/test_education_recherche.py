@@ -549,3 +549,16 @@ def test_reproduction_identique_si_entrepot_present(tmp_path):
     er.produire(tmp_path)
     for nom in FICHIERS:
         assert filecmp.cmp(tmp_path / nom, DATA / nom, shallow=False), nom
+
+
+def test_etablissement_renomme_garde_son_siren_publie(tmp_path):
+    publie = tmp_path / "etudiants.json"
+    publie.write_text('{"etablissements": [["id1", ["0753496T"], "197534969", "7383", "Observatoire"], '
+                      '["id2", ["1"], null, null, "Autre"]]}', encoding="utf-8")
+    publies = er.rattachements_publies(publie)
+    assert set(publies) == {"id1"}
+    e = {"id": "id1", "uai": ["0753496T"], "nom": "Observatoire de Paris - PSL"}
+    assert er.rattacher_etablissement(e, {}, publies)["siren"] == "197534969"
+    assert er.rattacher_etablissement({**e, "uai": ["autre"]}, {}, publies) == {}   # UAI différent : rien de repris
+    trouve = {"Observatoire de Paris - PSL": {"siren": "938501681"}}
+    assert er.rattacher_etablissement(e, trouve, publies)["siren"] == "938501681"
