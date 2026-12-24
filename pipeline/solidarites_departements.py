@@ -122,12 +122,12 @@ SOURCES = {
     },
     "drees_ase": {
         "id_catalogue": "solidarites_drees_ase", "fichier": "solidarites_departements/solidarites_drees_ase.xlsx",
-        "titre": "DREES, « Les bénéficiaires de l'aide sociale à l'enfance », séries longues 1996-2024 (enquête "
+        "titre": "DREES, « Les bénéficiaires de l'aide sociale à l'enfance », séries longues 1996-2025 (enquête "
                  "Aide sociale), tableaux 1 à 10 par département",
         "url": f"{DREES_API}/{DATASET_ASE}/attachments/"
-               "les_beneficiaires_de_l_aide_sociale_a_l_enfance_series_longues_1996_2024_xlsx",
+               "les_beneficiaires_de_laide_sociale_a_lenfance_series_longues_1996_2025xlsx",
         "page": f"{DREES_PAGE}/{DATASET_ASE}/",
-        "producteur": "DREES", "licence": "Licence Ouverte 2.0", "millesime": "2002 à 2024 (au 31 décembre)",
+        "producteur": "DREES", "licence": "Licence Ouverte 2.0", "millesime": "2002 à 2025 (au 31 décembre)",
         "verdict": "à adapter (classeur xlsx, colonnes repérées par leur en-tête ; code 20 lu comme 20R)",
     },
     "drees_minima": {
@@ -135,9 +135,9 @@ SOURCES = {
         "fichier": "solidarites_departements/solidarites_drees_minima_dep.xlsx",
         "titre": "DREES, « Minima sociaux : données départementales par dispositif », tableau 11 : allocataires du "
                  "RSA par département au 31 décembre (CNAF et MSA)",
-        "url": f"{DREES_API}/{DATASET_MINIMA}/attachments/minima_sociaux_donnees_departementales_par_dispositif_xlsx",
+        "url": f"{DREES_API}/{DATASET_MINIMA}/attachments/minima_sociaux_donnees_departementales_par_dispositifxlsx",
         "page": f"{DREES_PAGE}/{DATASET_MINIMA}/",
-        "producteur": "DREES (données CNAF et MSA)", "licence": "Licence Ouverte 2.0", "millesime": "2009 à 2024",
+        "producteur": "DREES (données CNAF et MSA)", "licence": "Licence Ouverte 2.0", "millesime": "2009 à 2025",
         "verdict": "à adapter (classeur xlsx ; 2016 publié deux fois, la série reprend la valeur du nouveau "
                    "système de production de la CNAF)",
     },
@@ -658,11 +658,11 @@ def lire_formules() -> dict:
 # --- Lecture : bénéficiaires --------------------------------------------------------------------------------------------
 
 def _annees_entete(entete) -> dict[int, int]:
-    """index de colonne -> année (cellules « 2002 », 2002, « 2010 (2) »)."""
+    """index de colonne -> année (cellules « 2002 », 2002, « 2010 (2) », « 2024 (r) » : valeur révisée)."""
     out = {}
     for i, c in enumerate(entete):
         s = propre(c)
-        m = re.fullmatch(r"((?:19|20)\d{2})(?:\s*\(\d+\))?", s)
+        m = re.fullmatch(r"((?:19|20)\d{2})(?:\s*\((?:\d+|r)\))?", s)
         if m:
             out[i] = int(m.group(1))
     return out
@@ -1105,6 +1105,11 @@ def produire(sortie: Path = SORTIE_DEFAUT) -> dict:
         x = {kk: vv for kk, vv in sorted(s.items()) if kk != "fichier"}
         if s.get("fichier"):
             x["entrepot"] = "data/lake/" + s["fichier"]
+        if k.startswith("drees_"):   # séries longues : années lues dans le classeur, la valeur écrite n'est qu'un repli
+            ans = sorted({a for d in series_doc if d["source"] == k for a in d["annees"]})
+            suite = {"drees_paph": " (fin d'année)", "drees_ase": " (au 31 décembre)"}.get(k, "")
+            if ans:
+                x["millesime"] = f"{ans[0]} à {ans[-1]}{suite}"
         sid = s.get("id_catalogue")
         if sid:
             x["collecte_le"] = (manifeste.get(sid, {}).get("collecte_le") or "")[:10] or None

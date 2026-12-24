@@ -12,7 +12,7 @@ Entrées : entrepôt brut data/lake/sante/ et data/lake/secu/ (non versionné), 
 collecte/catalogue.json :
     sante_finess_structures          FINESS - Structures (Agence du numérique en santé), json.gz, flux en vigueur
     sante_finess_ej_gel, _et_gel     FINESS, extractions gelées au 04/05/2026 (libellés de nomenclature, écart)
-    sante_open_ccam_etablissements   ATIH, Open CCAM par établissement (un csv par année) et documentation
+    sante_open_ccam_etablissements   ATIH, Open CCAM par établissement (un zip ou un csv par année) et documentation
     sante_cnsa_prix_ehpad            CNSA, prix hébergement et tarifs dépendance des EHPAD, données brutes annuelles
     sante_hospi_diag                 ANAP, Hospi Diag 2011-2015 (xlsx)
     sirene_categories_juridiques.json   catégories juridiques Sirene déjà vérifiées (écrit par `collecter`, sans nom)
@@ -46,14 +46,17 @@ Règles :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import gzip
+import io
 import json
 import re
 import statistics
 import subprocess
 import sys
 import unicodedata
+import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -424,16 +427,38 @@ def lire_finess() -> dict:
     return {"pm": pm, "ege": ege, "date": date_generation(chemin), "fichier": chemin.name}
 
 
+# Première année publiée. Les zip de l'ATIH remontent à 2015 : les ajouter est un changement de périmètre, à décider.
+CCAM_DEPUIS = 2021
+
+
+@contextlib.contextmanager
+def ouvrir_ccam(p: Path, an: int):
+    """Texte du csv par établissement de l'année : le fichier lui-même, ou le membre « Open_ccam_AA.csv » du zip (qui
+    contient aussi les agrégats nationaux et régionaux, non lus)."""
+    if p.suffix.lower() != ".zip":
+        with p.open(encoding="utf-8", errors="replace", newline="") as f:
+            yield f
+        return
+    with zipfile.ZipFile(p) as z:
+        membres = [n for n in z.namelist() if re.search(rf"open_ccam_{an % 100:02d}_?\.csv$", n, re.I)]
+        if len(membres) != 1:
+            raise SystemExit(f"{p.name} : csv par établissement introuvable (le zip a changé de forme)")
+        with z.open(membres[0]) as brut:
+            yield io.TextIOWrapper(brut, encoding="utf-8", errors="replace", newline="")
+
+
 def lire_ccam() -> dict:
     """Par année : {finess géographique: [actes publiés, codes d'actes publiés, département de la source]}."""
     annees = {}
-    for p in sorted((BRUT / "sante_open_ccam_etablissements").glob("*.csv")):
-        m = re.search(r"(\d{2})\.csv$", p.name)
-        if not m:
-            continue
-        an = 2000 + int(m.group(1))
+    fichiers = {}   # année -> fichier ; l'ATIH a remplacé les csv par des zip : le zip l'emporte sur un csv en cache
+    for motif in ("*.csv", "*.zip"):
+        for p in sorted((BRUT / "sante_open_ccam_etablissements").glob(motif)):
+            m = re.search(r"(\d{2})\.(?:csv|zip)$", p.name, re.I)
+            if m and 2000 + int(m.group(1)) >= CCAM_DEPUIS:
+                fichiers[2000 + int(m.group(1))] = p
+    for an, p in sorted(fichiers.items()):
         par = {}
-        with p.open(encoding="utf-8", errors="replace", newline="") as f:
+        with ouvrir_ccam(p, an) as f:
             rd = csv.DictReader(f, delimiter=";")
             for r in rd:
                 r = {k.lower(): v for k, v in r.items() if k}

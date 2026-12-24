@@ -267,6 +267,8 @@ ENTREE_ABSENTE = re.compile(r"FileNotFoundError|No such file or directory|source
 # Messages jugés sur la SEULE dernière ligne (celle qui arrête la commande) : un avertissement plus haut ne doit pas
 # masquer une erreur de code.
 FIN_ENTREE_ABSENTE = re.compile(r"^FileNotFoundError.*data/lake/"
+                                # duckdb ne lève pas FileNotFoundError (DECP jamais obtenu : beneficiaires resoudre)
+                                r"|^(?:\w+\.)*IOException: IO Error: No files found that match the pattern .*data/lake/"
                                 r"|^sources? absentes? de (?:l['’]entrep[oô]t|\S*data/lake)", re.I)
 FIN_SOURCE_EN_PANNE = re.compile(r"^RuntimeError: .*indisponible \(non contourné\)")
 
@@ -717,6 +719,19 @@ def entrepot(a: argparse.Namespace) -> int:
     return 0
 
 
+# Adresse d'un fichier de data.gouv.fr : datée, elle répond 404 dès que le producteur republie la ressource ; son
+# permalien (…/api/1/datasets/r/<identifiant de la ressource>) suit la ressource.
+ADRESSE_DATEE = "https://static.data.gouv.fr/"
+PERMALIEN = "https://www.data.gouv.fr/api/1/datasets/r/"
+
+
+def url_stable(relevee: str | None, connue: str | None) -> str | None:
+    """URL à inscrire dans entrees_lac.json : un permalien déjà connu n'est jamais remplacé par une adresse datée."""
+    if relevee and relevee.startswith(ADRESSE_DATEE) and connue and connue.startswith(PERMALIEN):
+        return connue
+    return relevee
+
+
 def inventorier(a: argparse.Namespace) -> int:
     """Relève, sous strace, les fichiers de data/lake ouverts par la production de chaque étape (sans réseau), puis
     les rattache aux sources du manifeste. Les caches de modules (data/lake/_cache) sont listés par dossier."""
@@ -729,8 +744,10 @@ def inventorier(a: argparse.Namespace) -> int:
     manifeste = json.loads((LAKE / "manifest.json").read_text(encoding="utf-8"))
     par_chemin = {f["chemin"]: sid for sid, ent in manifeste.items() if isinstance(ent, dict)
                   for f in ent.get("fichiers", []) if f.get("chemin")}
-    urls_manifeste = {f["chemin"]: f.get("url") for ent in manifeste.values() if isinstance(ent, dict)
+    urls_manifeste = {f["chemin"]: f.get("permalien") or f.get("url")
+                      for ent in manifeste.values() if isinstance(ent, dict)
                       for f in ent.get("fichiers", []) if f.get("chemin")}
+    urls_connues = json.loads(ENTREES.read_text(encoding="utf-8")).get("urls", {}) if ENTREES.exists() else {}
     motif = re.compile(r'"(' + re.escape(str(LAKE)) + r'/[^"]+)"')
     sortie = {"note": "Fichiers de data/lake lus par la production de chaque étape (python pipeline/tout.py "
                       "inventorier, sous strace). `sources` : identifiants du catalogue (collecte/collecte.py) et "
@@ -764,7 +781,7 @@ def inventorier(a: argparse.Namespace) -> int:
                                   "octets_sources": octets}
         for v in sources.values():
             for c in v:
-                sortie.setdefault("urls", {})[c] = urls_manifeste.get(c)
+                sortie.setdefault("urls", {})[c] = url_stable(urls_manifeste.get(c), urls_connues.get(c))
     sortie["etapes"] = {e.id: sortie["etapes"][e.id] for e in ordre() if e.id in sortie["etapes"]}
     sortie["urls"] = {**json.loads(ENTREES.read_text(encoding="utf-8")).get("urls", {}), **sortie.get("urls", {})} \
         if ENTREES.exists() else sortie.get("urls", {})
