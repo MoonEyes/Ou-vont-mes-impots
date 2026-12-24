@@ -93,3 +93,14 @@ def test_refus_et_versions_gardees_se_lisent_dans_le_resume(tmp_path, monkeypatc
     md = tout.resume_markdown([r, {**r, "etape": "deliberations", "statut": "produit", "motif": None,
                                    "sources_inaccessibles": [], "gardes": ["exercice 2026 : 415 publiées, 34 lues"]}], 60)
     assert "HTTP 429" in md and "- deliberations : exercice 2026 : 415 publiées, 34 lues" in md
+
+
+def test_le_rapport_complete_le_journal_d_un_passage_partiel(tmp_path):
+    journal, rapport = tmp_path / "journal.json", tmp_path / "mise_a_jour.json"
+    rapport.write_text(json.dumps({"etapes": [{"etape": "formation", "statut": "conserve"},
+                                              {"etape": "logement", "statut": "conserve"}]}), encoding="utf-8")
+    assert C.statuts_du_passage(journal, rapport) == {}   # clone, sans passage : rien n'est sauté
+    journal.write_text(json.dumps({"etapes": [{"etape": "logement", "statut": "produit"}]}), encoding="utf-8")
+    statuts = C.statuts_du_passage(journal, rapport)
+    assert C.motif_saut("test_formation", "test_produire_deux_fois_donne_les_memes_octets", statuts)
+    assert C.motif_saut("test_logement", "test_produire_deux_fois_donne_les_memes_octets", statuts) is None   # produit

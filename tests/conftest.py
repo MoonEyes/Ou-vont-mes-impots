@@ -6,11 +6,11 @@ from __future__ import annotations
 
 import pytest
 
-from passage_statuts import JOURNAL, motif_saut, statuts_du_passage
+from passage_statuts import JOURNAL, RAPPORT, motif_saut, statuts_du_passage
 
 
 def pytest_collection_modifyitems(config, items):
-    statuts = statuts_du_passage(JOURNAL)
+    statuts = statuts_du_passage(JOURNAL, RAPPORT)
     for item in items:
         if raison := motif_saut(item.path.stem, item.name, statuts):
             item.add_marker(pytest.mark.skip(reason=raison))

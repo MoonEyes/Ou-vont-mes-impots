@@ -10,6 +10,7 @@ SITE = ROOT / "site" / "data"
 DOSSIER = SITE / "prestations"
 sys.path.insert(0, str(ROOT / "pipeline"))
 import prestations  # noqa: E402
+from passage_statuts import JOURNAL, RAPPORT, statuts_du_passage  # noqa: E402
 
 if not (DOSSIER / "index.json").exists():
     pytest.skip("site/data/prestations absent : lancer `python pipeline/prestations.py produire`",
@@ -103,6 +104,13 @@ def test_departements_somme_egale_national_cnaf(an):
 
 
 def test_valeurs_masquees_jamais_remplacees_par_zero():
+    # Aucun département n'a zéro allocataire de l'Aspa : un 0 publié tiendrait la place d'une valeur absente.
+    for rel in INDEX["fichiers"]["departements"].values():
+        for code, v in charger(rel)["departements"].items():
+            assert v["aspa"][0] != 0, (rel, code)
+    # Étape non produite au dernier passage : la version publiée vient d'un autre classeur que celui de l'entrepôt.
+    if statuts_du_passage(JOURNAL, RAPPORT).get("prestations") not in (None, "produit"):
+        return
     vals, _ = prestations.lire_drees_aspa_departements() if prestations.chemin(
         "drees_minima_departementales").exists() else ({}, {})
     for an, rel in INDEX["fichiers"]["departements"].items():
