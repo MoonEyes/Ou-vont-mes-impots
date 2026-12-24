@@ -395,3 +395,27 @@ def test_production_reproductible(tmp_path):
                         str(sortie)], check=True, env=env, capture_output=True, cwd=ROOT)
         empreintes.append({f: hashlib.sha256((sortie / f).read_bytes()).hexdigest() for f in FICHIERS})
     assert empreintes[0] == empreintes[1]
+
+
+def test_secteurs_reponse_non_json_source_injoignable(tmp_path, monkeypatch, capsys):
+    """HTTP 200 avec une page au lieu de la nomenclature : message, aucun fichier, pas d'erreur."""
+    import requests
+
+    def page(*a, **k):
+        r = requests.Response()
+        r.status_code, r._content = 200, b"<html>attente</html>"
+        return r
+
+    monkeypatch.setattr(requests, "get", page)
+    monkeypatch.setattr(ae, "TAM_SECTEURS", tmp_path / "secteurs_nace.json")
+    ae.collecter_secteurs()
+    assert not ae.TAM_SECTEURS.exists() and "réponse non JSON" in capsys.readouterr().out
+
+
+def test_export_sans_nomenclature_la_version_publiee_est_gardee(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "TAM_SECTEURS", tmp_path / "secteurs_nace.json")
+    monkeypatch.setattr(ae, "plan_exports", lambda: [{"fichier": "export.csv"}])
+    with pytest.raises(SystemExit) as e:
+        ae.produire_tam(None, None)
+    import tout
+    assert tout.ENTREE_ABSENTE.search(str(e.value))   # étape « conserve », jamais publiée sans secteurs
