@@ -235,3 +235,14 @@ def test_mentions_sans_montant_et_probables_nationaux_sans_departement():
                 assert p["departement"] is None and len(entites.normaliser(p["nom_publie"]).split()) >= 2, s
             else:
                 assert p["departement"], s
+
+
+def test_fragment_publie_devenu_vide_reste_ecrit(tmp_path):
+    """Seule organisation d'un fragment sortie des sources : le fichier reste, sans entrée (aucun schéma violé)."""
+    (tmp_path / "recherche").mkdir()
+    (tmp_path / "fiches").mkdir()
+    entete = {"millesime": "m", "source": "s"}
+    entites.garder_fragments(tmp_path, {"recherche": {"dt", "ab"}, "fiches": {"123"}}, {"ab"}, set(), entete)
+    assert json.loads((tmp_path / "recherche" / "dt.json").read_text(encoding="utf-8"))["entrees"] == []
+    assert json.loads((tmp_path / "fiches" / "123.json").read_text(encoding="utf-8"))["fiches"] == {}
+    assert not (tmp_path / "recherche" / "ab.json").exists()   # écrit par ailleurs : jamais remplacé
