@@ -994,10 +994,27 @@ def _liens() -> list[dict]:
     return liens
 
 
+# Code de sortie de `produire` quand des organismes restent à vérifier : rien n'est écrit, pipeline/tout.py garde la
+# dernière version publiée (même règle que pipeline/ue.py) ; `collecter` reprend où il s'est arrêté.
+CODE_INCOMPLET = 3
+
+
+def organismes_non_resolus() -> int:
+    """Organismes au SIREN valide dont la catégorie juridique n'est pas encore dans l'entrepôt du module."""
+    p = BRUT / ORGANISMES_SIRENE
+    connus = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    return sum(1 for s in sirens_a_resoudre() if sirene.siren_valide(s) and s not in connus)
+
+
 def produire() -> dict:
     manquants = [s["fichier"] for s in SOURCES.values() if not (BRUT / s["fichier"]).exists()]
     if manquants:
         raise SystemExit(f"entrepôt incomplet (python pipeline/formation.py collecter) : {manquants}")
+    restants = organismes_non_resolus()
+    if restants:
+        print(f"résolution incomplète ({restants} SIREN d'organismes restants) : rien n'est écrit, la dernière version "
+              "publiée est gardée ; relancer `collecter` (reprenable)", file=sys.stderr)
+        raise SystemExit(CODE_INCOMPLET)
     date = date_sources("formation")
     cpf = produire_cpf(date)
     orga = produire_organismes(date, cpf["certifs"])

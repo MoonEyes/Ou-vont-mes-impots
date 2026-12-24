@@ -607,6 +607,68 @@ def lire_deliberations(jeux: list[dict], etat: dict) -> tuple[list[dict], list[d
     return lignes, bilan, exclus
 
 
+# Exercice tronqué à la source : une ressource republiée avec une partie seulement de ses séances (Cher, 2026 : 415
+# délibérations publiées, 34 lues). Sur 5 780 exercices comparés le 24/12/2026, c'était la seule baisse.
+TRONQUE_PERDUES = 20     # au moins tant de délibérations en moins que publié
+
+
+def exercice_tronque(lues: int, publiees: int) -> bool:
+    return publiees - lues >= TRONQUE_PERDUES and lues * 2 < publiees
+
+
+def lire_publie(sortie: Path) -> tuple[dict[str, dict], list[str]]:
+    """Version publiée, à lire avant de vider le dossier : {SIREN: fiche}, identifiants des jeux dans l'ordre de
+    l'index (les « récentes » désignent leur jeu par son rang)."""
+    fiches = {p.stem: lire_json(p) for p in sorted((sortie / "collectivites").glob("*.json"))}
+    index = lire_json(sortie / "index.json") or {}
+    return fiches, [j["id"] for j in index.get("jeux") or []]
+
+
+def conserver_exercices(doc: dict, ancien: dict, rangs_anciens: list[str], rangs: dict[str, int]) -> list[str]:
+    """Un exercice publié que la source ne donne plus qu'en partie (exercice_tronque) garde ses comptes, ses exclusions
+    et ses « récentes » publiés, qui repassent par les filtres actuels. Limites : un retrait volontaire de plus de la
+    moitié d'un exercice est gardé aussi (à retirer à la main) ; un fichier de collectivité qui disparaît en entier
+    n'est pas traité ici. Modifie `doc`, renvoie les exercices gardés."""
+    gardes, releves = [], {}
+    releve = re.search(r"\d{4}-\d{2}-\d{2}", ancien.get("millesime") or "")
+    for a, publie in (ancien.get("comptes") or {}).items():
+        lues, publiees = sum(doc["comptes"].get(a, {}).values()), sum(publie.values())
+        if not exercice_tronque(lues, publiees):
+            continue
+        gardes.append(a)
+        releves[a] = (ancien.get("annees_conservees") or {}).get(a) or (releve[0] if releve else None)
+        print(f"GARDÉ : délibérations de {doc.get('nom')} ({doc.get('siren')}), exercice {a} : {publiees} publiées, "
+              f"{lues} lues ; relevé du {releves[a]}", file=sys.stderr)
+        doc["comptes"][a] = publie
+        doc["exclus"].pop(a, None)
+        if a in (ancien.get("exclus") or {}):
+            doc["exclus"][a] = ancien["exclus"][a]
+        for mat in publie:
+            reprises = []
+            for date, code, objet, url, rang in (ancien.get("recentes") or {}).get(mat, []):
+                if date[:4] != a or rang >= len(rangs_anciens) or rangs_anciens[rang] not in rangs:
+                    continue
+                objet, motif = classer(objet, mat)
+                if not motif:
+                    reprises.append([date, code, objet, lien_publiable(url), rangs[rangs_anciens[rang]]])
+            lus = [r for r in doc["recentes"].get(mat, []) if r[0][:4] != a]
+            tout = sorted(lus + reprises, key=lambda r: (r[0], r[1] or "", r[2]), reverse=True)[:PAR_MATIERE]
+            if tout:
+                doc["recentes"][mat] = tout
+        for mat in publie:
+            doc["matieres"][mat] = MATIERES[mat]
+        for motif in doc["exclus"].get(a, {}):
+            doc["motifs"][motif] = MOTIFS[motif]
+    if gardes:
+        for k in ("comptes", "exclus", "recentes", "matieres", "motifs"):
+            doc[k] = dict(sorted(doc[k].items()))
+        doc["annees_conservees"] = dict(sorted(releves.items()))
+        doc["note_conservation"] = " ".join(
+            f"Exercice {a} : chiffres d'un relevé précédent ({'/'.join(reversed(d.split('-'))) if d else 'non daté'}) ; "
+            "le fichier publié aujourd'hui par la source n'en donne qu'une partie." for a, d in sorted(releves.items()))
+    return gardes
+
+
 def produire(sortie: Path = OUT) -> dict:
     jd = lire_json(LAKE / "jeux_deliberations.json")
     jb = lire_json(LAKE / "jeux_budget.json")
@@ -659,6 +721,7 @@ def produire(sortie: Path = OUT) -> dict:
     mill = f"Jeux publiés sur data.gouv.fr relevés le {jd['releve_le']}"
     source = (f"data.gouv.fr, jeux déclarés au schéma national « Délibérations » ({DOC_SCHEMA['deliberations']}), "
               f"liste {jd['liste']}")
+    anciens, rangs_anciens = lire_publie(OUT)
     vider(sortie / "collectivites")
     collectivites, autres = {}, Counter()
     for s in sorted(par):
@@ -690,6 +753,9 @@ def produire(sortie: Path = OUT) -> dict:
                "regle": ("Métadonnées seulement : date, matière, objet, lien vers l'acte publié par la collectivité. "
                          "Ni texte, ni vote, ni nom de personne ; délibérations dont l'objet peut désigner une "
                          "personne exclues et comptées (`exclus`).")}
+        if s in anciens and conserver_exercices(doc, anciens[s], rangs_anciens, jeux_idx):
+            total = sum(sum(v.values()) for v in doc["comptes"].values()) + sum(c["sans_date"].values())
+            annees = sorted(doc["comptes"])
         dump(sortie / "collectivites" / f"{s}.json", doc)
         collectivites[s] = {"nom": nom, "type": typ, "code": ref.get("code"), "total": total,
                             "annees": [annees[0], annees[-1]] if annees else []}

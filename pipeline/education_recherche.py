@@ -1142,7 +1142,25 @@ def mention_cout(budget, etudiants) -> str:
     return MOTIF_REGLE_CALCULE
 
 
-def construire_etudiants(lignes: list[dict], collectivites: dict, rattachement: dict[str, dict]) -> dict:
+def rattachements_publies(chemin: Path) -> dict[str, tuple]:
+    """id_paysage -> (UAI, SIREN, catégorie juridique) des établissements publiés avec un SIREN."""
+    if not chemin.exists():
+        return {}
+    return {r[0]: (r[1], r[2], r[3]) for r in json.loads(chemin.read_text(encoding="utf-8"))["etablissements"] if r[2]}
+
+
+def rattacher_etablissement(e: dict, rattachement: dict[str, dict], publies: dict[str, tuple]) -> dict:
+    """Unité légale d'un établissement. Renommé, son nom ne se retrouve plus dans SIRENE : même id_paysage et mêmes UAI
+    qu'à la version publiée, son SIREN est repris. Un SIREN trouvé sur le nom actuel n'est jamais remplacé."""
+    r = rattachement.get(e["nom"]) or {}
+    ancien = publies.get(e["id"])
+    if not r.get("siren") and ancien and ancien[0] == e["uai"]:
+        return {"siren": ancien[1], "categorie_juridique": ancien[2]}
+    return r
+
+
+def construire_etudiants(lignes: list[dict], collectivites: dict, rattachement: dict[str, dict],
+                         publies: dict[str, tuple] | None = None) -> dict:
     annees = sorted({_annee(r["annee"]) for r in lignes if _annee(r["annee"])})
     rang = {a: i for i, a in enumerate(annees)}
     libelle_annee = {}
@@ -1179,7 +1197,7 @@ def construire_etudiants(lignes: list[dict], collectivites: dict, rattachement: 
                 g["departement"] = code_dep
     lignes_etab = []
     for e in sorted(etab.values(), key=lambda e: (norme(e["nom"]), e["id"])):
-        r = rattachement.get(e["nom"]) or {}
+        r = rattacher_etablissement(e, rattachement, publies or {})
         lignes_etab.append([e["id"], e["uai"], r.get("siren"), r.get("categorie_juridique"), e["nom"], e["type"],
                             e["typologie"], e["code_commune"], e["commune"], e["departement"], e["academie"],
                             e["region"], any(d for d in e["double"] if d), e["eff"], e["sans"]])
@@ -1603,7 +1621,13 @@ def produire(sortie: Path = SORTIE_DEFAUT) -> dict:
               "52": construire_lycees("52", pdl, annuaire, unites)}
     collectivites = construire_collectivites(lire(con, "budget_collectivites",
                                                   BRUT / "edrech_budget_collectivites_esr.parquet"))
-    etudiants = construire_etudiants(eff, collectivites, rattachement)
+    publies = rattachements_publies(SORTIE_DEFAUT / "etudiants.json")
+    etudiants = construire_etudiants(eff, collectivites, rattachement,
+                                     publies)
+    repris = sum(1 for r in etudiants["etablissements"] if r[2] and not (rattachement.get(r[4]) or {}).get("siren"))
+    if repris:
+        print(f"GARDÉ : {repris} établissement(s) au SIREN repris de la version publiée (nom introuvable dans SIRENE)",
+              file=sys.stderr)
     compte = construire_compte_education(lire_compte_education())
     index = construire_index(resume, lycees, collectivites, etudiants, compte)
 

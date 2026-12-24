@@ -352,7 +352,12 @@ def collecter_secteurs() -> None:
         if r.status_code >= 500:
             time.sleep(20 * (essai + 1))
             continue
-        d = r.json() if r.ok else None
+        try:
+            d = r.json() if r.ok else None
+        except ValueError:   # réponse 2xx qui n'est pas du JSON (page d'attente ou de filtrage) : non contournée
+            print(f"TAM : nomenclature des secteurs injoignable (HTTP {r.status_code}, réponse non JSON) : gardée "
+                  "absente", flush=True)
+            return
         if not isinstance(d, dict) or len(d) < 500:
             raise RuntimeError("TAM : nomenclature des secteurs inattendue")
         ecrire_atomique(TAM_SECTEURS, json.dumps(d, ensure_ascii=False, sort_keys=True, indent=0) + "\n")
@@ -973,6 +978,9 @@ def produire_tam(terr: Territoires, ident: Identites) -> dict | None:
     plan = plan_exports()
     if not plan:
         return None
+    if not TAM_SECTEURS.exists():   # publier sans secteurs viderait les ventilations publiées
+        raise SystemExit(f"{TAM_SECTEURS.name} absent (nomenclature des secteurs) : lancer `collecter` ; dernière "
+                         "version publiée gardée")
     bilan_exports = {}
     autres_monnaies = Counter()
     nace = referentiel_nace()

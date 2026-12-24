@@ -81,10 +81,11 @@ class Etape:
     duree_max_s: int = 3600                       # garde-fou par commande
 
 
-def axe(id_: str, titre: str, deps: tuple[str, ...], collecte: bool = True, duree_s: int = 300) -> "Etape":
+def axe(id_: str, titre: str, deps: tuple[str, ...], collecte: bool = True, duree_s: int = 300,
+        code_incomplet: int | None = None) -> "Etape":
     """Déclaration d'un axe en une ligne : pipeline/<id>.py [collecter] produire -> site/data/<id>/."""
     return Etape(id_, titre, deps, (f"site/data/{id_}",), collecter=(m(id_, "collecter"),) if collecte else (),
-                 produire=(m(id_, "produire"),), duree_estimee_s=duree_s)
+                 produire=(m(id_, "produire"),), code_incomplet=code_incomplet, duree_estimee_s=duree_s)
 
 
 TOUTES = "*"   # dépendance spéciale : toutes les étapes déclarées avant (étape finale « datapackage »)
@@ -154,7 +155,7 @@ ETAPES: tuple[Etape, ...] = (
     axe("education_recherche", "Éducation et recherche", ("beneficiaires",)),
     axe("etat_actionnaire", "État actionnaire", ("base",)),
     axe("fonction_publique", "Fonction publique", ("base", "beneficiaires"), collecte=False),
-    axe("formation", "Formation professionnelle", ("operateurs",)),
+    axe("formation", "Formation professionnelle", ("operateurs",), code_incomplet=3),
     axe("justice_defense", "Justice et défense", ("realisations",)),
     axe("local_satellites", "Satellites des collectivités", ("local",)),
     axe("marches", "Marchés publics", ("beneficiaires",)),
@@ -173,7 +174,8 @@ ETAPES: tuple[Etape, ...] = (
           collecter=(m("aides_entreprises", "collecter", "--budget", "1800", "--rafraichir"),),
           produire=(m("aides_entreprises", "produire"),), duree_estimee_s=1900),
     axe("logement", "Logement : aides personnelles, MaPrimeRénov', prêts à taux zéro",
-        ("base", "local", "operateurs", "realisations", "niches", "prestations", "europe_comparaison"), duree_s=90),
+        ("base", "local", "operateurs", "realisations", "niches", "prestations", "europe_comparaison"), duree_s=90,
+        code_incomplet=3),
     axe("millesimes", "Millésimes : exécution 2025 préparée, éditions attendues vérifiées", ("base",), collecte=False, duree_s=30),
     axe("revenus_communes", "Revenus et impôt sur le revenu par commune (IRCOM, Filosofi)", ("local",), duree_s=300),
     axe("series", "Séries longues : indice des prix, PIB, dépenses par fonction depuis 2005", ("base",), duree_s=30),
@@ -267,7 +269,11 @@ ENTREE_ABSENTE = re.compile(r"FileNotFoundError|No such file or directory|source
 # Messages jugés sur la SEULE dernière ligne (celle qui arrête la commande) : un avertissement plus haut ne doit pas
 # masquer une erreur de code.
 FIN_ENTREE_ABSENTE = re.compile(r"^FileNotFoundError.*data/lake/"
+                                # duckdb ne lève pas FileNotFoundError (DECP jamais obtenu : beneficiaires resoudre)
+                                r"|^(?:\w+\.)*IOException: IO Error: No files found that match the pattern .*data/lake/"
                                 r"|^sources? absentes? de (?:l['’]entrep[oô]t|\S*data/lake)", re.I)
+# Ligne par laquelle un module dit qu'une partie de ses sorties reprend la version publiée : reprise dans le résumé.
+GARDE = "GARDÉ : "
 FIN_SOURCE_EN_PANNE = re.compile(r"^RuntimeError: .*indisponible \(non contourné\)")
 
 
@@ -393,6 +399,7 @@ class Resultat:
     reseau: list[str] = field(default_factory=list)
     entree_absente: list[str] = field(default_factory=list)
     fin: list[str] = field(default_factory=list)
+    gardes: list[str] = field(default_factory=list)
 
 
 def executer(cmd: tuple[str, ...], duree_max_s: float, prefixe: str, trace: Path | None = None) -> Resultat:
@@ -400,7 +407,7 @@ def executer(cmd: tuple[str, ...], duree_max_s: float, prefixe: str, trace: Path
     if trace is not None:
         argv = ["strace", "-f", "-qq", "-e", "trace=open,openat,execve", "-o", str(trace), *argv]
     debut = time.monotonic()
-    fin, reseau, absente = deque(maxlen=40), [], []
+    fin, reseau, absente, gardes = deque(maxlen=40), [], [], []
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     with subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           encoding="utf-8", errors="replace", env=env) as p:
@@ -415,6 +422,8 @@ def executer(cmd: tuple[str, ...], duree_max_s: float, prefixe: str, trace: Path
                 fin.append(ligne)
                 if RESEAU.search(ligne) and len(reseau) < 20:
                     reseau.append(ligne.strip()[:300])
+                if ligne.startswith(GARDE) and len(gardes) < 50:
+                    gardes.append(ligne.removeprefix(GARDE).strip()[:300])
                 if ENTREE_ABSENTE.search(ligne) and len(absente) < 20:
                     absente.append(ligne.strip()[:300])
             code = p.wait()
@@ -423,7 +432,7 @@ def executer(cmd: tuple[str, ...], duree_max_s: float, prefixe: str, trace: Path
     duree = time.monotonic() - debut
     if code < 0 or duree >= duree_max_s:
         reseau.append(f"commande arrêtée après {int(duree)} s (délai maximal {int(duree_max_s)} s)")
-    return Resultat(code, round(duree, 1), reseau, absente, list(fin))
+    return Resultat(code, round(duree, 1), reseau, absente, list(fin), gardes)
 
 
 # --- Une étape ---------------------------------------------------------------------------------------------------
@@ -432,7 +441,7 @@ def lancer_etape(e: Etape, a: argparse.Namespace, fin_budget: float, trace_dir: 
     """Statuts : produit, partiel (passage reprenable non terminé), conserve (sorties précédentes gardées : source
     inaccessible ou entrée absente), echec (erreur de code ou de donnée : sortie non nulle), reporte (budget)."""
     r = {"etape": e.id, "titre": e.titre, "statut": None, "motif": None, "sources_inaccessibles": [],
-         "commandes": [], "duree_s": 0.0}
+         "commandes": [], "duree_s": 0.0, "gardes": []}
     debut = time.monotonic()
     if time.monotonic() + min(e.duree_estimee_s, 600) > fin_budget:
         r.update(statut="reporte", motif="budget de temps du passage épuisé : sorties précédentes conservées")
@@ -472,6 +481,7 @@ def lancer_etape(e: Etape, a: argparse.Namespace, fin_budget: float, trace_dir: 
                     trace = trace_dir / f"{e.id}.{len(r['commandes'])}.strace" if trace_dir else None
                     reste = fin_budget - time.monotonic()
                     res = executer(cmd, min(e.duree_max_s, max(60.0, reste)), f"[{e.id}]", trace)
+                    r["gardes"] += [g for g in res.gardes if g not in r["gardes"]]
                     r["commandes"].append({"commande": " ".join(cmd), "code": res.code, "duree_s": res.duree_s})
                     if e.a_relancer is not None and res.code == e.a_relancer:
                         if a.sans_reseau or fin_budget - time.monotonic() < e.duree_max_s:
@@ -510,6 +520,8 @@ def lancer_etape(e: Etape, a: argparse.Namespace, fin_budget: float, trace_dir: 
             r["motif"] += " ; dernière version publiée conservée"
         elif r["statut"] is None:
             r["statut"] = "produit"
+        if r["statut"] not in ("produit", "partiel"):
+            r["gardes"] = []   # tout est resté à la version publiée : le motif le dit déjà
     r["duree_s"] = round(time.monotonic() - debut, 1)
     return r
 
@@ -535,7 +547,9 @@ def ecrire_rapport(resultats: list[dict], a: argparse.Namespace) -> None:
         sources = sorted({(s["commande"], s["constat"]) for s in x["sources_inaccessibles"]})
         etapes.append({"etape": e.id, "titre": e.titre, "dependances": list(e.deps),
                        "sorties": [s.removeprefix("site/data/") for s in e.sorties if s.startswith("site/data/")],
-                       "statut": x["statut"], "motif": x["motif"],
+                       "statut": x["statut"],
+                       "motif": x["motif"] or (("version précédente gardée en partie : " + " ; ".join(x["gardes"]))[:600]
+                                               if x.get("gardes") else None),
                        "sources_inaccessibles": [{"commande": c, "constat": k} for c, k in sources]})
     doc = {"millesime": "Dernier passage de la mise à jour automatique",
            "source": "pipeline/tout.py (workflow .github/workflows/data.yml)",
@@ -557,7 +571,26 @@ def resume_markdown(resultats: list[dict], total_s: float) -> str:
         if x["sources_inaccessibles"]:
             motif += f" ({len(x['sources_inaccessibles'])} source(s) inaccessible(s))"
         l.append(f"| {x['etape']} | {x['statut']} | {x['duree_s']:.0f} s | {motif} |")
+    gardes = [f"- {x['etape']} : {g}" for x in resultats for g in x.get("gardes", [])]
+    if gardes:
+        l += ["", "#### Versions précédentes gardées en partie (à vérifier)", ""] + gardes
     return f"### Mise à jour des données : {total_s / 60:.1f} min\n\n" + "\n".join(l) + "\n"
+
+
+def nommer_refus(e: Etape, r: dict) -> None:
+    """Un fichier de l'étape que `entrepot` n'a pas obtenu (source refusée ou indisponible) : nommé dans le rapport, et
+    en tête du motif d'une étape qui garde sa version publiée."""
+    p = ETAT_DIR / "refus.json"   # écrit par `entrepot` : {chemin: motif} des fichiers non obtenus
+    refus = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    if not refus or not ENTREES.exists():
+        return
+    sources = json.loads(ENTREES.read_text(encoding="utf-8"))["etapes"].get(e.id, {}).get("sources", {})
+    miens = [(c, refus[c]) for v in sources.values() for c in v if c in refus]
+    for c, motif in miens:
+        r["sources_inaccessibles"].append({"commande": "pipeline/tout.py entrepot", "constat": f"{c} : {motif}"})
+    if miens and r["statut"] in ("conserve", "echec"):
+        c, motif = miens[0]
+        r["motif"] = f"source non obtenue ({Path(c).name} : {motif[:60]}) ; {r['motif']}"
 
 
 def passage(a: argparse.Namespace) -> int:
@@ -588,6 +621,7 @@ def passage(a: argparse.Namespace) -> int:
                                                "version publiée utilisée)").strip()
         if r["statut"] == "echec":
             en_echec.add(e.id)
+        nommer_refus(e, r)
         print(f"== {e.id} : {r['statut']} en {r['duree_s']:.0f} s" + (f" ; {r['motif']}" if r["motif"] else ""),
               flush=True)
         resultats.append(r)
@@ -633,6 +667,7 @@ def entrepot(a: argparse.Namespace) -> int:
     print(f"entrepôt : {len(fichiers)} fichiers lus par les étapes, "
           f"{sum(1 for c in fichiers if not (ROOT / c).exists())} absents, {len(cibles)} à télécharger", flush=True)
     debut, faits, refus = time.monotonic(), {}, []
+    motifs: dict[str, str] = {}   # chemin -> motif du refus, pour le résumé du passage
     taille = [sum(f.stat().st_size for f in LAKE.rglob("*") if f.is_file()) if LAKE.exists() else 0]
     import threading
     from concurrent.futures import ThreadPoolExecutor
@@ -679,6 +714,7 @@ def entrepot(a: argparse.Namespace) -> int:
         if erreur:
             part.unlink(missing_ok=True)
             refus.append(f"{c} : {url} : {erreur}")
+            motifs[c] = erreur
             print(f"[entrepot] REFUS {c} : {erreur}", flush=True)
             return
         sha = h.hexdigest()
@@ -700,6 +736,9 @@ def entrepot(a: argparse.Namespace) -> int:
         par_hote.setdefault(urlsplit(urls.get(c) or "").netloc, []).append((n, c))
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(lambda lot: [telecharger(n, c) for n, c in lot], par_hote.values()))
+    (LAKE / "_cache" / "tout").mkdir(parents=True, exist_ok=True)
+    (LAKE / "_cache" / "tout" / "refus.json").write_text(json.dumps(motifs, ensure_ascii=False, indent=1),
+                                                         encoding="utf-8")
     # Manifeste : date de collecte des seules sources dont un fichier a changé (pipeline/reproductible.py la lit).
     if faits:
         LAKE.mkdir(parents=True, exist_ok=True)
@@ -725,6 +764,19 @@ def entrepot(a: argparse.Namespace) -> int:
     return 0
 
 
+# Adresse d'un fichier de data.gouv.fr : datée, elle répond 404 dès que le producteur republie la ressource ; son
+# permalien (…/api/1/datasets/r/<identifiant de la ressource>) suit la ressource.
+ADRESSE_DATEE = "https://static.data.gouv.fr/"
+PERMALIEN = "https://www.data.gouv.fr/api/1/datasets/r/"
+
+
+def url_stable(relevee: str | None, connue: str | None) -> str | None:
+    """URL à inscrire dans entrees_lac.json : un permalien déjà connu n'est jamais remplacé par une adresse datée."""
+    if relevee and relevee.startswith(ADRESSE_DATEE) and connue and connue.startswith(PERMALIEN):
+        return connue
+    return relevee
+
+
 def inventorier(a: argparse.Namespace) -> int:
     """Relève, sous strace, les fichiers de data/lake ouverts par la production de chaque étape (sans réseau), puis
     les rattache aux sources du manifeste. Les caches de modules (data/lake/_cache) sont listés par dossier."""
@@ -737,8 +789,10 @@ def inventorier(a: argparse.Namespace) -> int:
     manifeste = json.loads((LAKE / "manifest.json").read_text(encoding="utf-8"))
     par_chemin = {f["chemin"]: sid for sid, ent in manifeste.items() if isinstance(ent, dict)
                   for f in ent.get("fichiers", []) if f.get("chemin")}
-    urls_manifeste = {f["chemin"]: f.get("url") for ent in manifeste.values() if isinstance(ent, dict)
+    urls_manifeste = {f["chemin"]: f.get("permalien") or f.get("url")
+                      for ent in manifeste.values() if isinstance(ent, dict)
                       for f in ent.get("fichiers", []) if f.get("chemin")}
+    urls_connues = json.loads(ENTREES.read_text(encoding="utf-8")).get("urls", {}) if ENTREES.exists() else {}
     motif = re.compile(r'"(' + re.escape(str(LAKE)) + r'/[^"]+)"')
     sortie = {"note": "Fichiers de data/lake lus par la production de chaque étape (python pipeline/tout.py "
                       "inventorier, sous strace). `sources` : identifiants du catalogue (collecte/collecte.py) et "
@@ -772,7 +826,7 @@ def inventorier(a: argparse.Namespace) -> int:
                                   "octets_sources": octets}
         for v in sources.values():
             for c in v:
-                sortie.setdefault("urls", {})[c] = urls_manifeste.get(c)
+                sortie.setdefault("urls", {})[c] = url_stable(urls_manifeste.get(c), urls_connues.get(c))
     sortie["etapes"] = {e.id: sortie["etapes"][e.id] for e in ordre() if e.id in sortie["etapes"]}
     sortie["urls"] = {**json.loads(ENTREES.read_text(encoding="utf-8")).get("urls", {}), **sortie.get("urls", {})} \
         if ENTREES.exists() else sortie.get("urls", {})

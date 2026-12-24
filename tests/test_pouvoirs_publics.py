@@ -138,3 +138,11 @@ def test_index_recherche_prealable_et_reperes():
     assert [f["fichier"] for f in d["fichiers"]] == ["pouvoirs_publics/dotations.json",
                                                      "pouvoirs_publics/budgets_institutions.json",
                                                      "pouvoirs_publics/indemnites.json"]
+
+
+@pytest.mark.parametrize("annee", [2021, 2022])
+def test_credits_plf_absents_l_etape_s_arrete(tmp_path, monkeypatch, annee):
+    """Un {} viderait les montants PLF publiés de l'année en se disant « produit »."""
+    monkeypatch.setattr(pp, "LAKE", tmp_path)
+    with pytest.raises(SystemExit, match="source absente de data/lake"):
+        pp.lire_plf_annee(annee)

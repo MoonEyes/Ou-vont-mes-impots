@@ -134,8 +134,7 @@ SOURCES = {
     "cerema_aom": {
         "titre": "Cerema, « Liste et composition des autorités organisatrices de la mobilité (AOM) au 1er janvier "
                  "2026 » (base-rt-2026.ods)",
-        "url": "https://static.data.gouv.fr/resources/liste-et-composition-des-autorites-organisatrices-de-la-"
-               "mobilite-aom/20260716-092939/base-rt-2026.ods",
+        "url": "https://www.data.gouv.fr/api/1/datasets/r/73d0cdbb-cd5e-48df-8159-386a93d1ceae",
         "page": "https://www.data.gouv.fr/datasets/5b90e9338b4c413448c4b22a/", "fichier": "aom_base_rt_2026.ods",
         "producteur": "Cerema", "millesime": "1er janvier 2026", "licence": "ODbL 1.0",
         "verdict": "réutilisable tel quel (colonne de courriel jamais lue)",

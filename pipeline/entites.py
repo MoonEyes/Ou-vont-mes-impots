@@ -1035,6 +1035,17 @@ def sommes_entre_canaux(blocs: list[dict]) -> list[dict]:
     return out
 
 
+def garder_fragments(sortie: Path, publies: dict[str, set], recherche: set, fiches: set, entete: dict) -> None:
+    """Fragment publié devenu vide (sa seule organisation est sortie, ou il a été redécoupé) : réécrit sans entrée, et
+    absent de l'index (la recherche ne le lit pas). Un fichier publié ne disparaît pas du dépôt."""
+    for prefixe in sorted(publies["recherche"] - recherche):
+        dump(sortie / "recherche" / f"{prefixe}.json",
+             {**entete, "cle": prefixe, "colonnes": ["siren", "denomination", "canaux", "departement"], "entrees": []})
+    for prefixe in sorted(publies["fiches"] - fiches):
+        dump(sortie / "fiches" / f"{prefixe}.json",
+             {**entete, "prefixe": prefixe, "colonnes_valeurs": COLONNES_VALEUR, "fiches": {}})
+
+
 def produire(sortie: Path = SORTIE) -> dict:
     app, sans_siren, stats, absents = collecter_apparitions()
     rels = {a["fichier"] for a in app} | {x["fichier"] for x in sans_siren}
@@ -1170,6 +1181,7 @@ def produire(sortie: Path = SORTIE) -> dict:
         if len(f["canaux"]) >= MIN_CANAUX or f.get("probables"):
             fiches[s] = f
 
+    publies = {d: {p.stem for p in (SORTIE / d).glob("*.json")} for d in ("fiches", "recherche")}
     if sortie.exists():
         shutil.rmtree(sortie)
     (sortie / "fiches").mkdir(parents=True)
@@ -1230,6 +1242,8 @@ def produire(sortie: Path = SORTIE) -> dict:
             g2[m[:2]].add(s)
     for p in sorted(g2):
         ecrire_recherche(p, g2[p])
+
+    garder_fragments(sortie, publies, set(cles_recherche), set(decoupage), entete)
 
     # recherche du site : organisations présentes dans plusieurs canaux (les plus nombreux canaux d'abord)
     multi = sorted((f for f in fiches.values() if len(f["canaux"]) >= 2),

@@ -106,6 +106,12 @@
             "type": "string",
             "minLength": 10
           },
+          "annees_revisees": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
           "marques_source": {
             "type": "object",
             "additionalProperties": {

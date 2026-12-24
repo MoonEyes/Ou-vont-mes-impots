@@ -96,7 +96,7 @@ SOURCES = {
     },
     "drees_minima_nationales": {
         "fichier": "secu_drees_minima_nationales.xlsx",
-        "url": f"{DREES_336}/minima_sociaux_donnees_nationales_par_dispositif_xlsx",
+        "url": f"{DREES_336}/minima_sociaux_donnees_nationales_par_dispositifxlsx",
         "page": "https://data.drees.solidarites-sante.gouv.fr/explore/dataset/336_minima-sociaux-rsa-et-prime-d-activite/",
         "titre": "DREES, « Minima sociaux : données nationales par dispositif », tableau 2 : allocataires au 31 décembre, "
                  "France",
@@ -105,7 +105,7 @@ SOURCES = {
     },
     "drees_minima_departementales": {
         "fichier": "secu_drees_minima_departementales.xlsx",
-        "url": f"{DREES_336}/minima_sociaux_donnees_departementales_par_dispositif_xlsx",
+        "url": f"{DREES_336}/minima_sociaux_donnees_departementales_par_dispositifxlsx",
         "page": "https://data.drees.solidarites-sante.gouv.fr/explore/dataset/336_minima-sociaux-rsa-et-prime-d-activite/",
         "titre": "DREES, « Minima sociaux : données départementales par dispositif », tableau 7 : allocataires de "
                  "l'ASV et de l'Aspa selon le département de résidence au 31 décembre",
@@ -114,7 +114,7 @@ SOURCES = {
     },
     "drees_minima_depenses": {
         "fichier": "secu_drees_minima_depenses.xlsx",
-        "url": f"{DREES_336}/minima_sociaux_donnees_de_depenses_par_dispositif_xlsx",
+        "url": f"{DREES_336}/minima_sociaux_donnees_de_depenses_par_dispositifxlsx",
         "page": "https://data.drees.solidarites-sante.gouv.fr/explore/dataset/336_minima-sociaux-rsa-et-prime-d-activite/",
         "titre": "DREES, « Minima sociaux : données de dépenses par dispositif », tableau 1 : dépenses d'allocations "
                  "(M€ constants de la dernière année ; seule la dernière année, égale aux euros courants, est reprise)",

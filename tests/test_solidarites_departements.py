@@ -282,3 +282,29 @@ def test_sources_et_recherche_publique(index):
     for k, s in index["sources"].items():
         if s.get("entrepot"):
             assert s["entrepot"].startswith("data/lake/"), k
+
+
+def test_onglet_ase_lit_la_corse_20r_et_les_annees_revisees():
+    """L'édition 1996-2025 écrit « 20R » et « 2024 (r) » : ni la Corse ni l'année ne doivent être sautées."""
+    openpyxl = pytest.importorskip("openpyxl")
+    ws = openpyxl.Workbook().active
+    ws.append(["Tableau 1 - Total des enfants accueillis"])
+    ws.append(["Code région", "Code département", "Département", "2023", "2024 (r)", "2025"])
+    for i in range(1, 96):
+        ws.append(["84", f"{i:02d}" if i != 20 else "2A", "Nom", i, i, i])
+    ws.append(["94", "20R", "Corse", 7, 8, 9])
+    ws.append(["TOTAL estimé France entière", None, None, 1, 2, 3])
+    x = sd.lire_onglet_drees(ws)
+    assert x["valeurs"]["20R"] == {2023: 7, 2024: 8, 2025: 9} and x["annees"] == [2023, 2024, 2025]
+    assert x["revisees"] == [2024]
+    note = sd.note_revisions({"a": {**x, "classeur": "ase"}})
+    assert "2025" in note and "2024" in note
+    assert sd.note_revisions({"a": {**x, "classeur": "ase", "revisees": []}}) is None
+
+
+def test_la_corse_garde_ses_valeurs_d_aide_sociale_a_l_enfance():
+    doc = json.loads((ROOT / "site" / "data" / "solidarites_departements" / "beneficiaires.json")
+                     .read_text(encoding="utf-8"))
+    ase = [s["id"] for s in doc["series"] if s["source"] == "drees_ase"]
+    valeurs = doc["collectivites"]["20R"]["valeurs"]
+    assert ase and all(any(v is not None for v in valeurs.get(s, [])) for s in ase)

@@ -441,6 +441,11 @@ def maj_manifeste(sid: str, entree: dict, chemin: Path | None = None) -> dict:
 
 # ---------------------------------------------------------------- sources
 
+def permalien(rid: str) -> str:
+    """Adresse d'une ressource data.gouv.fr qui survit à ses republications (l'adresse de fichier, datée, non)."""
+    return f"https://www.data.gouv.fr/api/1/datasets/r/{rid}"
+
+
 def nom_sur(texte: str, longueur: int = 80) -> str:
     s = re.sub(r"[^A-Za-z0-9._-]+", "_", texte).strip("._")
     return (s or "fichier")[:longueur]
@@ -509,7 +514,7 @@ def plan_source(client: Client, src: dict, portails: dict, deadline=None, max_oc
             if nom in noms:
                 continue
             noms.add(nom)
-            fichiers.append({"url": r["url"], "nom": nom, "taille": taille,
+            fichiers.append({"url": r["url"], "nom": nom, "taille": taille, "permalien": permalien(r["id"]),
                              "signature": f"{r.get('last_modified')}|{(r.get('checksum') or {}).get('value')}"})
         return {"signature_source": ds.get("last_update"), "fichiers": fichiers, "ignores": ignores}
     if t == "datagouv_ressources":
@@ -523,7 +528,7 @@ def plan_source(client: Client, src: dict, portails: dict, deadline=None, max_oc
                 ignores.append({"url": r["url"], "titre": r.get("title"), "octets": r["filesize"], "motif": "lourd"})
                 continue
             fichiers.append({"url": r["url"], "nom": f"{src['id']}/{nom_sur(Path(r.get('title') or rid).stem, 60)}_{rid[:8]}.{nom_sur(fmt, 10)}",
-                             "taille": r.get("filesize"),
+                             "taille": r.get("filesize"), "permalien": permalien(rid),
                              "signature": f"{r.get('last_modified')}|{(r.get('checksum') or {}).get('value')}"})
         return {"fichiers": fichiers, "ignores": ignores}
     if t == "index_http":
@@ -613,6 +618,8 @@ def collecter(client: Client, src: dict, ancien: dict, portails: dict, *, timeou
             cible = racine / spec["nom"]
             chemin = str(cible.relative_to(ROOT))
             vieux = anciens.get(chemin)
+            if vieux and spec.get("permalien"):
+                vieux = {**vieux, "permalien": spec["permalien"]}
             if _fichier_reutilisable(vieux, spec.get("signature")):
                 entree["fichiers"].append({**vieux, "change": False, "verifie_le": maintenant()})
                 inchanges += 1
@@ -645,6 +652,8 @@ def collecter(client: Client, src: dict, ancien: dict, portails: dict, *, timeou
                 inchanges += 1
                 continue
             info = {"url": spec["url"], "chemin": chemin, "signature": spec.get("signature"), **res}
+            if spec.get("permalien"):
+                info["permalien"] = spec["permalien"]
             info.update(decrire(cible))
             if cible.suffix == ".parquet" and "lecture" in info:
                 cible.unlink(missing_ok=True)

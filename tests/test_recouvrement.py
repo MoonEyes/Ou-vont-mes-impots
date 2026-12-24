@@ -21,6 +21,7 @@ DATA = ROOT / "site" / "data" / "recouvrement"
 LAKE = ROOT / "data" / "lake" / "recouvrement"
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "pipeline"))
+from passage_statuts import JOURNAL, page_refusee  # noqa: E402
 from test_neutralite import fautes, textes  # noqa: E402
 import recouvrement as rec  # noqa: E402
 
@@ -484,15 +485,29 @@ def test_citation_retrouvee_malgre_les_coupures():
 # Avec l'entrepôt : relecture des sources, citations, reproductibilité
 # ------------------------------------------------------------------------------------------------------------
 
+# La Commission répond parfois 429 à cette page (non contourné) : l'étape garde alors la version publiée. Seul ce cas,
+# noté au journal du passage, dispense de relire la page ; toute autre absence reste une erreur.
+SANS_PAGE_CE = "page HTML de la Commission européenne refusée (HTTP 429) : ses citations ne sont pas relues"
+
+
 @entrepot
 def test_citations_presentes_dans_les_documents_collectes(estimations):
     pytest.importorskip("pdfplumber")
-    page_ce = [rec.texte_html(LAKE / rec.SOURCES["ce_ecart_tva_2025"]["fichier_collecte"])]
+    html = LAKE / rec.SOURCES["ce_ecart_tva_2025"]["fichier_collecte"]
+    refusee = not html.exists() and page_refusee(JOURNAL, "recouvrement", html.name)
+    page_ce = None if refusee else [rec.texte_html(html)]
     for e in rec.ESTIMATIONS + rec.CONSTATS:
+        if e["document"].endswith(".html") and page_ce is None:
+            continue   # page non obtenue (voir plus bas) : les citations des PDF sont relues quand même
         t = page_ce if e["document"].endswith(".html") else rec.textes_page(e["document"], e["page"])
         assert rec.citation_presente(e["citation"], t), e["id"]
     v = estimations["verification_documents"]
     assert v["citations"] == v["retrouvees"] == len(rec.ESTIMATIONS) + len(rec.CONSTATS) + len(rec.SECURITE_SOCIALE)
+    if refusee:
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+                f.write(f"\n**Essai sauté** : {SANS_PAGE_CE} ; les citations des PDF sont relues.\n")
+        pytest.skip(SANS_PAGE_CE)
 
 
 @entrepot

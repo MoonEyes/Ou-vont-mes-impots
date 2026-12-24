@@ -734,6 +734,27 @@ def _controle_somme(parties: list[list], tout: list) -> dict:
     return out
 
 
+# Code de sortie « rien écrit » : pipeline/tout.py garde la dernière version publiée de logement.
+CODE_INCOMPLET = 3
+
+
+def contredit_les_prestations(doc: dict) -> list[str]:
+    """Départements dont l'ensemble APL, ALF, ALS diffère de la vue des prestations vers laquelle le fichier renvoie
+    (mêmes foyers, montants à 10 euros près). Arrive quand la CNAF révise une année et que les prestations, non
+    produites à ce passage, gardent l'ancienne valeur : les deux vues ne sont pas publiées ainsi."""
+    r = doc["renvoi_total"]
+    if r is None:
+        return []
+    autres = (_charger(r["fichier"]) or {}).get("departements") or {}
+    ecarts = []
+    for code, v in doc["departements"].items():
+        mien, sien = v["aides"]["ensemble"], (autres.get(code) or {}).get(r["cle"])
+        if sien is None or mien[0] != sien[0] or (mien[1] is None) != (sien[1] is None) \
+                or (mien[1] is not None and abs(mien[1] - sien[1]) > 10):
+            ecarts.append(code)
+    return ecarts
+
+
 def produire_aides(sortie: Path, noms: dict[str, str]) -> dict:
     log_dep = lire_caf("caf_type_logement_dep", "al_type_log", TYPES_LOGEMENT, True)
     log_nat = lire_caf("caf_type_logement_nat", "al_type_log", TYPES_LOGEMENT, False)
@@ -750,7 +771,7 @@ def produire_aides(sortie: Path, noms: dict[str, str]) -> dict:
     inconnus = [c for c in codes if c not in noms and c not in HORS_DEPARTEMENTS]
     if inconnus:
         raise SystemExit(f"CNAF : codes de département inconnus {inconnus}")
-    fichiers, serie_france, controles_annees = {}, {}, {}
+    fichiers, serie_france, controles_annees, docs, contraires = {}, {}, {}, {}, []
     for an in annees:
         departements, hors = {}, {}
         ctl = {"aides_moins_ensemble": {"foyers": 0, "montant_eur": 0},
@@ -836,12 +857,19 @@ def produire_aides(sortie: Path, noms: dict[str, str]) -> dict:
                               "CNAF, comparés à la somme des lignes départementales dans `controles`",
         }
         rel = f"logement/aides_personnelles/{an}.json"
-        dump(sortie / "aides_personnelles" / f"{an}.json", doc)
+        docs[an] = doc
+        if codes_contraires := contredit_les_prestations(doc):
+            contraires.append(f"{an} ({len(codes_contraires)} dép.)")
         fichiers[str(an)] = rel
         serie_france[str(an)] = {"aides": france["aides"],
                                  "type_parc": {t: france["type_parc"][t]["ensemble"] for t in NOMS_TYPES_PARC},
                                  "type_logement": {t: france["type_logement"][t]["ensemble"]
                                                    for t in NOMS_TYPES_LOGEMENT}}
+    if contraires:   # rien n'est encore écrit
+        print(f"logement contredirait les prestations publiées : {', '.join(contraires)}", flush=True)
+        raise SystemExit(CODE_INCOMPLET)
+    for an, doc in docs.items():
+        dump(sortie / "aides_personnelles" / f"{an}.json", doc)
     return {"annees": annees, "dernier_mois_publie": f"{dernier[0]}-{dernier[1]:02d}", "fichiers": fichiers,
             "france": serie_france, "controles": controles_annees, "mois_absents_a_la_source": absents}
 

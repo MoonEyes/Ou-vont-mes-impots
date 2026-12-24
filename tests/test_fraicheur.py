@@ -345,3 +345,24 @@ def test_etape_branchee_dans_tout_avant_le_datapackage():
     assert ids.index("fraicheur") < ids.index("datapackage")
     autres = set(ids) - {"fraicheur", "datapackage"}
     assert autres <= set(e.deps), sorted(autres - set(e.deps))   # toutes les étapes de données passent avant
+
+
+def test_une_date_publiee_n_est_pas_effacee_quand_l_entrepot_ne_la_donne_pas(tmp_path):
+    ancien = {"derniere_collecte": "2026-11-17", "derniere_verification": "2026-11-17", "collecte_origine": "manifeste",
+              "statut_collecte": "ok", "publication_source": {"date": "2026-11-03", "nature": "date du portail"}}
+    E = entrees(tmp_path)
+    E.site.joinpath("fraicheur").mkdir(parents=True, exist_ok=True)
+    E.site.joinpath("fraicheur", "index.json").write_text(json.dumps(
+        {"sources": [{"id": "src_muet", **ancien}, {"id": "src_ok", **ancien,
+                      "publication_source": {"date": "2000-01-01", "nature": "périmée"}}]}), encoding="utf-8")
+    s = {x["id"]: x for x in F.construire(E)["sources"]}
+    muet = s["src_muet"]
+    assert muet["derniere_collecte"] == "2026-11-17" and muet["statut"] == "a_jour"
+    assert muet["publication_source"] == {"date": "2026-11-03", "nature": "date du portail" + F.ANTERIEURE}
+    assert s["src_ok"]["publication_source"]["date"] == "2026-11-03"   # ce que dit le manifeste l'emporte
+    # une erreur de ce passage reste dite à côté de la date gardée
+    c = {"derniere_collecte": None, "derniere_verification": "2026-12-24", "origine": "manifeste",
+         "statut_collecte": "erreur", "acces": None, "constat": "réponse HTTP 500", "partiel": False,
+         "version_plus_recente": None}
+    c2, _ = F.reprendre_dates(c, None, ancien)
+    assert c2["derniere_collecte"] == "2026-11-17" and "en erreur : réponse HTTP 500" in c2["constat"] and c2["partiel"]

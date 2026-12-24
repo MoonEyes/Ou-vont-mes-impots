@@ -190,3 +190,26 @@ def test_effectifs_cout_moyen():
             assert "même année" in d["motif_cout_moyen"]
             assert d["millesime_etpt"] == "LFI 2023"
     assert n > 30
+
+
+def test_titulaires_non_resolus_lus_au_stock_sans_nom_de_personne(monkeypatch, tmp_path):
+    import local
+    demandes = []
+
+    def stock(sirens):
+        demandes.append(sirens)
+        return {"552081317": ("5599", "SOCIETE EXEMPLE", "O"), "130025265": ("1000", None, "O"),
+                "130025281": ("5499", "AUTRE SOCIETE", "P")}
+
+    (tmp_path / "sirene_unite_legale.parquet").write_bytes(b"")
+    monkeypatch.setattr(local, "CACHE", tmp_path)
+    monkeypatch.setattr(local, "raisons_sociales", stock)
+    monkeypatch.setattr(sirene, "siren_valide", lambda s: bool(s))
+    connu = {"cj": "7112", "nom": "MINISTERE", "trouve": True}
+    cache = beneficiaires.completer_au_stock({"110000000", "552081317", "130025265", "130025281", "999999999"},
+                                             {"110000000": connu})
+    assert demandes == [{"552081317", "130025265", "130025281", "999999999"}]   # le déjà connu n'est pas relu
+    assert cache["552081317"] == {"cj": "5599", "nom": "SOCIETE EXEMPLE", "trouve": True}
+    assert cache["130025265"] == {"cj": "1000", "trouve": True}                 # personne physique : jamais de nom
+    assert "130025281" not in cache and "999999999" not in cache                # diffusion partielle, absent du stock
+    assert cache["110000000"] is connu
