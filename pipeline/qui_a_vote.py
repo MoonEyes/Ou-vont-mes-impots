@@ -304,6 +304,23 @@ REPRISE = re.compile(r"\barticles?\s+(?:L\.\s?|LO\s|R\.\s?)?\d[^«]*\b(?:est|son
                      r"[ée]e?s?\s*:$")
 CITE_D_ENTREE = re.compile(r"^(?:[IVX]+\s*\.?\s*[-–—]\s*)?«")
 ANNONCE_TEXTE = re.compile(r"(?:\bainsi (?:r[ée]dig[ée]|r[ée]tabli)e?s?|\bsuivante?s?)\s*:$")
+# Amendement qui ajoute des alinéas au projet (« après l'alinéa 40, insérer les deux alinéas suivants : », scrutin 5063)
+AJOUT_ALINEAS = re.compile(r"\b(?:ins[ée]rer|ajouter|compl[ée]ter|substituer)\b[^:«]*\balin[ée]as?\s+"
+                           r"(?:suivants?|ainsi r[ée]dig[ée]s?)\s*[:;\s]*$", re.I)
+NUMEROTATION = re.compile(r"^(?:(?:(?:[IVXL]+|[A-Z]{1,2})(?:\s(?:bis|ter|quater))?\s*\.\s*(?:[-–—]\s*)?)|\d+°\s*|[a-z]\)\s*)*")
+CHANGE_LE_CODE = re.compile(r"\b(?:(?:est|sont) (?:ainsi )?(?:compl[ée]t|modifi|r[ée]dig|r[ée]tabli|abrog|remplac|supprim)|"
+                            r"il est (?:ins[ée]r|ajout|r[ée]tabli))")
+NOMME = re.compile(r"\barticles?\s+(?:L\.\s?|LO\s|R\.\s?)?\d|" + CODE_RE, re.I)
+AVANT_UN_RENVOI = re.compile(r"\b(?:mentionn|pr[ée]vu|vis[ée]|d[ée]fini|fix[ée]|au sens|application|conform|condition|est\b|"
+                             r"sont\b)", re.I)
+
+
+def _est_une_instruction(alinea: str) -> bool:
+    """Un alinéa ajouté qui change le code : l'article ou le code y est nommé avant tout renvoi et tout verbe d'état, puis
+    vient « est complété », « est ainsi modifié », « il est inséré »… Une phrase qui cite seulement n'en est pas une."""
+    t = re.sub(r"«[^»]*»", _blanchir, NUMEROTATION.sub("", alinea))
+    m = NOMME.search(t)
+    return bool(m and not AVANT_UN_RENVOI.search(t[:m.start()]) and CHANGE_LE_CODE.search(t))
 
 
 def _instructions(alineas: list[str]) -> list[str]:
@@ -312,8 +329,11 @@ def _instructions(alineas: list[str]) -> list[str]:
     alinéa proposé soit lui-même cité : sinon les instructions sont en clair et les alinéas cités sont le texte à insérer.
     Le texte à insérer dans
     le code garde le sien (donc reste ignoré), qu'il ait un second niveau ou non : dans ce dernier cas on le reconnaît à
-    « Art. » ou à l'annonce qui le précède, et il dure jusqu'au guillemet fermant."""
-    out, ouvert, insere, annonce, premier = [], False, False, False, False
+    « Art. » ou à l'annonce qui le précède, et il dure jusqu'au guillemet fermant.
+
+    Après « insérer les alinéas suivants » (ou compléter, ajouter, substituer), seuls les alinéas cités qui changent
+    eux-mêmes le code (`_est_une_instruction`) perdent leur guillemet ; le premier alinéa non cité ferme l'ajout."""
+    out, ouvert, insere, annonce, premier, ajout = [], False, False, False, False, False
     for l in alineas:
         if premier:  # l'article proposé n'est cité que si son premier alinéa l'est ; sinon seul le texte inséré l'est
             premier, ouvert = False, bool(CITE_D_ENTREE.match(l))
@@ -325,17 +345,19 @@ def _instructions(alineas: list[str]) -> list[str]:
                 if ferme and t.endswith("»"):
                     t = t[:-1].rstrip()
                 annonce = not insere and bool(ANNONCE_TEXTE.search(t))
-                if not insere:
+                if not insere and (not ajout or _est_une_instruction(t)):
                     l = t
                 insere = insere and not ferme
             else:
                 annonce = False  # texte à deux niveaux, déjà ignoré, ou « « » seul devant un tableau
         elif REECRITURE.match(l):
-            premier, ouvert, insere, annonce = True, False, False, False
+            premier, ouvert, insere, annonce, ajout = True, False, False, False, False
+        elif AJOUT_ALINEAS.search(l):
+            premier, ouvert, insere, annonce, ajout = False, True, False, False, True
         else:
             annonce = False  # ligne de tableau : le texte annoncé est là
             insere = insere and l.count("»") <= l.count("«")
-            ouvert = ouvert and not SECTION.match(l)
+            ouvert = ouvert and not ajout and not SECTION.match(l)
         out.append(l)
     return out
 
