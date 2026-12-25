@@ -283,6 +283,29 @@ def geo_brut(rafraichir=False) -> dict:
             "regions": {r["code"]: r for r in regs}}
 
 
+def garder_anciens_epci(g: dict, comptes) -> dict:
+    """Fusion d'intercommunalites : l'API geographique la sert avant que le nouveau groupement ait des comptes.
+    Une commune garde l'intercommunalite de la version publiee (geo/<dep>.json) tant que la nouvelle n'est pas dans
+    `comptes` (SIREN des comptes OFGL) et que l'ancienne y est ; des que la nouvelle y est, elle est prise. Corrige
+    `g` sur place ; rend {nouveau SIREN: [anciens SIREN gardes]}."""
+    anciens, fiches = {}, {}
+    for p in sorted((OUT / "geo").glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        anciens.update({insee: c.get("epci") for insee, c in d["communes"].items()})
+        fiches.update(d["epci"])
+    gardes = defaultdict(set)
+    for c in g["communes"]:
+        ancien, nouveau = anciens.get(c["code"]), c.get("codeEpci")
+        if nouveau and nouveau not in comptes and ancien != nouveau and ancien in comptes:
+            c["codeEpci"] = ancien
+            g["epcis"].setdefault(ancien, {"code": ancien, "nom": fiches[ancien]["nom"],
+                                           "population": fiches[ancien]["population"]})
+            gardes[nouveau].add(ancien)
+    for nouveau in set(gardes) - {c.get("codeEpci") for c in g["communes"]}:
+        g["epcis"].pop(nouveau, None)
+    return {n: sorted(a) for n, a in sorted(gardes.items())}
+
+
 def sirens_collectivites(con, g: dict) -> dict:
     """SIREN -> (type, code) pour les quatre niveaux (rattachement des attribuants de subventions)."""
     res = {}
@@ -1608,12 +1631,15 @@ def main() -> None:
     con = ddb()
     annees = annees_ofgl(con)
     g = geo_brut()
+    siege = epci_siege(con)
+    for nouveau, anciens_epci in garder_anciens_epci(g, siege).items():
+        print(f"GARDÉ : intercommunalité {nouveau} sans comptes publiés : ses communes restent rattachées à "
+              f"{', '.join(anciens_epci)}", flush=True)
     sirens_coll = sirens_collectivites(con, g)
     tous = sorted(g["departements"])
     deps = tous if a.tous else [d.strip().zfill(2) for d in a.deps.split(",") if d.strip()]
     stats = {"annees": annees}
     if a.etape == "tout":
-        siege = epci_siege(con)
         # Geographie, EPCI, departements, regions, taux : nationaux (entrepot). Communes : par departement (API),
         # les departements deja produits par un passage precedent sont conserves (mode cumulatif).
         stats["geo"] = ecrire_geo(g, siege, tous)

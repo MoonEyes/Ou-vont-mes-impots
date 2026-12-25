@@ -484,3 +484,80 @@ def test_scdl_annee_d_un_export_parquet_ods(tmp_path):
     local.ddb().execute(f"copy (select * from (values (2019, '21180033900882', '52420476500019', 10)) "
                         f"t(ann_e, idattribuant, idbeneficiaire, montant)) to '{p}' (format parquet)")
     assert [r["annee"] for r in local.lire_scdl(local.ddb(), p)] == ["2019"]
+
+
+# --- Fusion d'intercommunalités servie par l'API géographique avant ses comptes -----------------------------------------
+
+
+def _geo_publiee(dossier, communes: dict, epcis: dict):
+    local.dump(dossier / "geo" / "99.json", {
+        "departement": {"code": "99"},
+        "communes": {insee: {"nom": insee, "epci": e} for insee, e in communes.items()},
+        "epci": {s: {"nom": nom, "population": pop, "departement_siege": "99"} for s, (nom, pop) in epcis.items()}})
+
+
+def _geo_api(communes: dict, epcis: dict) -> dict:
+    return {"communes": [{"code": insee, "nom": insee, "codeDepartement": "99", **({"codeEpci": e} if e else {})}
+                         for insee, e in communes.items()],
+            "epcis": {s: {"code": s, "nom": s, "population": 1} for s in epcis}}
+
+
+def _rattachements(g: dict) -> dict:
+    assert len(g["communes"]) == len({c["code"] for c in g["communes"]})  # aucune commune comptée deux fois
+    return {c["code"]: c.get("codeEpci") for c in g["communes"]}
+
+
+def test_fusion_sans_comptes_garde_l_ancien_rattachement_puis_le_nouveau(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "OUT", tmp_path)
+    _geo_publiee(tmp_path, {"99001": "A", "99002": "B"}, {"A": ("CC A", 10), "B": ("CC B", 20)})
+    api = lambda: _geo_api({"99001": "F", "99002": "F", "99003": "F"}, ["F"])
+
+    g = api()
+    assert local.garder_anciens_epci(g, {"A", "B"}) == {"F": ["A", "B"]}
+    # 99003, absente de la publication (commune nouvelle), n'a pas d'ancien rattachement : celui de l'API
+    assert _rattachements(g) == {"99001": "A", "99002": "B", "99003": "F"}
+    assert set(g["epcis"]) == {"A", "B", "F"} and g["epcis"]["A"] == {"code": "A", "nom": "CC A", "population": 10}
+
+    g = api()
+    g["communes"].pop()
+    local.garder_anciens_epci(g, {"A", "B"})
+    assert set(g["epcis"]) == {"A", "B"}                  # la nouvelle, sans commune, ne compte pas en plus
+
+    g = api()
+    assert local.garder_anciens_epci(g, {"A", "B", "F"}) == {}
+    assert _rattachements(g) == {"99001": "F", "99002": "F", "99003": "F"} and set(g["epcis"]) == {"F"}
+
+
+def test_changement_de_rattachement_hors_fusion_sans_comptes_suit_l_api(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "OUT", tmp_path)
+    _geo_publiee(tmp_path, {"99001": "A", "99002": "A", "99003": "SANS"}, {"A": ("CC A", 10), "SANS": ("CC S", 5)})
+    # 99001 rejoint une intercommunalité qui a des comptes, 99002 sort de toute intercommunalité, 99003 quitte une
+    # intercommunalité qui n'avait pas de comptes non plus
+    g = _geo_api({"99001": "C", "99002": None, "99003": "F"}, ["C", "F"])
+    assert local.garder_anciens_epci(g, {"A", "C"}) == {}
+    assert _rattachements(g) == {"99001": "C", "99002": None, "99003": "F"} and set(g["epcis"]) == {"C", "F"}
+
+
+def test_premiere_publication_sans_ancien_rattachement(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "OUT", tmp_path)
+    g = _geo_api({"99001": "F"}, ["F"])
+    assert local.garder_anciens_epci(g, set()) == {} and _rattachements(g) == {"99001": "F"}
+
+
+@pytest.mark.parametrize("etape", ["index", "decisions"])
+def test_commande_locale_applique_les_anciens_rattachements(tmp_path, monkeypatch, etape):
+    monkeypatch.setattr(local, "OUT", tmp_path)
+    _geo_publiee(tmp_path, {"99001": "A"}, {"A": ("CC A", 10)})
+    g = _geo_api({"99001": "F"}, ["F"])
+    g["departements"] = {"99": {}}
+    vus = []
+    monkeypatch.setattr(sys, "argv", ["local.py", etape])
+    monkeypatch.setattr(local, "ddb", lambda: None)
+    monkeypatch.setattr(local, "annees_ofgl", lambda con: ["2025"])
+    monkeypatch.setattr(local, "geo_brut", lambda: g)
+    monkeypatch.setattr(local, "epci_siege", lambda con: {"A": "99"})
+    monkeypatch.setattr(local, "sirens_collectivites", lambda con, g: vus.append(set(g["epcis"])))
+    monkeypatch.setattr(local, "decisions", lambda con, sirens, g: {})
+    monkeypatch.setattr(local, "ecrire_index", lambda g, annees: _rattachements(g))
+    local.main()
+    assert vus == [{"A"}] and _rattachements(g) == {"99001": "A"}

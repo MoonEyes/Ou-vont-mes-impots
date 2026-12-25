@@ -25,6 +25,7 @@ Chaque passage est borné (`--budget`, 480 s par défaut) ; l'export OFGL filtr�
 1. `index.json` : `communes.<insee>` est un masque de bits ; le bloc `blocs[i]` est disponible si `(valeur >> i) & 1`. `sirens.departements` et `sirens.regions` donnent le SIREN à utiliser pour `decisions/<siren>/` et `budgets/fonctions/<siren>.json`.
 2. `geo/<dep>.json` (département = 2 premiers caractères du code INSEE, 3 en outre-mer) : `communes.<insee> = {nom, population, siren, epci, departement, region}`, `epci.<siren> = {nom, population, departement_siege}`.
 3. Les comptes de l'EPCI sont dans `budgets/epci/<departement_siege>.json` (siège selon l'OFGL ; un EPCI peut déborder du département).
+4. Fusion d'EPCI : l'API géographique la sert avant que le nouveau groupement ait des comptes. Tant qu'il n'est pas dans les comptes OFGL, ses communes gardent l'EPCI de la version publiée (s'il a des comptes) ; dès qu'il y est, il est pris (`local.garder_anciens_epci`). L'ancien rattachement est lu dans `geo/<dep>.json` : sans version publiée qui le porte, celui de l'API s'applique.
 
 ## Budgets (`budgets/communes/<dep>.json`, `budgets/epci/<dep>.json`, `budgets/departements.json`, `budgets/regions.json`)
 
