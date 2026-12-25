@@ -83,7 +83,9 @@ def sans_citations(rel: str, doc):
     (test_phrases_du_rapport_de_passage_neutres)."""
     if rel != "mise_a_jour.json":
         return doc
-    etapes = [{**{k: v for k, v in e.items() if k != "motif"},
+    # « gardée en partie » : messages GARDÉ de nos modules, rédigés par nous, donc contrôlés
+    etapes = [{**{k: v for k, v in e.items()
+                  if k != "motif" or str(v).startswith("version précédente gardée en partie")},
                "sources_inaccessibles": [{k: v for k, v in s.items() if k != "constat"}
                                          for s in e.get("sources_inaccessibles") or []]} for e in doc["etapes"]]
     return {**doc, "etapes": etapes}
@@ -109,6 +111,10 @@ def test_citations_techniques_ignorees_textes_rediges_controles():
                                                      "sources_inaccessibles": [{"commande": "x", "constat": cite}]}]}
     assert [c for c, t in textes(sans_citations("mise_a_jour.json", doc)) if fautes(t)] == ["avertissement"]
     # la dispense ne vaut que pour le rapport de passage : ailleurs, motif et constat sont rédigés
+    garde = {"etapes": [{"etape": "local", "motif": "version précédente gardée en partie : un record"}]}
+    assert [c for c, t in textes(sans_citations("mise_a_jour.json", garde)) if fautes(t)] == ["motif"]
+    reste = sans_citations("mise_a_jour.json", doc)["etapes"]
+    assert [(e["etape"], e["sources_inaccessibles"]) for e in reste] == [("base", [{"commande": "x"}])]
     autre = [c for c, t in textes(sans_citations("sport/index.json", doc)) if fautes(t)]
     assert autre == ["avertissement", "motif", "constat"]
 
@@ -120,7 +126,7 @@ def test_phrases_du_rapport_de_passage_neutres():
     import textwrap
 
     import tout
-    phrases = [n.value for f in (tout.lancer_etape, tout.nommer_refus, tout.ecrire_rapport, tout.passage)
+    phrases = [n.value for f in (tout.executer, tout.lancer_etape, tout.nommer_refus, tout.ecrire_rapport, tout.passage)
                for n in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(f))))
                if isinstance(n, ast.Constant) and isinstance(n.value, str)]
     assert any("dernière version publiée" in p for p in phrases)

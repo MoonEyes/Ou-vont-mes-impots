@@ -11,7 +11,7 @@ DETTE = SITE / "dette"
 sys.path.insert(0, str(ROOT / "pipeline"))
 import dette  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
-from version_gardee import gardee  # noqa: E402
+from version_gardee import annees_a_comparer, gardee  # noqa: E402
 
 if not (DETTE / "index.json").exists():
     pytest.skip("site/data/dette absent : lancer `python pipeline/dette.py produire`", allow_module_level=True)
@@ -73,11 +73,11 @@ def test_programme_117_trous_explicites_et_jamais_additionne():
         if v["md"] is None:
             assert v["motif"]
     r117 = json.loads((SITE / "realisations" / "117.json").read_text(encoding="utf-8"))
-    for x in r117["prevu_depense"]["annees"]:
-        # dette gardée : seules les années qu'elle publiait déjà en exécution se comparent
-        if gardee("dette") and annees.get(str(x["annee"]), {}).get("statut") != "exécution":
-            continue
-        if x.get("depense_constatee_eur") is not None:
+    constatees = [x for x in r117["prevu_depense"]["annees"] if x.get("depense_constatee_eur") is not None]
+    publiees = [int(a) for a, v in annees.items() if v["statut"] == "exécution"]
+    comparees = annees_a_comparer(publiees, [x["annee"] for x in constatees], gardee("dette"))
+    for x in constatees:
+        if x["annee"] in comparees:
             assert abs(annees[str(x["annee"])]["md"] - x["depense_constatee_eur"] / 1e9) < 1e-3
     assert "jamais additionnées" in ITR["avertissement"]
 

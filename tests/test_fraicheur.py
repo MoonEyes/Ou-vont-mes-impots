@@ -318,7 +318,6 @@ def test_fichier_publie_conforme_au_schema_et_coherent():
             assert s["millesime_origine"] in ("source", "page") and s["fichier_millesime"], s["id"]
 
 
-@pytestmark_publie
 def test_erreur_de_verification_sans_adresse_de_requete(tmp_path):
     """L'explication affichée reprend le constat : ni adresse ni message brut du serveur."""
     E = entrees(tmp_path)
@@ -330,6 +329,7 @@ def test_erreur_de_verification_sans_adresse_de_requete(tmp_path):
         assert F.collecte(E, {"id": "budget_etat_vert", "origine": "sources.json"}, {})["constat"] == court
 
 
+@pytestmark_publie
 def test_textes_affiches_au_lexique_neutre():
     """Tout texte destiné à l'écran (titres, libellés, explications, constats) suit docs/lexique_neutre.json ; les
     identifiants, chemins et adresses ne sont pas de la rédaction."""

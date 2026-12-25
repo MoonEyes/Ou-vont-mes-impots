@@ -122,7 +122,9 @@ def test_ensemble_identique_a_la_vue_des_prestations(an, rel):
     d = charger(rel)
     r = d["renvoi_total"]
     if r is None:
-        if gardee("logement"):   # année arrivée dans les prestations après la version gardée
+        # année arrivée dans les prestations après la version gardée : postérieure à tous les renvois publiés
+        renvoyees = [a for a, f in annees_aides() if charger(f)["renvoi_total"]]
+        if gardee("logement") and renvoyees and an > max(renvoyees):
             return
         assert an not in (charger("prestations/index.json")["fichiers"]["departements"]
                           if (SITE / "prestations" / "index.json").exists() else {})

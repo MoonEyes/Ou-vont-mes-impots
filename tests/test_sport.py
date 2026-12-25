@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "pipeline"))
 import sirene  # noqa: E402
 import sport  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
-from version_gardee import gardee  # noqa: E402
+from version_gardee import annees_a_comparer, gardee  # noqa: E402
 
 PUBLIE, NON_PUBLIE = "publié", "non publié en données ouvertes"
 
@@ -121,10 +121,7 @@ def test_budget_repris_tel_quel_des_realisations():
         b = BUDGET["programmes"][p]["annees"]
         ancien = gardee("sport")   # sport garde sa version : realisations peut avoir une année ou un montant de plus
         source = {a["annee"]: a for a in r}
-        if ancien:
-            assert b and {a["annee"] for a in b} <= set(source), p
-        else:
-            assert [a["annee"] for a in b] == list(source), p
+        assert [a["annee"] for a in b] == annees_a_comparer([a["annee"] for a in b], source, ancien), p
         for x in b:
             for champ in ("depense_constatee_eur", "vote_lfi_eur"):
                 if not (ancien and x[champ] is None):
@@ -133,11 +130,8 @@ def test_budget_repris_tel_quel_des_realisations():
     ans = next(o for o in ops["operateurs"] if o["id"] == "ans")
     a = BUDGET["agence_nationale_du_sport"]
     annees = [str(x["annee"]) for x in a["annees"]]
-    assert a["siren"] == ans["siren"] and annees
-    if gardee("sport"):
-        assert set(annees) <= set(ans["annees"])
-    else:
-        assert annees == sorted(ans["annees"])
+    assert a["siren"] == ans["siren"]
+    assert annees == annees_a_comparer(annees, ans["annees"], gardee("sport"))
     for x in a["annees"]:
         assert x["financement_etat_total_cp_eur"] == ans["annees"][str(x["annee"])].get("financement_etat_total_cp_eur")
 
