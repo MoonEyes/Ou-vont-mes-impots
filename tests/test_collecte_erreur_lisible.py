@@ -1,0 +1,79 @@
+"""La ligne d'erreur de collecte.py garde la cause (code HTTP, coupure) quelle que soit la longueur de l'adresse :
+tout.py reconnaît la panne, l'étape produit sur l'ancienne copie et le dit. Un 404 reste un échec. Sans réseau."""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "pipeline"))
+import tout  # noqa: E402
+
+LONGUE = "https://portail-au-nom-assez-long.example.gouv.fr/api/explore/v2.1/" + "repertoire/" * 20 + "donnees.csv"
+
+# Le vrai collecte.main sur une source à un fichier, ancienne copie présente ; seuls le réseau et les chemins changent.
+SCRIPT = f"""
+import sys; sys.path.insert(0, {str(ROOT / "collecte")!r})
+from pathlib import Path
+import requests
+import collecte as C
+base, panne, url = Path(sys.argv[1]), sys.argv[2], {LONGUE!r}
+C.ROOT, C.LAKE, C.MANIFEST = base, base / "data" / "lake", base / "data" / "lake" / "manifest.json"
+C.time.sleep = lambda s: None
+src = {{"id": "m", "type": "urls", "domaine": "etat", "titre": "T", "urls": [{{"url": url, "nom": "a.csv"}}]}}
+C.charger_catalogue = lambda: {{"portails": {{}}, "sources": [src]}}
+
+class Reponse:
+    def __init__(self, code, corps=b""):
+        self.status_code, self.corps, self.headers, self.text = code, corps, {{}}, "introuvable"
+    def iter_content(self, n):
+        if panne == "coupure_transfert":
+            raise requests.exceptions.ChunkedEncodingError("x" * 300)
+        yield self.corps
+    def close(self): pass
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+class Session:
+    headers = {{}}
+    def get(self, u, **kw):
+        if panne == "ok":
+            return Reponse(200, b"a\\n1\\n")
+        if panne == "coupure":
+            raise requests.ConnectionError("x" * 300)
+        return Reponse(200 if panne == "coupure_transfert" else int(panne))
+
+Client = C.Client
+C.Client = lambda **kw: Client(pause=0, session=Session())
+sys.exit(C.main(["m"]))
+"""
+
+
+def lancer(tmp_path, panne):
+    script = tmp_path / "collecter.py"
+    script.write_text(SCRIPT, encoding="utf-8")
+    cmd = (str(script), str(tmp_path), panne)
+    assert tout.executer((str(script), str(tmp_path), "ok"), 120, "").code == 0
+    copie = tmp_path / "data" / "lake" / "etat" / "m" / "a.csv"
+    e = tout.Etape(id="essai", titre="essai", deps=(), sorties=(), collecter=(cmd,),
+                   produire=(("-c", f"print(open({str(copie)!r}).read())"),), duree_estimee_s=1, duree_max_s=120)
+    r = tout.lancer_etape(e, argparse.Namespace(sans_reseau=False), time.monotonic() + 3600, None)
+    assert copie.read_bytes() == b"a\n1\n"
+    return r
+
+
+@pytest.mark.parametrize("panne, cause", [("503", "HTTP 503"), ("429", "HTTP 429"), ("coupure", "ConnectionError"),
+                                          ("coupure_transfert", "ChunkedEncodingError")])
+def test_panne_passagere_garde_l_ancienne_copie_et_le_dit(tmp_path, panne, cause):
+    r = lancer(tmp_path, panne)
+    assert r["statut"] == "produit", r["motif"]
+    assert len(r["sources_inaccessibles"]) == 1 and cause in r["sources_inaccessibles"][0]["constat"]
+
+
+def test_404_reste_un_echec_visible(tmp_path):
+    r = lancer(tmp_path, "404")
+    assert r["statut"] == "echec" and "HTTP 404" in r["motif"] and not r["sources_inaccessibles"]
