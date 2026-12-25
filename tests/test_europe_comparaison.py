@@ -186,3 +186,72 @@ def test_page_de_panne_eurostat_garde_la_version_publiee(tmp_path, monkeypatch, 
         assert "indisponible" in capsys.readouterr().out
     else:
         assert "introuvable" in str(e.value.code)
+
+
+def test_source_injoignable_rien_n_est_ecrit(tmp_path, monkeypatch, capsys):
+    """Source en échec au manifeste (réseau coupé, 403, 429) : la collecte la signale au passage, la production sort
+    en code 3 sans rien écrire, donc la version publiée et sa date restent. Aucun réseau."""
+    sys.path.insert(0, str(ROOT / "pipeline"))
+    import europe_comparaison
+    import tout
+
+    lac = tmp_path / "lake" / "europe"
+    lac.mkdir(parents=True)
+    monkeypatch.setattr(europe_comparaison, "LAKE", lac)
+    monkeypatch.setattr(europe_comparaison, "DOCS", lac / "eu_comparaison_documents")
+
+    def collecte_en_panne(argv, **kw):
+        m = {sid: {"statut": "ok"} for sid, _, _ in europe_comparaison.SOURCES.values()}
+        m["eu_comparaison_pib"] = {"statut": "erreur", "erreur": "ProxyError", "collecte_le": "2026-12-25T00:00:00Z"}
+        (lac.parent / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(europe_comparaison.subprocess, "call", collecte_en_panne)
+    europe_comparaison.main(["collecter"])
+    ligne = capsys.readouterr().out.strip()
+    # les deux filtres de pipeline/tout.py pour noter la source dans `sources_inaccessibles`
+    assert tout.RESEAU.search(ligne) and "inaccessible" in ligne and "eu_comparaison_pib" in ligne
+    with pytest.raises(SystemExit) as e:
+        europe_comparaison.produire(tmp_path / "sortie")
+    assert e.value.code == 3 and not (tmp_path / "sortie").exists()
+
+
+def test_article_reecrit_pendant_la_panne_reste_une_erreur(tmp_path, monkeypatch):
+    """Code 3 seulement si toutes les citations manquantes sont dans des pages de panne ; sinon erreur qui nomme le
+    document réécrit."""
+    sys.path.insert(0, str(ROOT / "pipeline"))
+    import europe_comparaison
+
+    for _, _, doc, _, _, _ in europe_comparaison.AVERTISSEMENTS:
+        (tmp_path / doc).write_text("<title>Statistics Explained — Temporary unavailability</title>", encoding="utf-8")
+    (tmp_path / "gov_10a_exp_esms.htm").write_text("<title>Metadata</title> texte réécrit", encoding="utf-8")
+    monkeypatch.setattr(europe_comparaison, "DOCS", tmp_path)
+    with pytest.raises(SystemExit) as e:
+        europe_comparaison.verifier_citations()
+    assert "gov_10a_exp_esms.htm" in str(e.value.code) and "se_cofog.htm" not in str(e.value.code)
+
+
+def test_page_de_panne_ne_remplace_pas_la_copie_en_cache(tmp_path):
+    """Page de panne servie en HTTP 200 : refusée par le contrôle d'intégrité du collecteur, la copie reste."""
+    sys.path.insert(0, str(ROOT / "collecte"))
+    import collecte
+
+    class Reponse:
+        status_code, headers = 200, {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def iter_content(self, n):
+            yield (b"<!doctype html><html><head><title>Statistics Explained \xe2\x80\x94 Temporary unavailability"
+                   b"</title></head><body></body></html>")
+
+    client = type("Client", (), {"get": lambda self, url, **kw: Reponse()})()
+    cible = tmp_path / "se_cofog.htm"
+    cible.write_bytes(b"<html><title>Government expenditure</title>bonne copie</html>")
+    with pytest.raises(collecte.IntegriteInvalide):
+        collecte.telecharger(client, "https://exemple.invalid/x", cible, essais_flux=1)
+    assert b"bonne copie" in cible.read_bytes() and list(tmp_path.iterdir()) == [cible]
