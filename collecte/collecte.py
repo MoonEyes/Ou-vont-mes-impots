@@ -622,7 +622,9 @@ def collecter(client: Client, src: dict, ancien: dict, portails: dict, *, timeou
             if vieux and spec.get("permalien"):
                 vieux = {**vieux, "permalien": spec["permalien"]}
             if _fichier_reutilisable(vieux, spec.get("signature")):
-                entree["fichiers"].append({**vieux, "change": False, "verifie_le": maintenant()})
+                verifie = {**vieux, "change": False, "verifie_le": maintenant()}
+                verifie.pop("donnees_anterieures", None)  # la nouvelle verification a reussi
+                entree["fichiers"].append(verifie)
                 inchanges += 1
                 continue
             if spec.get("ted"):
@@ -649,8 +651,10 @@ def collecter(client: Client, src: dict, ancien: dict, portails: dict, *, timeou
                     anciens_conserves += 1
                 continue
             if res.get("inchange"):
-                entree["fichiers"].append({**vieux, "change": False, "verifie_le": maintenant(),
-                                           "signature": spec.get("signature")})
+                verifie = {**vieux, "change": False, "verifie_le": maintenant(),
+                           "signature": spec.get("signature")}
+                verifie.pop("donnees_anterieures", None)  # HTTP 304 : version confirmee
+                entree["fichiers"].append(verifie)
                 inchanges += 1
                 continue
             info = {"url": spec["url"], "chemin": chemin, "signature": spec.get("signature"), **res}
