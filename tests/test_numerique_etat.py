@@ -6,6 +6,7 @@ Les tests sur site/data/numerique_etat tournent sans réseau ni entrepôt ; la r
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import os
@@ -588,8 +589,9 @@ def _classeur(chemin, lignes, feuille="Feuil1"):
     wb.save(chemin)
 
 
-ENTETE_PANORAMA = ["Nom du projet", "Date de publication", "Ministère porteur", "Coût estimé"]
-EDITION = [ENTETE_PANORAMA, ["PROJET A", "2025-12-01", "MI", 1]]
+ENTETE_PANORAMA = ["Nom du projet", "Date de publication", "Ministère porteur", "Coût estimé", "Début",
+                   "Durée prévisionnelle", "Financement", "Ministère nom complet", "Description"]
+EDITION = [ENTETE_PANORAMA, ["PROJET A", "2025-12-01", "MI", 1, "2020-01-01", 3, "354", "Intérieur", "Objet"]]
 
 
 def _entrepot_invente(tmp_path, monkeypatch, classeurs: dict) -> None:
@@ -653,3 +655,137 @@ def test_erreur_de_code_jamais_prise_pour_un_format(tmp_path, monkeypatch):
     monkeypatch.setattr(ne, "construire_panorama", bogue)
     with pytest.raises(KeyError):
         ne.main(["produire", "--sortie", str(tmp_path / "sortie")])
+
+
+# --- Variantes de format, lecteur par lecteur : refusées, jamais publiées avec des valeurs vides ----------------------
+
+JOUR = dt.datetime(2021, 6, 15)
+ENTETE_PANO = ["Nom du projet", "Date de publication", "Ministère porteur", "Ministère nom complet", "Début",
+               "Durée prévisionnelle", "Coût estimé", "Financement", "Coût estimé par tranche",
+               "Description", "Projet interministériel"]
+ENTETE_FR = ["Code dispositif", "Libellé dispositif", "Ministère", "Direction ou opérateur", "Titre du projet",
+             "Montant accordé", "Date de décision", "Département"]
+ENTETE_FITN8 = ["Année", "Projet", "Ministère(s) Porteur(s)", "Direction(s) / Etabl.", "Coût Total Projet",
+                "Montant FITN8 octroyé (P363)"]
+ENTETE_ITN7 = ["SGAR", "Nom du département concerné", "Nom du projet", "Collectivité candidate",
+               "Code INSEE correspondant", "Type de projet", "Montant total du projet", "Montant financé"]
+ENTETE_FTAP = ["Guichet", "Projet", "Programme", "Ministère (centre financier)", "Porteur", "Montant attribué", "Résumé"]
+ENTETE_FAST = ["AAP FAST", "Lauréats", "Projet", "Descriptif du projet", "Financement total octroyé", "dont coaching"]
+
+
+def _valides() -> dict:
+    """Jeux inventés au format actuel : {lecteur: {nom de fichier: [lignes]}}."""
+    return {
+        "panorama": {"p.xlsx": [list(ENTETE_PANO)] + [[f"PROJET {i}", "2025-12-01", "MI", "Intérieur", "2020-01-01", 3, 10, "354", "", "Objet", "Non"]
+                                                for i in range(4)]},
+        "france_relance": {"fr.xlsx": [list(ENTETE_FR)] + [["D1", "Dispositif", "[Intérieur]", "Préfecture", f"Titre {i}", 1000,
+                                                      JOUR, "Paris (75)"] for i in range(4)]},
+        "ditp": {"fitn8.xlsx": [list(ENTETE_FITN8)] + [[JOUR, f"Projet {i}", "MI", "DGFiP", 200, 100] for i in range(4)],
+                 "itn7.xlsx": [list(ENTETE_ITN7)] + [["Bretagne", "35 - Ille-et-Vilaine", f"Projet {i}", "Commune de Rennes",
+                                                "35238", "Type", 200, 100] for i in range(4)]},
+        "ftap": {"a.csv": [list(ENTETE_FTAP)] + [["G", f"Projet {i}", "", "Intérieur", "Ministère de l'intérieur", "1 000 €",
+                                            "r"] for i in range(4)]},
+        "fast": {"f.xlsx": [["Récapitulatif"], list(ENTETE_FAST),
+                            ["1er appel à projets JUIN 2019", "Région Grand Est", "Union", "Objet", 70000, ""],
+                            ["", "DIHAL", "Bidonvilles", "Objet", 35000, ""]]},
+    }
+
+
+def _lire(lecteur, classeurs, tmp_path, monkeypatch, separateur=";", encodage="utf-8"):
+    for nom, lignes in classeurs.items():
+        if nom.endswith(".csv"):
+            texte_csv = "".join(separateur.join(str(c) for c in r) + "\r\n" for r in lignes)
+            (tmp_path / nom).write_bytes(texte_csv.encode(encodage))
+        else:
+            _classeur(tmp_path / nom, lignes, "Volet 1" if "itn7" in nom else "Feuil1")
+    sid = ne.SOURCES[lecteur]["id"]
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({sid: {"statut": "ok", "fichiers": [{"chemin": n} for n in classeurs]}}), encoding="utf-8")
+    monkeypatch.setattr(ne, "ROOT", tmp_path)
+    monkeypatch.setattr(ne, "MANIFESTE", tmp_path / "manifest.json")
+    monkeypatch.setattr(ne, "lien_action", lambda *_: {})
+    if lecteur == "panorama":
+        return ne.lire_panorama(set(), {})
+    return getattr(ne, f"construire_{lecteur}")(set(), {}, "2026-12-24")
+
+
+@pytest.mark.parametrize("lecteur", ["panorama", "france_relance", "ditp", "ftap", "fast"])
+def test_format_actuel_accepte(lecteur, tmp_path, monkeypatch):
+    assert _lire(lecteur, _valides()[lecteur], tmp_path, monkeypatch)
+
+
+def _renommer(colonne, nouveau="Autre"):
+    def f(lignes):
+        entete = next(r for r in lignes if colonne in r)
+        entete[entete.index(colonne)] = nouveau
+    return f
+
+
+def _colonne(entete, valeur, sauf=0):
+    """Toutes les cellules de la colonne (après les `sauf` premières lignes de données) prennent `valeur`."""
+    def f(lignes):
+        i0 = next(i for i, r in enumerate(lignes) if entete in r)
+        j = lignes[i0].index(entete)
+        for r in lignes[i0 + 1 + sauf:]:
+            r[j] = valeur
+    return f
+
+
+def _intitules(lignes):
+    for r in lignes[2:]:
+        if r[0]:
+            r[0] = "Appel à projets du printemps"
+
+
+def _decalage(lignes):
+    for i, r in enumerate(lignes[1:]):
+        r.insert(1, "Région" if i == 0 else "x")
+
+
+VARIANTES = [
+    ("panorama", "p.xlsx", _renommer("Coût estimé")), ("panorama", "p.xlsx", _colonne("Coût estimé", "10 M€")),
+    ("panorama", "p.xlsx", _renommer("Durée prévisionnelle")), ("panorama", "p.xlsx", _colonne("Début", "T1 2020")),
+    ("panorama", "p.xlsx", _renommer("Ministère porteur")), ("panorama", "p.xlsx", _renommer("Financement")),
+    ("panorama", "p.xlsx", lambda l: l.__delitem__(slice(1, None))),
+    ("panorama", "p.xlsx", _renommer("Ministère nom complet")), ("panorama", "p.xlsx", _renommer("Description")),
+    ("panorama", "p.xlsx", _colonne("Projet interministériel", "O")),
+    ("ditp", "fitn8.xlsx", _colonne("Direction(s) / Etabl.", "")),
+    ("ditp", "itn7.xlsx", _colonne("Code INSEE correspondant", "n° 35238")),
+    ("france_relance", "fr.xlsx", _colonne("Montant accordé", "1.000,00 EUR")),
+    ("france_relance", "fr.xlsx", _colonne("Montant accordé", "")),
+    ("france_relance", "fr.xlsx", _colonne("Date de décision", "15/06/2021")),
+    ("france_relance", "fr.xlsx", _colonne("Date de décision", "15/06/2021", sauf=2)),
+    ("france_relance", "fr.xlsx", _colonne("Département", "75 - Paris")),
+    ("france_relance", "fr.xlsx", _colonne("Ministère", "")),
+    ("ditp", "fitn8.xlsx", _colonne("Année", "2021")),
+    ("ditp", "fitn8.xlsx", _colonne("Montant FITN8 octroyé (P363)", "100 k€")),
+    ("ditp", "fitn8.xlsx", _colonne("Coût Total Projet", "")),
+    ("ditp", "itn7.xlsx", _colonne("Montant financé", "100 k€")),
+    ("ditp", "itn7.xlsx", _colonne("Nom du département concerné", "Ille-et-Vilaine (35)")),
+    ("ditp", "itn7.xlsx", _renommer("Type de projet")),
+    ("ftap", "a.csv", _colonne("Montant attribué", "1 k€")), ("ftap", "a.csv", _renommer("Porteur")),
+    ("ftap", "a.csv", lambda l: l.append(["Total"])), ("ftap", "a.csv", lambda l: l[2].insert(1, "en trop")),
+    ("ftap", "a.csv", lambda l: l.__delitem__(slice(1, None))),
+    ("fast", "f.xlsx", _intitules), ("fast", "f.xlsx", _colonne("Financement total octroyé", "70 k€")),
+    ("fast", "f.xlsx", _decalage), ("fast", "f.xlsx", _renommer("AAP FAST", "Appel")),
+]
+
+
+@pytest.mark.parametrize("lecteur, fichier, variante", VARIANTES)
+def test_format_change_refuse(lecteur, fichier, variante, tmp_path, monkeypatch):
+    classeurs = _valides()[lecteur]
+    variante(classeurs[fichier])
+    with pytest.raises(ne.FormatSource):
+        _lire(lecteur, classeurs, tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("separateur, encodage", [(",", "utf-8"), ("\t", "utf-8"), (";", "cp1252"), (";", "utf-16")])
+def test_csv_ftap_separateur_ou_encodage_change(separateur, encodage, tmp_path, monkeypatch):
+    with pytest.raises(ne.FormatSource):
+        _lire("ftap", _valides()["ftap"], tmp_path, monkeypatch, separateur, encodage)
+
+
+def test_classeur_itn7_renomme_refuse(tmp_path, monkeypatch):
+    c = _valides()["ditp"]
+    with pytest.raises(ne.FormatSource):
+        _lire("ditp", {"fitn8.xlsx": c["fitn8.xlsx"], "volet-deconcentre.xlsx": c["itn7.xlsx"]}, tmp_path, monkeypatch)
