@@ -1730,8 +1730,9 @@ def totaux_publies(totaux: dict) -> dict:
 def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
     """Version gardée moins les organisations publiées que les règles excluent désormais (`exclues` : identifiant ->
     (motif, apport lu dans le répertoire du jour)). Dépenses : celles de la ligne publiée (exact). Activités, cibles
-    et domaines : ceux du répertoire du jour, exacts si l'organisation n'y a rien ajouté depuis la publication, sinon
-    comptés dans `agregats_approches`. Renvoie (documents, comptes de l'index), None si rien à retirer."""
+    et domaines : ceux du répertoire du jour. Quand la ligne publiée ne permet pas de prouver que c'est ce qui avait
+    été publié, l'organisation est comptée dans `agregats_approches`. Renvoie (documents, comptes de l'index), None si
+    rien à retirer."""
     f_orgs, f_min = SORTIE / "lobbying" / "organisations.json", SORTIE / "lobbying" / "ministeres.json"
     orgs = json.loads(f_orgs.read_text(encoding="utf-8"))
     retirees = [o for o in orgs["organisations"] if o[0] in exclues]
@@ -1755,7 +1756,18 @@ def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
                     t["tranches_ouvertes"] -= 1
                 else:
                     t["depense_max_eur"] -= haut
-        approches += (apport["n_activites"], apport["n_actions"]) != (o[6], o[7])
+        # Ex aequo : on compare les nombres, pas l'ordre. Plus de cinq : la ligne ne permet pas de tout vérifier.
+        comptes = ((o[8], apport["domaines"]), (o[9], apport["noms_cibles"]))
+        dit_pareil = ((apport["n_activites"], apport["n_actions"], apport["depenses"]) == (o[6], o[7], o[5])
+                      and all(len(publie) == min(5, len(jour)) and all(jour[nom] == n for nom, n in publie)
+                              for publie, jour in comptes))
+        # La ligne ne dit ni la fonction ni l'année de chaque cible, ni quels domaines vont avec : sans preuve, approché.
+        noms = {nom for nom, _ in o[9]}
+        a_verifier = (any(len(jour) > 5 for _, jour in comptes)
+                      or len({an for an, _, _ in o[5]} | set(apport["activites_par_annee"])) > 1
+                      or any(sum(k[1] == nom for k in cibles) > 1 for nom in noms)
+                      or (o[6] > 1 and len(apport["domaines"]) > 1))
+        approches += not dit_pareil or a_verifier
         for an, n in apport["activites_par_annee"].items():
             if str(an) in totaux:
                 totaux[str(an)]["activites"] = max(0, totaux[str(an)]["activites"] - n)
@@ -1879,8 +1891,9 @@ def produire_influence(pubs: list[dict]) -> dict:
                         t["depense_max_eur"] += tr[1]
         if motif:
             if ident in deja and ident not in non_verifiees:
-                exclues[ident] = (motif, {**apport, "domaines": domaines, "n_activites": n_activites,
-                                          "n_actions": n_act})
+                exclues[ident] = (motif, {**apport, "domaines": domaines, "noms_cibles": cibles,
+                                          "depenses": sorted(depenses),
+                                          "n_activites": n_activites, "n_actions": n_act})
             exclus["organisations"] += 1; exclus["motifs"][motif] += 1; exclus["actions"] += n_act
             continue
         for d in domaines:

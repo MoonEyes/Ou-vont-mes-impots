@@ -10,10 +10,13 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 
 import requests
+
+from fetch import ATTENTE_MAX_429_S, delai_demande
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "data" / "lake" / "_cache" / "recherche_entreprises.json"
@@ -131,15 +134,65 @@ def _sauver(cache: dict) -> None:
     cache.update(fusion)
 
 
-def _interroger(siren: str) -> dict | None:
-    """Renvoie l'entree de cache, ou None si l'API est injoignable (on reessaiera plus tard)."""
+# Refus 429 : etat partage par tous les fils et tous les appels du processus, donc pour tout le passage.
+_frein = {"arret": False, "jusqua": 0.0, "creneau": 0.0}
+_verrou_frein = threading.Lock()
+
+
+def _freiner(secondes: float) -> None:
+    with _verrou_frein:
+        _frein["jusqua"] = max(_frein["jusqua"], time.monotonic() + secondes)
+
+
+def _arreter(motif: str) -> None:
+    with _verrou_frein:
+        deja, _frein["arret"] = _frein["arret"], True
+    if not deja:
+        print(f"  {API} -> HTTP 429 : {motif}, plus aucune demande pendant ce passage", file=sys.stderr)
+
+
+def _attendre(limite: float = float("inf")) -> bool:
+    """Attend la fin du delai demande ; apres un 429, chaque depart, meme tardif, prend un creneau espace de PAUSE_S.
+    False : les demandes sont arretees, ou le depart depasserait `limite` (fin du budget de l'appelant)."""
+    while True:
+        with _verrou_frein:
+            if _frein["arret"]:
+                return False
+            if not _frein["jusqua"]:   # aucun 429 : l'espacement de resoudre suffit
+                return True
+            maintenant = time.monotonic()
+            depart = max(maintenant, _frein["jusqua"], _frein["creneau"])
+            if depart > limite:
+                return False
+            if depart - maintenant < 1e-6:
+                _frein["creneau"] = depart + PAUSE_S
+                return True
+        time.sleep(depart - maintenant)
+
+
+def _interroger(siren: str, limite: float = float("inf")) -> dict | None:
+    """Renvoie l'entree de cache, ou None si l'API est injoignable ou refuse (on reessaiera plus tard).
+
+    429 : tous les fils attendent le delai de Retry-After ; sans delai, au-dela de ATTENTE_MAX_429_S, ou au cinquieme
+    refus, plus aucune demande pendant ce passage."""
     for tentative in range(5):
+        if not _attendre(limite):
+            return None
         try:
             r = requests.get(API, params={"q": siren, "page": 1, "per_page": 1}, headers=HEADERS, timeout=30)
         except (requests.ConnectionError, requests.Timeout):
             time.sleep(2 ** tentative)
             continue
-        if r.status_code == 429 or r.status_code >= 500:
+        if r.status_code == 429:
+            delai = delai_demande(r)
+            if delai is None or delai > ATTENTE_MAX_429_S:
+                _arreter("sans delai donne" if delai is None else f"delai demande {delai} s, trop long")
+                return None
+            _freiner(max(delai, 2 ** tentative))
+            if tentative == 4:
+                _arreter("refus repetes")
+            continue
+        if r.status_code >= 500:
             time.sleep(2 ** tentative)
             continue
         if r.status_code >= 400:
@@ -161,7 +214,6 @@ def resoudre(sirens, budget_s: float = 480, cache: dict | None = None, parallele
 
     L'API repond en 1 a 6 s : appels en parallele, mais jamais plus de 1 / PAUSE_S par seconde au total.
     """
-    import threading
     from concurrent.futures import ThreadPoolExecutor
 
     cache = charger_cache() if cache is None else cache
@@ -172,14 +224,14 @@ def resoudre(sirens, budget_s: float = 480, cache: dict | None = None, parallele
     faits = [0]
 
     def tache(s):
-        if time.monotonic() - debut > budget_s:
+        if _frein["arret"] or time.monotonic() - debut > budget_s:
             return
         with verrou:  # espacement global des appels
             attente = prochain[0] - time.monotonic()
             prochain[0] = max(prochain[0], time.monotonic()) + PAUSE_S
         if attente > 0:
             time.sleep(attente)
-        entree = _interroger(s)
+        entree = _interroger(s, debut + budget_s)
         if entree is not None:
             with verrou:
                 cache[s] = entree

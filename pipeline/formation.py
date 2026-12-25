@@ -56,6 +56,7 @@ import time
 import unicodedata
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sirene  # noqa: E402
@@ -170,13 +171,18 @@ def page(dataset: str) -> str:
 
 # --- Collecte ---------------------------------------------------------------------------------------------------------
 
-def _get(url: str, params: dict | None = None, essais: int = 6):
-    """GET avec reprises espacées (le portail coupe souvent la connexion). Un refus n'est jamais contourné."""
+def _get(url: str, params: dict | None = None, essais: int = 6, *, freines: set):
+    """GET avec reprises espacées (le portail coupe souvent la connexion). Un refus n'est jamais contourné ; après un
+    429, le serveur (`freines`) ne reçoit plus aucune demande pendant ce passage."""
     import requests
+    if urlparse(url).netloc in freines:
+        return None, "non demandé : ce serveur a répondu HTTP 429 plus tôt dans ce passage"
     derniere = ""
     for i in range(essais):
         try:
             r = requests.get(url, params=params, timeout=(20, 600), headers=UA)
+            if r.status_code == 429:
+                freines.add(urlparse(url).netloc)
             if r.status_code in (401, 403, 429, 451):
                 return None, f"accès refusé (HTTP {r.status_code}) : aucun contournement"
             r.raise_for_status()
@@ -214,7 +220,7 @@ def _deposer(sid: str, dest: Path, contenu: bytes, url: str, extra: dict) -> Non
                       "sha256": hashlib.sha256(contenu).hexdigest(), "url": url}], **extra})
 
 
-def collecter_jeu(jeu: str, forcer: bool) -> dict:
+def collecter_jeu(jeu: str, forcer: bool, freines: set) -> dict:
     """Tableaux d'un même jeu du portail, retéléchargés quand le portail date le jeu autrement qu'à la dernière
     collecte (ou avec `forcer`). Ils se recoupent : si l'un échoue et que tous sont déjà là, aucun n'est remplacé."""
     from fetch import _integrite
@@ -222,7 +228,7 @@ def collecter_jeu(jeu: str, forcer: bool) -> dict:
     sources = {sid: s for sid, s in SOURCES.items() if s["dataset"] == jeu}
     presents = {sid for sid, s in sources.items()
                 if (BRUT / s["fichier"]).exists() and (BRUT / s["fichier"]).stat().st_size > 0}
-    meta, msg = _get(f"{API}/{jeu}")
+    meta, msg = _get(f"{API}/{jeu}", freines=freines)
     if meta is None:
         return {sid: msg + (" ; ancienne copie gardée" if sid in presents else "") for sid in sources}
     d = meta.json()["metas"]["default"]
@@ -234,7 +240,7 @@ def collecter_jeu(jeu: str, forcer: bool) -> dict:
         return {sid: "présent" for sid in sources}
     etat, recus = {}, {}
     for sid, s in sources.items():
-        r, msg = _get(f"{API}/{jeu}/exports/csv", {**s["params"], "delimiter": ";"})
+        r, msg = _get(f"{API}/{jeu}/exports/csv", {**s["params"], "delimiter": ";"}, freines=freines)
         if r is not None:
             try:
                 if not r.content.strip():
@@ -257,16 +263,16 @@ def collecter_jeu(jeu: str, forcer: bool) -> dict:
 
 def collecter(forcer: bool = False, budget_siren: float = BUDGET_SIREN_S) -> dict:
     BRUT.mkdir(parents=True, exist_ok=True)
-    etat = {}
+    etat, freines = {}, set()
     for jeu in dict.fromkeys(s["dataset"] for s in SOURCES.values()):
-        for sid, msg in collecter_jeu(jeu, forcer).items():
+        for sid, msg in collecter_jeu(jeu, forcer, freines).items():
             etat[sid] = msg
             print(f"{sid}: {msg}")
     dest = BRUT / RUF_FICHIER
     if dest.exists() and not forcer:
         etat["ruf_cpf"] = "présent"
     else:
-        r, msg = _get(RUF_URL)
+        r, msg = _get(RUF_URL, freines=freines)
         if r is not None:
             from fetch import _integrite
             try:

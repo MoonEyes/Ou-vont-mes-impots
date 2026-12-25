@@ -37,7 +37,7 @@ def test_personne_morale_flottant_reste_prudent():
 
 class _Rep:
     def __init__(self, code, data=None):
-        self.status_code, self._data = code, data or {}
+        self.status_code, self._data, self.headers = code, data or {}, {}
 
     def json(self):
         return self._data
@@ -46,6 +46,7 @@ class _Rep:
 @pytest.fixture
 def api(monkeypatch, tmp_path):
     monkeypatch.setattr(sirene, "CACHE", tmp_path / "cache.json")
+    monkeypatch.setattr(sirene, "_frein", {"arret": False, "jusqua": 0.0, "creneau": 0.0})
     monkeypatch.setattr(sirene.time, "sleep", lambda s: None)
     reponses = {}
     monkeypatch.setattr(sirene.requests, "get", lambda url, params, **kw: reponses[params["q"]])
