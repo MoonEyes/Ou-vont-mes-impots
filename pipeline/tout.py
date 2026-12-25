@@ -266,7 +266,7 @@ RESEAU = re.compile(
     r"|IncompleteRead|SSLError|ProxyError", re.I)
 # Source de collecte/collecte.py refusée pour une autre raison qu'une panne (lien mort...) : la panne d'une autre source
 # de la même commande ne doit pas la masquer.
-ERREUR_DURE = re.compile(r"^ERREUR\s+\S+\s+(?:toutes les ressources en echec, ex\. )?HTTP (?!401|403|429|451)4\d\d\b")
+ERREUR_DURE = re.compile(r"^ERREUR\s+\S+\s+(?:toutes les ressources en echec, ex\. )?HTTP (?!401|403|408|425|429|451)4\d\d\b")
 # Entrée absente de l'entrepôt (runner sans data/lake ou source non collectée).
 ENTREE_ABSENTE = re.compile(r"FileNotFoundError|No such file or directory|sources? absentes? de data/lake"
                             r"|aucun jaune dans data/lake|No files found that match|data/lake/\S+ (?:absent|introuvable)"
