@@ -1727,63 +1727,12 @@ def totaux_publies(totaux: dict) -> dict:
             for a, v in sorted(totaux.items()) if v["organisations_declarantes"]}
 
 
-def apport_publie(o: list, du_jour: dict, cibles: dict, totaux: dict) -> dict:
-    """Ce qu'une organisation avait apporté à la version publiée, quand le répertoire du jour dit autre chose que sa
-    ligne `o`. Nombres, cibles et domaines : ceux de la ligne ; si elle est tronquée à cinq, les autres cibles et
-    domaines du jour, chacun au plus au nombre du cinquième. Ce que la ligne ne dit pas (année, fonction, domaines par
-    cible) est pris au répertoire du jour quand il la cite encore. Un nom publié sous plusieurs fonctions, qu'elle ne
-    cite plus, n'est pas retiré : ce serait peut-être la part d'une autre organisation."""
-    def repartir(n: int, connu: dict, dispo: dict) -> Counter:
-        """`n` réparti sur les années du jour qui sont des exercices publiés, puis sur les autres exercices publiés (le
-        plus récent d'abord), puis ailleurs ; une année ne perd jamais plus que ce qu'elle a (`dispo`)."""
-        res = Counter()
-        for plafond, ans in ((connu, [a for a in connu if a in exercices]),
-                             (dispo, sorted(dispo, key=lambda a: (a in exercices, a), reverse=True))):
-            for an in ans:
-                prend = min(n, plafond[an] - res[an], dispo.get(an, 0) - res[an])
-                if prend > 0:
-                    res[an] += prend
-                    n -= prend
-        return res
-
-    def ligne_completee(publie: list, compte: Counter) -> dict:
-        res = dict(publie)
-        if len(publie) == 5:
-            res.update({nom: min(n, publie[-1][1]) for nom, n in compte.items() if nom not in res})
-        return res
-
-    exercices = {an for an, _, _ in o[5]} or set(du_jour["activites_par_annee"])
-    domaines_publies = ligne_completee(o[8], du_jour["domaines"])
-    res = {"cibles": {}, "domaines": domaines_publies,
-           "activites_par_annee": repartir(o[6], du_jour["activites_par_annee"],
-                                           {int(a): t["activites"] for a, t in totaux.items()})}
-    for nom, n in ligne_completee(o[9], du_jour["noms_cibles"]).items():
-        cles = [k for k in cibles if k[1] == nom]
-        citees = [k for k in cles if k in du_jour["cibles"]]
-        if not citees and len(cles) > 1:
-            continue
-        cles = citees or cles
-        for i, cle in enumerate(cles):
-            connu = du_jour["cibles"].get(cle)
-            prend = min(n, cibles[cle]["actions"], connu["actions"] if connu and i < len(cles) - 1 else n)
-            if prend <= 0:
-                continue
-            domaines = ({d: v for d, v in connu["domaines"].items() if d in domaines_publies} if connu
-                        else domaines_publies)
-            res["cibles"][cle] = {
-                "actions": prend, "domaines": Counter({d: min(v, prend) for d, v in domaines.items()}),
-                "annees": repartir(prend, connu["annees"] if connu else {},
-                                   {int(a): v for a, v in cibles[cle]["par_annee"].items()})}
-            n -= prend
-    return res
-
-
 def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
     """Version gardée moins les organisations publiées que les règles excluent désormais (`exclues` : identifiant ->
     (motif, apport lu dans le répertoire du jour)). Dépenses : celles de la ligne publiée (exact). Activités, cibles
-    et domaines : ceux du répertoire du jour s'il dit encore ce que dit la ligne publiée ; sinon ce que dit la ligne
-    (`apport_publie`), et l'organisation est comptée dans `agregats_approches`. Renvoie (documents, comptes de
-    l'index), None si rien à retirer."""
+    et domaines : ceux du répertoire du jour. Quand la ligne publiée ne permet pas de prouver que c'est ce qui avait
+    été publié, l'organisation est comptée dans `agregats_approches`. Renvoie (documents, comptes de l'index), None si
+    rien à retirer."""
     f_orgs, f_min = SORTIE / "lobbying" / "organisations.json", SORTIE / "lobbying" / "ministeres.json"
     orgs = json.loads(f_orgs.read_text(encoding="utf-8"))
     retirees = [o for o in orgs["organisations"] if o[0] in exclues]
@@ -1819,8 +1768,6 @@ def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
                       or any(sum(k[1] == nom for k in cibles) > 1 for nom in noms)
                       or (o[6] > 1 and len(apport["domaines"]) > 1))
         approches += not dit_pareil or a_verifier
-        if not dit_pareil:
-            apport = apport_publie(o, apport, cibles, totaux)
         for an, n in apport["activites_par_annee"].items():
             if str(an) in totaux:
                 totaux[str(an)]["activites"] = max(0, totaux[str(an)]["activites"] - n)

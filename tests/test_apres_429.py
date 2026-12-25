@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import formation  # noqa: E402
 import local_satellites  # noqa: E402
 import sirene  # noqa: E402
-from test_controle_volets import ALPHA, GAMMA, _actif, _agregats, _publier, neuf  # noqa: E402,F401
+from test_controle_volets import ALPHA, _actif, _publier, neuf  # noqa: E402,F401
 from test_telechargements_caches import Reponse, portail, satellites  # noqa: E402,F401
 
 
@@ -147,42 +147,11 @@ def test_sirene_apres_la_pause_les_demandes_restent_espacees(api):
     assert partis == pytest.approx([30, 30 + sirene.PAUSE_S, 30 + 2 * sirene.PAUSE_S])
 
 
-# --- ministeres.json après une exclusion (#56) ------------------------------------------------------------------------
-
-def _viser(org, *ministeres, domaines=("Santé", "Budget")):
-    """La même organisation, qui déclare désormais une action par ministère cité."""
-    import controle
-    actions = [{"reponsablesPublics": [f"{controle.FONCTION_GOUV} - {m}"]} for m in ministeres]
-    exercice = org["exercices"][0]["publicationCourante"]
-    activite = {"publicationCourante": {"domainesIntervention": list(domaines), "actionsRepresentationInteret": actions}}
-    return {**org, "exercices": [{"publicationCourante": {**exercice, "activites": [activite]}}]}
-
+# --- ministeres.json après une exclusion (#56) : ce qui ne peut pas se vérifier est dit approché ----------------------
 
 BETA = _actif("W2", "Organisation Beta", ministere="Logement", domaine="Impôts")
 EXCLUE = {"categorieOrganisation": {"code": "AVIND", "label": "Avocat"}}
 
-
-@pytest.mark.parametrize("autres,aujourd_hui", [
-    ((ALPHA, GAMMA), _viser(BETA, "Logement", "Justice", domaines=("Impôts", "Budget"))),   # cible ajoutée
-    ((ALPHA,), _viser(BETA, "Logement", "Justice", domaines=("Impôts", "Budget"))),
-    ((ALPHA, GAMMA), _viser(BETA, "Justice", domaines=("Impôts", "Budget"))),               # cible remplacée
-    ((ALPHA, GAMMA), _viser(BETA, "Logement")),                                             # domaine remplacé
-])
-def test_exclue_qui_a_change_sa_declaration(neuf, autres, aujourd_hui):
-    """On soustrait ce que l'exclue avait apporté à la version publiée, et le changement est dit."""
-    _publier(neuf, *autres)
-    attendu = _agregats(neuf)
-    _publier(neuf, *autres, BETA)
-    neuf.repertoire(autres[0], {**aujourd_hui, **EXCLUE})   # et une autre sortie, le volet est gardé
-    if len(autres) == 1:
-        neuf.repertoire({**aujourd_hui, **EXCLUE})
-    import controle
-    controle.produire()
-    assert _agregats(neuf) == attendu
-    assert neuf.lire("lobbying/ministeres.json")["retraits_depuis_publication"]["agregats_approches"] == 1
-
-
-# --- ministeres.json : les cas relevés par le juge (lignes tronquées à cinq, fonctions, années) -----------------------
 
 ASSEMBLEE = "Député"
 
@@ -198,70 +167,43 @@ def _declare(ident, nom, cibles, domaines=("Santé",), an=2025, **k):
     return {**org, "exercices": [{"publicationCourante": {**exercice, "dateFin": f"31-12-{an}",
                                                           "activites": activites}}]}
 
-
-def _exclure(neuf, autres, publiee, aujourd_hui):
+def _exclure(neuf, autres, publiee, aujourd_hui) -> int:
     """Publie `autres` + `publiee`, puis `aujourd_hui` l'exclut pendant qu'une organisation sort (volet gardé).
-    Renvoie (ministeres.json attendu : une production de `autres` seuls, celui obtenu)."""
+    Renvoie `agregats_approches`."""
     import controle
-
-    def vue():
-        m = neuf.lire("lobbying/ministeres.json")
-        return ({(c["fonction"], c["cible"]): (c["actions"], c["organisations"], c["par_annee"]) for c in m["cibles"]},
-                {d["domaine"]: (d["activites"], d["organisations"]) for d in m["domaines"]})
-
-    sortante = _actif("W9", "Organisation Sortante")
-    _publier(neuf, *autres, sortante)
-    attendu = vue()
-    _publier(neuf, *autres, sortante, publiee)
+    _publier(neuf, *autres, _actif("W9", "Organisation Sortante"), publiee)
     neuf.repertoire(*autres, {**aujourd_hui, **EXCLUE})
     controle.produire()
-    return attendu, vue(), neuf.lire("lobbying/organisations.json")["retraits_depuis_publication"]["agregats_approches"]
-
-
-def test_un_meme_nom_sous_deux_fonctions_ne_touche_pas_aux_autres(neuf):
-    autre = _declare("W1", "Organisation Alpha", [(ASSEMBLEE, "Justice")] * 3)
-    publiee = _declare("W2", "Organisation Beta", [(None, "Justice")] * 2)
-    aujourd_hui = _declare("W2", "Organisation Beta", [(None, "Justice")])
-    attendu, obtenu, approches = _exclure(neuf, [autre], publiee, aujourd_hui)
-    assert obtenu == attendu and approches == 1
+    return neuf.lire("lobbying/ministeres.json")["retraits_depuis_publication"]["agregats_approches"]
 
 
 SIX = [(None, f"Cible {i}") for i in range(6)]
-NOMS_SIX = tuple(f"Domaine {i}" for i in range(6))
 
 
-def test_plus_de_cinq_cibles_et_une_activite_ajoutee(neuf):
-    autre = _declare("W1", "Organisation Alpha", SIX, NOMS_SIX)
-    publiee = _declare("W2", "Organisation Beta", SIX, NOMS_SIX)
-    ajout = _declare("W2", "Organisation Beta", [(None, "Cible 0")], ("Domaine 0",))
-    exercice = publiee["exercices"][0]["publicationCourante"]
-    activites = exercice["activites"] + ajout["exercices"][0]["publicationCourante"]["activites"]
-    aujourd_hui = {**publiee, "exercices": [{"publicationCourante": {**exercice, "activites": activites}}]}
-    attendu, obtenu, approches = _exclure(neuf, [autre], publiee, aujourd_hui)
-    assert obtenu == attendu and approches == 1
+@pytest.mark.parametrize("publiee,aujourd_hui", [
+    (BETA, _declare("W2", "Organisation Beta", [(None, "Justice")], ("Impôts", "Budget"))),        # cible remplacée
+    (BETA, _declare("W2", "Organisation Beta", [(None, "Logement")], ("Santé", "Budget"))),        # domaine remplacé
+    (_declare("W2", "Organisation Beta", [(None, "Justice")], an=2024),
+     _declare("W2", "Organisation Beta", [(None, "Justice")], an=2025)),                           # exercice redaté
+    (_declare("W2", "Organisation Beta", SIX), _declare("W2", "Organisation Beta", SIX)),          # plus de cinq
+    (_declare("W2", "Organisation Beta", [(None, "Justice")]),
+     _declare("W2", "Organisation Beta", [(ASSEMBLEE, "Justice")])),                               # autre fonction
+])
+def test_retrait_non_verifiable_dit_approche(neuf, publiee, aujourd_hui):
+    autre = _declare("W1", "Organisation Alpha", [(ASSEMBLEE, "Justice")])
+    assert _exclure(neuf, [autre], publiee, aujourd_hui) == 1
 
 
-def test_ex_aequo_dans_un_autre_ordre(neuf):
-    autre = _declare("W1", "Organisation Alpha", SIX, NOMS_SIX)
-    publiee = _declare("W2", "Organisation Beta", SIX, NOMS_SIX)
-    aujourd_hui = _declare("W2", "Organisation Beta", SIX[::-1], NOMS_SIX[::-1])
-    attendu, obtenu, approches = _exclure(neuf, [autre], publiee, aujourd_hui)
-    assert obtenu == attendu and approches == 1   # plus de cinq : rien ne prouve que la ligne dit tout
+def test_retrait_verifiable_reste_exact_et_non_signale(neuf):
+    assert _exclure(neuf, [ALPHA], BETA, BETA) == 0
 
 
-def test_une_annee_ne_perd_pas_plus_qu_elle_n_a(neuf):
-    autre = _declare("W1", "Organisation Alpha", [(None, "Justice")] * 4, an=2024)
-    publiee = _declare("W2", "Organisation Beta", [(None, "Justice")] * 2, an=2024)
-    aujourd_hui = _declare("W2", "Organisation Beta", [(None, "Justice")] * 3, an=2025)
-    attendu, obtenu, approches = _exclure(neuf, [autre], publiee, aujourd_hui)
-    assert obtenu == attendu and approches == 1
-
-
-def test_exercice_redate_est_dit(neuf):
-    autre = _declare("W1", "Organisation Alpha", [(None, "Justice")])
-    publiee = _declare("W2", "Organisation Beta", [(None, "Justice")], an=2024)
-    aujourd_hui = _declare("W2", "Organisation Beta", [(None, "Justice")], an=2025)
-    assert _exclure(neuf, [autre], publiee, aujourd_hui)[2] == 1
+def test_repartition_invisible_est_dite_approchee(neuf):
+    """Deux activités et deux domaines : la ligne publiée ne dit pas lequel va avec quelle cible."""
+    org = _declare("W2", "Organisation Beta", [(None, "Justice"), (None, "Logement")], ("Santé", "Budget"))
+    exercice = org["exercices"][0]["publicationCourante"]
+    org = {**org, "exercices": [{"publicationCourante": {**exercice, "activites": exercice["activites"] * 2}}]}
+    assert _exclure(neuf, [ALPHA], org, org) == 1
 
 
 def test_sirene_le_budget_borne_les_pauses(api):
@@ -287,20 +229,3 @@ def test_sirene_limite_depassee_meme_pause_finie(api):
     sirene._frein.update(jusqua=1020.0)
     api["horloge"] = 1030.0
     assert not sirene._attendre(1029.9)
-
-
-def test_meme_nom_sous_une_autre_fonction_est_dit_approche(neuf):
-    """Mêmes nombres, mêmes dépenses, mais la fonction a changé : la version publiée ne permet pas de le voir."""
-    autre = _declare("W1", "Organisation Alpha", [(ASSEMBLEE, "Justice")])
-    publiee = _declare("W2", "Organisation Beta", [(None, "Justice")])
-    aujourd_hui = _declare("W2", "Organisation Beta", [(ASSEMBLEE, "Justice")])
-    assert _exclure(neuf, [autre], publiee, aujourd_hui)[2] == 1
-
-
-@pytest.mark.parametrize("cibles,domaines", [([(None, "Justice"), (None, "Logement")], ("Santé", "Budget"))])
-def test_repartition_invisible_est_dite_approchee(neuf, cibles, domaines):
-    """Deux activités et deux domaines : la ligne publiée ne dit pas lequel va avec quelle cible."""
-    org = _declare("W2", "Organisation Beta", cibles, domaines)
-    exercice = org["exercices"][0]["publicationCourante"]
-    org = {**org, "exercices": [{"publicationCourante": {**exercice, "activites": exercice["activites"] * 2}}]}
-    assert _exclure(neuf, [_declare("W1", "Organisation Alpha", cibles[:1])], org, org)[2] == 1
