@@ -1090,8 +1090,9 @@ data/lake/recouvrement/ (Urssaf : contrôle, travail dissimulé, taux d'impayés
 Établissements pénitentiaires (capacité, personnes détenues, densité : agrégats publiés, aucun individu), budget de la justice, juridictions et ressorts, exportations d'armement. Uniquement des documents publiés, déclarés dans `collecte/catalogue.json` (entrées `justice_defense_*`) ; rien de classifié. Commandes : `python pipeline/justice_defense.py collecter` (réseau, par `collecte/collecte.py` ; un refus 401/403/429 est noté, jamais contourné), `python pipeline/justice_defense.py produire [--sortie DOSSIER]` (sans réseau, environ 2 min 30 ; lit `site/data/realisations/` en lecture seule). Tests : `pytest tests/test_justice_defense.py`.
 
 ```
-data/lake/justice_defense/ (106 classeurs mensuels xlsx de la population écrouée ; table des ressorts et liste des
-                            juridictions ; chiffres clés de la Justice 2026 ; rapport au Parlement 2025 sur les exportations
+data/lake/justice_defense/ (106 classeurs mensuels xlsx de la population écrouée ; table des ressorts (jeu des
+                            juridictions compétentes par commune, ressource fixée) et liste des juridictions ;
+                            chiffres clés de la Justice 2026 ; rapport au Parlement 2025 sur les exportations
                             d'armement ; classeur des effectifs de la défense, sans donnée)
 site/data/realisations/107.json (dépense constatée du programme 107) et <programme>.json (libellés)
      └─> pipeline/justice_defense.py ─> site/data/justice_defense/index.json, prisons.json, budget_justice.json,

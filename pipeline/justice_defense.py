@@ -54,9 +54,8 @@ SOURCES = {
         "licence": "Licence Ouverte 2.0"},
     "ressorts": {
         "id_catalogue": "justice_defense_structures_justice",
-        "titre": "Données géocodées des structures de la Justice : juridictions compétentes par commune "
-                 "(ministère de la Justice)",
-        "page": "https://www.data.gouv.fr/datasets/5369932fa3a729239d20410c",
+        "titre": "Liste des juridictions compétentes pour les communes de France (ministère de la Justice)",
+        "page": "https://www.data.gouv.fr/datasets/6392017edf7251532fda4bab",
         "licence": "Licence Ouverte 2.0"},
     "juridictions": {
         "id_catalogue": "justice_defense_juridictions",
@@ -80,6 +79,11 @@ SOURCES = {
         "page": "https://www.vie-publique.fr/files/rapport/pdf/300296.pdf",
         "licence": "document administratif public"},
 }
+
+# Ressource de la table des ressorts (édition de juillet 2026), la même que dans collecte/catalogue.json. Elle a quitté
+# le jeu des structures de la Justice pour le jeu des juridictions compétentes (constat du 25/12/2026). Une nouvelle
+# édition se branche en changeant l'identifiant aux deux endroits, et le mois dans le millésime de ressorts.json.
+RESSOURCE_RESSORTS = "56423a8b-be50-4e96-acf1-23283e44bf85"
 
 # Constat du 17/11/2026 sur la ressource des effectifs (empreinte du fichier collecté) : une seule feuille,
 # « new_metadonnees », sans aucune valeur chiffrée. Si l'empreinte change, l'index le signale (`a_relire`).
@@ -275,13 +279,15 @@ def lire_classeur(chemin: Path) -> dict:
 
 def lire_ressorts() -> dict:
     """Table commune -> cour d'appel, tribunal judiciaire, tribunal de proximité, conseil de prud'hommes."""
-    f = _fichiers("ressorts", ".csv")
+    # un fichier d'une ancienne ressource resté dans le cache de l'entrepôt n'est jamais lu à la place
+    f = [p for p in _fichiers("ressorts", ".csv") if p.parent == LAKE or p.stem.endswith("_" + RESSOURCE_RESSORTS[:8])]
     if not f:
         raise FileNotFoundError("table des ressorts absente : python pipeline/justice_defense.py collecter")
     lignes = list(csv.reader(io.StringIO(f[0].read_text(encoding="utf-8-sig")), delimiter=";"))
     attendu = ["Commune", "Libellé Commune", "Orig. CA", "N° CA", "Cour d'Appel compétente", "Orig. TJ", "N° TJ",
-               "Tribunal judiciaire compétent", "Orig. TPRX", "N° TPRX", "Tribunal de proximité compétent",
-               "Orig. CPH", "N° CPH", "Conseil de Prud'hommes compétent"]
+               "Tribunal judiciaire compétent", "Orig. TPRX", "N° TPRX",
+               "Tribunal de proximité compétent (hors communes exclusives aux TJ)", "Orig. CPH", "N° CPH",
+               "Conseil de Prud'hommes compétent"]
     if lignes[0] != attendu:
         raise DonneeInattendue(f"colonnes de la table des ressorts modifiées : {lignes[0]}")
     tables = {"cours_appel": {}, "tribunaux_judiciaires": {}, "tribunaux_proximite": {}, "conseils_prudhommes": {}}
@@ -953,7 +959,8 @@ def construire_ressorts(ressorts: dict, juridictions: dict) -> dict:
     garde = [0] + ([1, 2] if tj_fiable else []) + [3, 4]
     noms_col = ["insee", "cour_appel", "tribunal_judiciaire", "tribunal_proximite", "conseil_prudhommes"]
     doc = {
-        "millesime": "Structures de la Justice : ressorts publiés en mai 2026, liste des juridictions publiée en avril 2026",
+        "millesime": "Structures de la Justice : ressorts publiés en juillet 2026, liste des juridictions publiée en "
+                     "avril 2026",
         "source": f"{SOURCES['ressorts']['titre']}, {SOURCES['ressorts']['page']} (fichiers {ressorts['fichier']} et "
                   f"{juridictions['fichier']})",
         "unite": "identifiants de juridiction publiés ; codes Insee des communes",
@@ -963,8 +970,8 @@ def construire_ressorts(ressorts: dict, juridictions: dict) -> dict:
                          "code postal, de coordonnées, de téléphone et de courriel ne sont pas reprises. Les "
                          "établissements pénitentiaires ne figurent pas dans ce jeu.",
         "coherence_source": {
-            "methode": "pour chaque commune, le siège de la juridiction indiquée (liste des juridictions du même jeu) "
-                       "est comparé au département de la commune ; une colonne est reprise si au plus "
+            "methode": "pour chaque commune, le siège de la juridiction indiquée (liste des juridictions du ministère de "
+                       "la Justice) est comparé au département de la commune ; une colonne est reprise si au plus "
                        f"{round(100 * SEUIL_INCOHERENCE)} % des communes renvoient à un autre département",
             "colonnes": coherence,
             "colonnes_non_reprises": [] if tj_fiable else ["cour_appel", "tribunal_judiciaire"],
@@ -1057,8 +1064,9 @@ def construire_index(prisons: dict, budget: dict, ressorts: dict, armement: dict
             "métadonnées, aucun effectif n'est repris (`effectifs_defense`).",
             "Établissements pénitentiaires : mois publiés seulement en PDF ou en xls non repris ; aucune commune "
             "attribuée (les établissements ne figurent pas dans le jeu des structures de la Justice).",
-            "Ressorts : colonnes cour d'appel et tribunal judiciaire non reprises tant que le fichier publié les "
-            "décale par rapport aux communes (`coherence_source` de ressorts.json).",
+            *(["Ressorts : colonnes cour d'appel et tribunal judiciaire non reprises tant que le fichier publié les "
+               "décale par rapport aux communes (`coherence_source` de ressorts.json)."]
+              if ressorts["coherence_source"]["colonnes_non_reprises"] else []),
             "Montant par établissement : calcul du site à partir de la dépense du programme 107, aucun indicateur "
             "publié de montant par journée de détention dans realisations/107.json.",
             "Chiffres clés et rapport au Parlement : tableaux relus dans des PDF, contrôlés par leurs totaux publiés ; "
