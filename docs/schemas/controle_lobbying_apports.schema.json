@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ou-vont-mes-impots.fr/contrat/v1/controle_lobbying_apports.schema.json",
+  "title": "Représentants d'intérêts : apports par organisation aux totaux",
+  "description": "controle/lobbying/apports/0.json à 3.json : part de chaque organisation publiée dans ministeres.json et dans les activités par année, sans aucune coupe ; sert à refaire exactement les totaux après une exclusion. Organisations publiées seulement, jamais une personne.",
+  "allOf": [
+    {
+      "$ref": "commun.schema.json#/$defs/entete"
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "string"
+    },
+    "cibles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": " - "
+      }
+    },
+    "domaines": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "apports": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 2
+      }
+    }
+  },
+  "required": [
+    "format",
+    "cibles",
+    "domaines",
+    "apports"
+  ]
+}

@@ -121,6 +121,8 @@ FICHIERS = [
     ("controle_lobbying_organisations.schema.json", "controle/lobbying/organisations.json", "existant"),
     ("controle_lobbying_ministeres.schema.json", "controle/lobbying/ministeres.json", "existant"),
     ("controle_aides_entreprises.schema.json", "controle/aides_entreprises.json", "existant"),
+    # écrits à la première production qui suit leur ajout (contrat 1.7) ; à passer en « existant » ensuite
+    ("controle_lobbying_apports.schema.json", "controle/lobbying/apports/[0-3].json", "prevu"),
     # rapports d'observations définitives des chambres régionales et territoriales 2020-2026 (pipeline/controle.py)
     ("controle_rod_crtc_index.schema.json", "controle/rod_crtc/index.json", "existant"),
     ("controle_rod_crtc_annee.schema.json", "controle/rod_crtc/[0-9][0-9][0-9][0-9].json", "existant"),
