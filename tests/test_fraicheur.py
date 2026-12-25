@@ -278,6 +278,13 @@ def test_deux_productions_identiques_octet_pour_octet(tmp_path):
 pytestmark_publie = pytest.mark.skipif(not PUBLIE.exists(), reason="site/data/fraicheur/index.json pas encore produit")
 
 
+def dates_d_une_source_inaccessible(s: dict) -> bool:
+    """La tentative refusée est datée. La date de la dernière collecte réussie reste publiée quand elle est connue
+    (F.reprendre_dates) : elle ne peut pas être postérieure à cette tentative."""
+    return bool(s["derniere_verification"]) and (
+        s["derniere_collecte"] is None or s["derniere_collecte"] <= s["derniere_verification"])
+
+
 @pytestmark_publie
 def test_fichier_publie_conforme_au_schema_et_coherent():
     sys.path.insert(0, str(ROOT / "docs"))
@@ -301,7 +308,7 @@ def test_fichier_publie_conforme_au_schema_et_coherent():
         if s["statut"] == "en_retard":
             assert (p and p["passee"]) or "version modifiée le" in s["explication"], s["id"]
         if s["statut"] == "inaccessible":
-            assert s["derniere_verification"] and not s["derniere_collecte"], s["id"]
+            assert dates_d_une_source_inaccessible(s), s["id"]
         if p:
             assert p["passee"] == (date.fromisoformat(p["date"]) <= ref), s["id"]
             if p["calendrier"] == "plf":
@@ -366,3 +373,20 @@ def test_une_date_publiee_n_est_pas_effacee_quand_l_entrepot_ne_la_donne_pas(tmp
          "version_plus_recente": None}
     c2, _ = F.reprendre_dates(c, None, ancien)
     assert c2["derniere_collecte"] == "2026-11-17" and "en erreur : réponse HTTP 500" in c2["constat"] and c2["partiel"]
+
+
+def test_une_source_inaccessible_garde_la_date_de_sa_derniere_collecte(tmp_path):
+    """Passage du 25/12/2026 : le Sénat était injoignable depuis GitHub. La date gardée est juste, et le fichier publié
+    doit rester accepté."""
+    E = entrees(tmp_path)
+    E.site.joinpath("fraicheur").mkdir(parents=True, exist_ok=True)
+    E.site.joinpath("fraicheur", "index.json").write_text(json.dumps({"sources": [
+        {"id": "src_refus", "derniere_collecte": "2026-10-18", "derniere_verification": "2026-10-18",
+         "collecte_origine": "manifeste", "statut_collecte": "ok"}]}), encoding="utf-8")
+    refus = {x["id"]: x for x in F.construire(E)["sources"]}["src_refus"]
+    assert refus["statut"] == "inaccessible"
+    assert refus["derniere_collecte"] == "2026-10-18" and refus["derniere_verification"] == "2026-11-17"
+    assert "17 novembre 2026" in refus["explication"] and "HTTP 403" in refus["explication"]
+    assert dates_d_une_source_inaccessible(refus)
+    assert not dates_d_une_source_inaccessible(dict(refus, derniere_collecte="2026-11-18"))
+    assert not dates_d_une_source_inaccessible(dict(refus, derniere_verification=None))
