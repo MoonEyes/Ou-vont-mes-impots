@@ -141,6 +141,15 @@ RECHERCHE_PUBLIQUE = [
 HOTES_MUETS: set[str] = set()
 
 
+def _connexion_impossible(exc: Exception) -> bool:
+    """Vrai seulement si la connexion ne s'est pas établie (délai, réseau inaccessible, refus, nom inconnu). Un serveur
+    qui coupe ou se tait après la connexion lève aussi ConnectionError dans requests : il est joint."""
+    import requests
+    from urllib3.exceptions import NewConnectionError
+    raison = getattr(exc.args[0] if exc.args else None, "reason", None)
+    return isinstance(exc, requests.ConnectTimeout) or isinstance(raison, NewConnectionError)
+
+
 def _telecharger(url: str, essais: int = 5) -> tuple[int, bytes]:
     import requests
     hote = urlsplit(url).netloc
@@ -152,7 +161,7 @@ def _telecharger(url: str, essais: int = 5) -> tuple[int, bytes]:
             r = requests.get(url, timeout=(20, 180), headers={"User-Agent": "ou-vont-mes-impots (collecte open data)"})
         except (requests.ConnectionError, requests.Timeout) as exc:
             erreur = exc
-            muet = muet and isinstance(exc, requests.ConnectionError)
+            muet = muet and _connexion_impossible(exc)
         else:
             muet = False
             corps = r.content
