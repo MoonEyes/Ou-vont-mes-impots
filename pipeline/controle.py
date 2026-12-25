@@ -1812,7 +1812,13 @@ def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
         dit_pareil = ((apport["n_activites"], apport["n_actions"], apport["depenses"]) == (o[6], o[7], o[5])
                       and all(len(publie) == min(5, len(jour)) and all(jour[nom] == n for nom, n in publie)
                               for publie, jour in comptes))
-        approches += not dit_pareil or any(len(jour) > 5 for _, jour in comptes)
+        # La ligne ne dit ni la fonction ni l'année de chaque cible, ni quels domaines vont avec : sans preuve, approché.
+        noms = {nom for nom, _ in o[9]}
+        a_verifier = (any(len(jour) > 5 for _, jour in comptes)
+                      or len({an for an, _, _ in o[5]} | set(apport["activites_par_annee"])) > 1
+                      or any(sum(k[1] == nom for k in cibles) > 1 for nom in noms)
+                      or (o[6] > 1 and len(apport["domaines"]) > 1))
+        approches += not dit_pareil or a_verifier
         if not dit_pareil:
             apport = apport_publie(o, apport, cibles, totaux)
         for an, n in apport["activites_par_annee"].items():

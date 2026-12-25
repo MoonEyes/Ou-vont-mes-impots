@@ -268,3 +268,39 @@ def test_sirene_le_budget_borne_les_pauses(api):
     api["reponses"] = lambda n: (429, {"Retry-After": "300"})
     sirene.resoudre(SIRENS[:5], budget_s=60, cache={}, paralleles=1)
     assert api["horloge"] - 1000.0 <= 60
+
+
+# --- Contre-revue : créneaux réservés, fonction d'une cible que la version publiée ne dit pas -------------------------
+
+def test_sirene_apres_l_echeance_les_creneaux_restent_tenus(api):
+    """Arrivées tardives : la pause est finie mais un créneau est déjà pris."""
+    sirene._frein.update(jusqua=1030.0, creneau=1030.3)
+    api["horloge"] = 1030.0
+    partis = []
+    for _ in range(3):
+        assert sirene._attendre()
+        partis.append(api["horloge"])
+    assert all(b - a >= sirene.PAUSE_S - 1e-6 for a, b in zip([1030.3 - sirene.PAUSE_S] + partis, partis))
+
+
+def test_sirene_limite_depassee_meme_pause_finie(api):
+    sirene._frein.update(jusqua=1020.0)
+    api["horloge"] = 1030.0
+    assert not sirene._attendre(1029.9)
+
+
+def test_meme_nom_sous_une_autre_fonction_est_dit_approche(neuf):
+    """Mêmes nombres, mêmes dépenses, mais la fonction a changé : la version publiée ne permet pas de le voir."""
+    autre = _declare("W1", "Organisation Alpha", [(ASSEMBLEE, "Justice")])
+    publiee = _declare("W2", "Organisation Beta", [(None, "Justice")])
+    aujourd_hui = _declare("W2", "Organisation Beta", [(ASSEMBLEE, "Justice")])
+    assert _exclure(neuf, [autre], publiee, aujourd_hui)[2] == 1
+
+
+@pytest.mark.parametrize("cibles,domaines", [([(None, "Justice"), (None, "Logement")], ("Santé", "Budget"))])
+def test_repartition_invisible_est_dite_approchee(neuf, cibles, domaines):
+    """Deux activités et deux domaines : la ligne publiée ne dit pas lequel va avec quelle cible."""
+    org = _declare("W2", "Organisation Beta", cibles, domaines)
+    exercice = org["exercices"][0]["publicationCourante"]
+    org = {**org, "exercices": [{"publicationCourante": {**exercice, "activites": exercice["activites"] * 2}}]}
+    assert _exclure(neuf, [_declare("W1", "Organisation Alpha", cibles[:1])], org, org)[2] == 1

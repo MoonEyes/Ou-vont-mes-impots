@@ -152,19 +152,21 @@ def _arreter(motif: str) -> None:
 
 
 def _attendre(limite: float = float("inf")) -> bool:
-    """Attend la fin du delai demande (les fils repartent espaces de PAUSE_S). False : les demandes sont arretees, ou
-    le delai depasse `limite` (fin du budget de l'appelant)."""
+    """Attend la fin du delai demande ; apres un 429, chaque depart, meme tardif, prend un creneau espace de PAUSE_S.
+    False : les demandes sont arretees, ou le depart depasserait `limite` (fin du budget de l'appelant)."""
     while True:
         with _verrou_frein:
             if _frein["arret"]:
                 return False
-            maintenant = time.monotonic()
-            if _frein["jusqua"] <= maintenant:
+            if not _frein["jusqua"]:   # aucun 429 : l'espacement de resoudre suffit
                 return True
-            depart = max(_frein["jusqua"], _frein["creneau"])
+            maintenant = time.monotonic()
+            depart = max(maintenant, _frein["jusqua"], _frein["creneau"])
             if depart > limite:
                 return False
-            _frein["creneau"] = depart + PAUSE_S
+            if depart - maintenant < 1e-6:
+                _frein["creneau"] = depart + PAUSE_S
+                return True
         time.sleep(depart - maintenant)
 
 
