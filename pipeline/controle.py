@@ -1727,35 +1727,54 @@ def totaux_publies(totaux: dict) -> dict:
             for a, v in sorted(totaux.items()) if v["organisations_declarantes"]}
 
 
-def apport_publie(o: list, du_jour: dict, cibles: dict) -> dict:
+def apport_publie(o: list, du_jour: dict, cibles: dict, totaux: dict) -> dict:
     """Ce qu'une organisation avait apporté à la version publiée, quand le répertoire du jour dit autre chose que sa
-    ligne `o`. Nombres, cibles et domaines : ceux de la ligne (cinq premiers au plus). Ce que la ligne ne dit pas (année,
-    fonction, domaines par cible) est pris au répertoire du jour quand il la cite encore, sinon à la dernière année."""
-    def repartir(n: int, connu: dict, annees: list) -> Counter:
-        """`n` réparti sur les années `connu` du jour ; le reste sur les années publiées, la plus récente d'abord."""
+    ligne `o`. Nombres, cibles et domaines : ceux de la ligne ; si elle est tronquée à cinq, les autres cibles et
+    domaines du jour, chacun au plus au nombre du cinquième. Ce que la ligne ne dit pas (année, fonction, domaines par
+    cible) est pris au répertoire du jour quand il la cite encore. Un nom publié sous plusieurs fonctions, qu'elle ne
+    cite plus, n'est pas retiré : ce serait peut-être la part d'une autre organisation."""
+    def repartir(n: int, connu: dict, dispo: dict) -> Counter:
+        """`n` réparti sur les années du jour qui sont des exercices publiés, puis sur les autres exercices publiés (le
+        plus récent d'abord), puis ailleurs ; une année ne perd jamais plus que ce qu'elle a (`dispo`)."""
         res = Counter()
-        for an in list(connu) + sorted(annees, reverse=True):
-            prend = min(n, connu.get(an, n) - res[an])
-            if prend > 0:
-                res[an] += prend
-                n -= prend
+        for plafond, ans in ((connu, [a for a in connu if a in exercices]),
+                             (dispo, sorted(dispo, key=lambda a: (a in exercices, a), reverse=True))):
+            for an in ans:
+                prend = min(n, plafond[an] - res[an], dispo.get(an, 0) - res[an])
+                if prend > 0:
+                    res[an] += prend
+                    n -= prend
         return res
 
-    exercices = [an for an, _, _ in o[5]] or list(du_jour["activites_par_annee"])
-    publies = dict(o[8])
-    res = {"cibles": {}, "domaines": publies,
-           "activites_par_annee": repartir(o[6], du_jour["activites_par_annee"], exercices)}
-    for nom, n in o[9]:
-        for cle in sorted((k for k in cibles if k[1] == nom), key=lambda k: k not in du_jour["cibles"]):
+    def ligne_completee(publie: list, compte: Counter) -> dict:
+        res = dict(publie)
+        if len(publie) == 5:
+            res.update({nom: min(n, publie[-1][1]) for nom, n in compte.items() if nom not in res})
+        return res
+
+    exercices = {an for an, _, _ in o[5]} or set(du_jour["activites_par_annee"])
+    domaines_publies = ligne_completee(o[8], du_jour["domaines"])
+    res = {"cibles": {}, "domaines": domaines_publies,
+           "activites_par_annee": repartir(o[6], du_jour["activites_par_annee"],
+                                           {int(a): t["activites"] for a, t in totaux.items()})}
+    for nom, n in ligne_completee(o[9], du_jour["noms_cibles"]).items():
+        cles = [k for k in cibles if k[1] == nom]
+        citees = [k for k in cles if k in du_jour["cibles"]]
+        if not citees and len(cles) > 1:
+            continue
+        cles = citees or cles
+        for i, cle in enumerate(cles):
             connu = du_jour["cibles"].get(cle)
-            prend = min(n, connu["actions"] if connu else n, cibles[cle]["actions"])
-            annees = [int(a) for a in cibles[cle]["par_annee"]]
-            domaines = {d: v for d, v in connu["domaines"].items() if d in publies} if connu else publies
-            res["cibles"][cle] = {"actions": prend, "domaines": Counter({d: min(v, prend) for d, v in domaines.items()}),
-                                  "annees": repartir(prend, connu["annees"] if connu else {}, annees)}
+            prend = min(n, cibles[cle]["actions"], connu["actions"] if connu and i < len(cles) - 1 else n)
+            if prend <= 0:
+                continue
+            domaines = ({d: v for d, v in connu["domaines"].items() if d in domaines_publies} if connu
+                        else domaines_publies)
+            res["cibles"][cle] = {
+                "actions": prend, "domaines": Counter({d: min(v, prend) for d, v in domaines.items()}),
+                "annees": repartir(prend, connu["annees"] if connu else {},
+                                   {int(a): v for a, v in cibles[cle]["par_annee"].items()})}
             n -= prend
-            if n <= 0:
-                break
     return res
 
 
@@ -1788,9 +1807,14 @@ def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
                     t["tranches_ouvertes"] -= 1
                 else:
                     t["depense_max_eur"] -= haut
-        if ((apport["n_activites"], apport["n_actions"], dict(apport["domaines"].most_common(5)),
-             dict(apport["noms_cibles"].most_common(5))) != (o[6], o[7], dict(o[8]), dict(o[9]))):
-            apport, approches = apport_publie(o, apport, cibles), approches + 1
+        # Ex aequo : on compare les nombres, pas l'ordre. Plus de cinq : la ligne ne permet pas de tout vérifier.
+        comptes = ((o[8], apport["domaines"]), (o[9], apport["noms_cibles"]))
+        dit_pareil = ((apport["n_activites"], apport["n_actions"], apport["depenses"]) == (o[6], o[7], o[5])
+                      and all(len(publie) == min(5, len(jour)) and all(jour[nom] == n for nom, n in publie)
+                              for publie, jour in comptes))
+        approches += not dit_pareil or any(len(jour) > 5 for _, jour in comptes)
+        if not dit_pareil:
+            apport = apport_publie(o, apport, cibles, totaux)
         for an, n in apport["activites_par_annee"].items():
             if str(an) in totaux:
                 totaux[str(an)]["activites"] = max(0, totaux[str(an)]["activites"] - n)
@@ -1915,6 +1939,7 @@ def produire_influence(pubs: list[dict]) -> dict:
         if motif:
             if ident in deja and ident not in non_verifiees:
                 exclues[ident] = (motif, {**apport, "domaines": domaines, "noms_cibles": cibles,
+                                          "depenses": sorted(depenses),
                                           "n_activites": n_activites, "n_actions": n_act})
             exclus["organisations"] += 1; exclus["motifs"][motif] += 1; exclus["actions"] += n_act
             continue

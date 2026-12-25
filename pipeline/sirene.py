@@ -151,8 +151,9 @@ def _arreter(motif: str) -> None:
         print(f"  {API} -> HTTP 429 : {motif}, plus aucune demande pendant ce passage", file=sys.stderr)
 
 
-def _attendre() -> bool:
-    """Attend la fin du delai demande (les fils repartent espaces de PAUSE_S). False : les demandes sont arretees."""
+def _attendre(limite: float = float("inf")) -> bool:
+    """Attend la fin du delai demande (les fils repartent espaces de PAUSE_S). False : les demandes sont arretees, ou
+    le delai depasse `limite` (fin du budget de l'appelant)."""
     while True:
         with _verrou_frein:
             if _frein["arret"]:
@@ -161,17 +162,19 @@ def _attendre() -> bool:
             if _frein["jusqua"] <= maintenant:
                 return True
             depart = max(_frein["jusqua"], _frein["creneau"])
+            if depart > limite:
+                return False
             _frein["creneau"] = depart + PAUSE_S
         time.sleep(depart - maintenant)
 
 
-def _interroger(siren: str) -> dict | None:
+def _interroger(siren: str, limite: float = float("inf")) -> dict | None:
     """Renvoie l'entree de cache, ou None si l'API est injoignable ou refuse (on reessaiera plus tard).
 
     429 : tous les fils attendent le delai de Retry-After ; sans delai, au-dela de ATTENTE_MAX_429_S, ou au cinquieme
     refus, plus aucune demande pendant ce passage."""
     for tentative in range(5):
-        if not _attendre():
+        if not _attendre(limite):
             return None
         try:
             r = requests.get(API, params={"q": siren, "page": 1, "per_page": 1}, headers=HEADERS, timeout=30)
@@ -226,7 +229,7 @@ def resoudre(sirens, budget_s: float = 480, cache: dict | None = None, parallele
             prochain[0] = max(prochain[0], time.monotonic()) + PAUSE_S
         if attente > 0:
             time.sleep(attente)
-        entree = _interroger(s)
+        entree = _interroger(s, debut + budget_s)
         if entree is not None:
             with verrou:
                 cache[s] = entree

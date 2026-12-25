@@ -180,3 +180,91 @@ def test_exclue_qui_a_change_sa_declaration(neuf, autres, aujourd_hui):
     controle.produire()
     assert _agregats(neuf) == attendu
     assert neuf.lire("lobbying/ministeres.json")["retraits_depuis_publication"]["agregats_approches"] == 1
+
+
+# --- ministeres.json : les cas relevés par le juge (lignes tronquées à cinq, fonctions, années) -----------------------
+
+ASSEMBLEE = "Député"
+
+
+def _declare(ident, nom, cibles, domaines=("Santé",), an=2025, **k):
+    """Organisation qui déclare, pour l'année `an`, une action par couple (fonction, cible) de `cibles`."""
+    import controle
+    actions = [{"reponsablesPublics": [f"{f or controle.FONCTION_GOUV} - {c}"]} for f, c in cibles]
+    org = _actif(ident, nom, **k)
+    exercice = org["exercices"][0]["publicationCourante"]
+    activites = [{"publicationCourante": {"domainesIntervention": list(domaines),
+                                          "actionsRepresentationInteret": actions}}]
+    return {**org, "exercices": [{"publicationCourante": {**exercice, "dateFin": f"31-12-{an}",
+                                                          "activites": activites}}]}
+
+
+def _exclure(neuf, autres, publiee, aujourd_hui):
+    """Publie `autres` + `publiee`, puis `aujourd_hui` l'exclut pendant qu'une organisation sort (volet gardé).
+    Renvoie (ministeres.json attendu : une production de `autres` seuls, celui obtenu)."""
+    import controle
+
+    def vue():
+        m = neuf.lire("lobbying/ministeres.json")
+        return ({(c["fonction"], c["cible"]): (c["actions"], c["organisations"], c["par_annee"]) for c in m["cibles"]},
+                {d["domaine"]: (d["activites"], d["organisations"]) for d in m["domaines"]})
+
+    sortante = _actif("W9", "Organisation Sortante")
+    _publier(neuf, *autres, sortante)
+    attendu = vue()
+    _publier(neuf, *autres, sortante, publiee)
+    neuf.repertoire(*autres, {**aujourd_hui, **EXCLUE})
+    controle.produire()
+    return attendu, vue(), neuf.lire("lobbying/organisations.json")["retraits_depuis_publication"]["agregats_approches"]
+
+
+def test_un_meme_nom_sous_deux_fonctions_ne_touche_pas_aux_autres(neuf):
+    autre = _declare("W1", "Organisation Alpha", [(ASSEMBLEE, "Justice")] * 3)
+    publiee = _declare("W2", "Organisation Beta", [(None, "Justice")] * 2)
+    aujourd_hui = _declare("W2", "Organisation Beta", [(None, "Justice")])
+    attendu, obtenu, approches = _exclure(neuf, [autre], publiee, aujourd_hui)
+    assert obtenu == attendu and approches == 1
+
+
+SIX = [(None, f"Cible {i}") for i in range(6)]
+NOMS_SIX = tuple(f"Domaine {i}" for i in range(6))
+
+
+def test_plus_de_cinq_cibles_et_une_activite_ajoutee(neuf):
+    autre = _declare("W1", "Organisation Alpha", SIX, NOMS_SIX)
+    publiee = _declare("W2", "Organisation Beta", SIX, NOMS_SIX)
+    ajout = _declare("W2", "Organisation Beta", [(None, "Cible 0")], ("Domaine 0",))
+    exercice = publiee["exercices"][0]["publicationCourante"]
+    activites = exercice["activites"] + ajout["exercices"][0]["publicationCourante"]["activites"]
+    aujourd_hui = {**publiee, "exercices": [{"publicationCourante": {**exercice, "activites": activites}}]}
+    attendu, obtenu, approches = _exclure(neuf, [autre], publiee, aujourd_hui)
+    assert obtenu == attendu and approches == 1
+
+
+def test_ex_aequo_dans_un_autre_ordre(neuf):
+    autre = _declare("W1", "Organisation Alpha", SIX, NOMS_SIX)
+    publiee = _declare("W2", "Organisation Beta", SIX, NOMS_SIX)
+    aujourd_hui = _declare("W2", "Organisation Beta", SIX[::-1], NOMS_SIX[::-1])
+    attendu, obtenu, approches = _exclure(neuf, [autre], publiee, aujourd_hui)
+    assert obtenu == attendu and approches == 1   # plus de cinq : rien ne prouve que la ligne dit tout
+
+
+def test_une_annee_ne_perd_pas_plus_qu_elle_n_a(neuf):
+    autre = _declare("W1", "Organisation Alpha", [(None, "Justice")] * 4, an=2024)
+    publiee = _declare("W2", "Organisation Beta", [(None, "Justice")] * 2, an=2024)
+    aujourd_hui = _declare("W2", "Organisation Beta", [(None, "Justice")] * 3, an=2025)
+    attendu, obtenu, approches = _exclure(neuf, [autre], publiee, aujourd_hui)
+    assert obtenu == attendu and approches == 1
+
+
+def test_exercice_redate_est_dit(neuf):
+    autre = _declare("W1", "Organisation Alpha", [(None, "Justice")])
+    publiee = _declare("W2", "Organisation Beta", [(None, "Justice")], an=2024)
+    aujourd_hui = _declare("W2", "Organisation Beta", [(None, "Justice")], an=2025)
+    assert _exclure(neuf, [autre], publiee, aujourd_hui)[2] == 1
+
+
+def test_sirene_le_budget_borne_les_pauses(api):
+    api["reponses"] = lambda n: (429, {"Retry-After": "300"})
+    sirene.resoudre(SIRENS[:5], budget_s=60, cache={}, paralleles=1)
+    assert api["horloge"] - 1000.0 <= 60
