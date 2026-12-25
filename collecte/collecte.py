@@ -613,6 +613,7 @@ def collecter(client: Client, src: dict, ancien: dict, portails: dict, *, timeou
         if plan.get("ignores"):
             entree["ignores"] = plan["ignores"]
         inchanges = 0
+        anciens_conserves = 0
         racine = dossier_source(src)
         for spec in plan["fichiers"]:
             cible = racine / spec["nom"]
@@ -645,6 +646,7 @@ def collecter(client: Client, src: dict, ancien: dict, portails: dict, *, timeou
                 entree.setdefault("erreurs_fichiers", []).append({"url": spec["url"], "erreur": str(exc)[:300]})
                 if vieux and cible.exists():  # la version precedente (validee) reste en place : on garde sa trace
                     entree["fichiers"].append({**vieux, "change": False, "donnees_anterieures": True})
+                    anciens_conserves += 1
                 continue
             if res.get("inchange"):
                 entree["fichiers"].append({**vieux, "change": False, "verifie_le": maintenant(),
@@ -660,9 +662,11 @@ def collecter(client: Client, src: dict, ancien: dict, portails: dict, *, timeou
                 raise RuntimeError("parquet incomplet (transfert tronque en cours de route), a reprendre")
             info["change"] = (vieux or {}).get("sha256") != info["sha256"]
             entree["fichiers"].append(info)
+        # Les anciennes copies gardees apres un echec ne sont pas des collectes reussies.
+        # Une confirmation sans changement (signature ou HTTP 304) compte bien comme verifiee.
+        if entree.get("erreurs_fichiers") and len(entree["fichiers"]) == anciens_conserves:
+            raise RuntimeError("toutes les ressources en echec, ex. " + entree["erreurs_fichiers"][0]["erreur"])
         if not entree["fichiers"]:
-            if entree.get("erreurs_fichiers"):
-                raise RuntimeError("toutes les ressources en echec, ex. " + entree["erreurs_fichiers"][0]["erreur"])
             if entree.get("ignores"):
                 entree["statut"] = "lourd_ignore"
                 entree["erreur"] = f"{len(entree['ignores'])} ressource(s) > seuil, a prendre avec --lourd"
