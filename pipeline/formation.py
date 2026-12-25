@@ -23,6 +23,7 @@ Sorties (site/data/formation/, contrat docs/contrat_interface.md, schémas docs/
 
 Commandes :
     python pipeline/formation.py collecter [--forcer] [--budget-siren SECONDES]
+        (les jeux déjà présents sont retéléchargés quand le portail les a modifiés ; --forcer : dans tous les cas)
         (réseau ; le portail coupe souvent : reprises espacées ; un refus 401/403/429 est noté, jamais contourné)
     python pipeline/formation.py produire      (sans réseau)
 
@@ -72,6 +73,9 @@ UA = {"User-Agent": "ou-vont-mes-impots/pipeline (projet citoyen open source)"}
 
 SEUIL_ELUS = 5          # cellule de moins de 5 dossiers d'élus : jamais publiée seule
 NB_ORGANISMES = 1500    # organismes nommés publiés (par entrées cumulées), le reste agrégé
+# Cache vide : environ 13 800 organismes, au plus 5 appels par seconde (pipeline/sirene.py), soit 46 minutes au mieux ;
+# le reste de l'heure laissée à la commande par pipeline/tout.py va aux exports du portail.
+BUDGET_SIREN_S = 3000
 NB_CERTIFICATIONS = 400  # certifications publiées (par montant engagé cumulé), le reste agrégé
 MIN_DOSSIERS_PRIX = 10  # prix moyen d'une certification retenu à partir de 10 dossiers la même année
 
@@ -199,9 +203,10 @@ def _manifeste(sid: str, entree: dict) -> None:
 
 
 def _deposer(sid: str, dest: Path, contenu: bytes, url: str, extra: dict) -> None:
+    from fetch import remplacer_si_valide  # contrôle collecte/integrite.py : invalide, l'ancien fichier reste
     tmp = dest.with_suffix(dest.suffix + ".part")
     tmp.write_bytes(contenu)
-    tmp.replace(dest)
+    remplacer_si_valide(tmp, dest)
     _manifeste(f"formation__{sid}", {
         "collecte_le": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00"), "domaine": "formation",
         "licence": LICENCE, "origine": "pipeline/formation.py", "personnes_physiques": False, "statut": "ok",
@@ -209,35 +214,65 @@ def _deposer(sid: str, dest: Path, contenu: bytes, url: str, extra: dict) -> Non
                       "sha256": hashlib.sha256(contenu).hexdigest(), "url": url}], **extra})
 
 
-def collecter(forcer: bool = False, budget_siren: float = 900) -> dict:
+def collecter_jeu(jeu: str, forcer: bool) -> dict:
+    """Tableaux d'un même jeu du portail, retéléchargés quand le portail date le jeu autrement qu'à la dernière
+    collecte (ou avec `forcer`). Ils se recoupent : si l'un échoue et que tous sont déjà là, aucun n'est remplacé."""
+    from fetch import _integrite
+    integrite = _integrite()
+    sources = {sid: s for sid, s in SOURCES.items() if s["dataset"] == jeu}
+    presents = {sid for sid, s in sources.items()
+                if (BRUT / s["fichier"]).exists() and (BRUT / s["fichier"]).stat().st_size > 0}
+    meta, msg = _get(f"{API}/{jeu}")
+    if meta is None:
+        return {sid: msg + (" ; ancienne copie gardée" if sid in presents else "") for sid in sources}
+    d = meta.json()["metas"]["default"]
+    manifeste = json.loads(MANIFESTE.read_text(encoding="utf-8")) if MANIFESTE.exists() else {}
+    a_jour = not forcer and all(
+        sid in presents and manifeste.get(f"formation__{sid}", {}).get("source_modifiee_le") == d.get("modified")
+        for sid in sources)
+    if a_jour:
+        return {sid: "présent" for sid in sources}
+    etat, recus = {}, {}
+    for sid, s in sources.items():
+        r, msg = _get(f"{API}/{jeu}/exports/csv", {**s["params"], "delimiter": ";"})
+        if r is not None:
+            try:
+                if not r.content.strip():
+                    raise integrite.IntegriteInvalide("réponse vide")
+                integrite.verifier_octets(r.content, s["fichier"])
+                recus[sid] = r
+            except integrite.IntegriteInvalide as e:
+                msg = f"réponse incomplète : {e}"
+        etat[sid] = msg
+    if len(recus) < len(sources) and len(presents) == len(sources):
+        return {sid: m if sid not in recus else "gardé : un autre tableau du même jeu a échoué"
+                for sid, m in etat.items()}
+    for sid, r in recus.items():
+        s = sources[sid]
+        _deposer(sid, BRUT / s["fichier"], r.content, r.url, {
+            "dataset": jeu, "portail": "cdc", "producteur": d.get("publisher"), "source_modifiee_le": d.get("modified"),
+            "lignes_source": d.get("records_count"), "requete": s["params"]})
+    return etat
+
+
+def collecter(forcer: bool = False, budget_siren: float = BUDGET_SIREN_S) -> dict:
     BRUT.mkdir(parents=True, exist_ok=True)
     etat = {}
-    for sid, s in SOURCES.items():
-        dest = BRUT / s["fichier"]
-        if dest.exists() and dest.stat().st_size > 0 and not forcer:
-            etat[sid] = "présent"
-        else:
-            meta, msg = _get(f"{API}/{s['dataset']}")
-            if meta is not None:
-                d = meta.json()["metas"]["default"]
-                url = f"{API}/{s['dataset']}/exports/csv"
-                r, msg = _get(url, {**s["params"], "delimiter": ";"})
-                if r is not None and r.content.strip():
-                    _deposer(sid, dest, r.content, r.url, {
-                        "dataset": s["dataset"], "portail": "cdc", "producteur": d.get("publisher"),
-                        "source_modifiee_le": d.get("modified"), "lignes_source": d.get("records_count"),
-                        "requete": s["params"]})
-                elif r is not None:
-                    msg = "réponse vide"
+    for jeu in dict.fromkeys(s["dataset"] for s in SOURCES.values()):
+        for sid, msg in collecter_jeu(jeu, forcer).items():
             etat[sid] = msg
-        print(f"{sid}: {etat[sid]}")
+            print(f"{sid}: {msg}")
     dest = BRUT / RUF_FICHIER
     if dest.exists() and not forcer:
         etat["ruf_cpf"] = "présent"
     else:
         r, msg = _get(RUF_URL)
-        if r is not None and r.content[:4] != b"%PDF":
-            r, msg = None, "contenu inattendu (pas un PDF) : aucun contournement"
+        if r is not None:
+            from fetch import _integrite
+            try:
+                _integrite().verifier_octets(r.content, RUF_FICHIER)
+            except _integrite().IntegriteInvalide as e:
+                r, msg = None, f"contenu inattendu ({e}) : aucun contournement"
         if r is not None:
             _deposer("ruf_cpf", dest, r.content, RUF_URL, {"producteur": "France compétences",
                                                              "licence": "document public, citation avec source"})
@@ -256,10 +291,13 @@ def resoudre_organismes(sirens: list[str], budget_s: float, tranche_s: float = 2
     cache partagé (que d'autres collectes réécrivent en même temps)."""
     debut = time.monotonic()
     restants = len(sirens)
-    while restants and time.monotonic() - debut < budget_s:
+    while restants and (reste := budget_s - (time.monotonic() - debut)) > 0:
         cache = {**sirene.charger_cache(), **_figes()}
-        cache, restants = sirene.resoudre(sirens, budget_s=min(tranche_s, budget_s), cache=cache)
+        avant = restants
+        cache, restants = sirene.resoudre(sirens, budget_s=min(tranche_s, reste), cache=cache)
         figer_sirene(cache)
+        if restants >= avant:   # API muette : inutile d'attendre la fin du budget
+            break
     return f"{len(sirens) - restants} SIREN résolus ou déjà connus, {restants} restants (agrégés)"
 
 
@@ -1102,7 +1140,8 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("etape", nargs="?", default="tout", choices=["collecter", "produire", "tout"])
     ap.add_argument("--forcer", action="store_true", help="retélécharger les sources déjà présentes")
-    ap.add_argument("--budget-siren", type=float, default=900, help="durée maximale de résolution des SIREN (s)")
+    ap.add_argument("--budget-siren", type=float, default=BUDGET_SIREN_S,
+                    help="durée maximale de résolution des SIREN (s)")
     ap.add_argument("--sortie", type=Path, help="dossier de sortie (défaut : site/data/formation)")
     a = ap.parse_args(argv)
     if a.sortie:
