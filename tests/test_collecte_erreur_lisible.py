@@ -97,3 +97,15 @@ def test_ted_dit_la_cause(tmp_path, monkeypatch, panne, cause):
     with pytest.raises(RuntimeError) as e:
         C.telecharger_ted(C.Client(pause=0, session=Session()), {"requete": "q", "champs": []}, tmp_path / "t")
     assert str(e.value).startswith(cause) and tout.RESEAU.search(str(e.value))
+
+
+@pytest.mark.parametrize("statut", ["404", "410"])
+def test_lien_mort_non_masque_par_une_panne_de_la_meme_commande(statut):
+    """Deux sources en erreur, l'une en panne (503), l'autre au lien mort : l'échec reste visible."""
+    lignes = [f"ERREUR   a    HTTP 503 ; injoignable apres 6 tentatives : https://x", f"ERREUR   b    HTTP {statut} sur https://y : absent",
+              "0/2 sources collectees"]
+    code = f"print({chr(10).join(lignes)!r}); raise SystemExit(1)"
+    e = tout.Etape(id="essai", titre="essai", deps=(), sorties=(), collecter=(("-c", code),), produire=(),
+                   duree_estimee_s=1, duree_max_s=120)
+    r = tout.lancer_etape(e, argparse.Namespace(sans_reseau=False), time.monotonic() + 3600, None)
+    assert r["statut"] == "echec", r["motif"]
