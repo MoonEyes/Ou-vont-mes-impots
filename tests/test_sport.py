@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "pipeline"))
 import sirene  # noqa: E402
 import sport  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
-from version_gardee import annees_a_comparer, gardee  # noqa: E402
+from version_gardee import annees_a_comparer, gardee, valeur_admise  # noqa: E402
 
 PUBLIE, NON_PUBLIE = "publié", "non publié en données ouvertes"
 
@@ -124,8 +124,8 @@ def test_budget_repris_tel_quel_des_realisations():
         assert [a["annee"] for a in b] == annees_a_comparer([a["annee"] for a in b], source, ancien), p
         for x in b:
             for champ in ("depense_constatee_eur", "vote_lfi_eur"):
-                if not (ancien and x[champ] is None):
-                    assert x[champ] == source[x["annee"]][champ], (p, x["annee"], champ)
+                assert valeur_admise(x[champ], source[x["annee"]][champ], x["annee"], b[-1]["annee"], ancien), \
+                    (p, x["annee"], champ)
     ops = json.loads((SITE / "operateurs" / "operateurs.json").read_text(encoding="utf-8"))
     ans = next(o for o in ops["operateurs"] if o["id"] == "ans")
     a = BUDGET["agence_nationale_du_sport"]
