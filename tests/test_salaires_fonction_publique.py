@@ -56,3 +56,37 @@ def test_aucun_calcul_par_personne():
     assert set(idx["jeux"]["series_longues"]["nomenclatures"]["DERA_MEASURE"]["modalites"]) <= {
         "SALAIRE_NET_EQTP_MENSUEL_MOYEN_EUROS_CONSTANTS", "SALAIRE_NET_EQTP_MENSUEL_MOYEN_EVOLUTION_CONSTANT",
         "SALAIRE_NET_EQTP_MENSUEL_MOYEN_INDICE_100_1996"}
+
+
+# Catalogue Melodi (forme de api.insee.fr/melodi/catalog/DS_DERA_PUBLIC_ANNUEL) : l'édition précédente n'est plus servie.
+CATALOGUE_MELODI = {"identifier": "DS_DERA_PUBLIC_ANNUEL", "product": [
+    {"id": "DS_DERA_PUBLIC_ANNUEL_2024_CSV_FR", "format": "CSV",
+     "accessURL": "https://api.insee.fr/melodi/file/DS_DERA_PUBLIC_ANNUEL/DS_DERA_PUBLIC_ANNUEL_2024_CSV_FR"}]}
+
+
+def test_adresse_annuelle_offerte_par_le_catalogue_insee():
+    offertes = [p["accessURL"] for p in CATALOGUE_MELODI["product"]]
+    declaree = next(s for s in json.loads((ROOT / "collecte" / "catalogue.json").read_text(encoding="utf-8"))["sources"]
+                    if s["id"] == "insee_ds_dera_public_annuel")["url"]
+    assert sfp.JEUX["annuel"]["url"] in offertes and declaree in offertes
+    assert "2024" in sfp.JEUX["annuel"]["titre"]
+
+
+def test_ancienne_edition_en_cache_jamais_presentee_comme_la_nouvelle(tmp_path, monkeypatch):
+    """Nouvelle édition non obtenue : le cache garde le zip précédent. Il n'est pas lu sous le nouveau titre, et
+    l'orchestrateur garde alors la version publiée."""
+    import tout
+    z = tmp_path / "annuel.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("DS_DERA_PUBLIC_ANNUEL_2023_data.csv", '"TIME_PERIOD";"OBS_VALUE"\n2023;2000\n')
+        f.writestr("DS_DERA_PUBLIC_ANNUEL_2023_metadata.csv", '"COD_VAR";"LIB_VAR";"COD_MOD";"LIB_MOD"\n')
+    monkeypatch.setitem(sfp.JEUX["annuel"], "zip", z)
+    with pytest.raises(SystemExit) as refus:
+        sfp.table("annuel")
+    assert tout.FIN_ENTREE_ABSENTE.search(str(refus.value))
+
+
+def test_source_en_panne_a_la_collecte_n_est_pas_un_echec(monkeypatch):
+    """collecte.py sort en 1 quand aucune source n'a répondu : la production décide (cache, ou version publiée)."""
+    monkeypatch.setattr(sfp.subprocess, "call", lambda *a, **k: 1)
+    assert sfp.collecter() == 0

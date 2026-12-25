@@ -159,7 +159,7 @@ ETAPES: tuple[Etape, ...] = (
     axe("justice_defense", "Justice et défense", ("realisations",)),
     axe("local_satellites", "Satellites des collectivités", ("local",)),
     axe("marches", "Marchés publics", ("beneficiaires",)),
-    axe("numerique_etat", "Numérique de l'État", ("base", "territoires"), collecte=False),
+    axe("numerique_etat", "Numérique de l'État", ("base", "territoires"), code_incomplet=3),
     axe("outremer", "Outre-mer", ("base",)),
     Etape("recouvrement", "Recouvrement", ("base",), ("site/data/recouvrement",),
           produire=(m("recouvrement", "produire"),), code_incomplet=3, duree_estimee_s=300),

@@ -891,7 +891,7 @@
    "domaine": "etat",
    "type": "url",
    "format": "zip",
-   "url": "https://api.insee.fr/melodi/file/DS_DERA_PUBLIC_ANNUEL/DS_DERA_PUBLIC_ANNUEL_2023_CSV_FR",
+   "url": "https://api.insee.fr/melodi/file/DS_DERA_PUBLIC_ANNUEL/DS_DERA_PUBLIC_ANNUEL_2024_CSV_FR",
    "titre": "Salaires dans la fonction publique par catégorie socioprofessionnelle détaillée (Insee Melodi)",
    "licence": "Licence Ouverte 2.0",
    "lourd": false
@@ -3126,7 +3126,7 @@
    "id": "numerique_panorama_projets",
    "domaine": "numerique_etat",
    "type": "datagouv",
-   "dataset": "582e1e2888ee386b7ac65bb4",
+   "dataset": "6b17c9c79ade1b78dac2bfb8",
    "format": "xlsx",
    "toutes": true,
    "titre": "Panorama des grands projets numeriques de l'Etat (DINUM), toutes les editions (classeurs xlsx) ; lu par pipeline/numerique_etat.py",

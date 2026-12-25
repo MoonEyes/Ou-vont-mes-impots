@@ -24,8 +24,7 @@ liens supprimées à la lecture (certaines contiennent des courriels ou des tél
 local.objet_publiable. Un montant absent à la source est null, jamais 0.
 
 Commandes :
-    python collecte/collecte.py numerique_panorama_projets numerique_france_relance_mtfp numerique_ftap_guichets \
-        numerique_fast numerique_ditp_guichets          (réseau ; sources déclarées dans collecte/catalogue.json)
+    python pipeline/numerique_etat.py collecter         (réseau : collecte/collecte.py sur les cinq identifiants)
     python pipeline/numerique_etat.py produire [--sortie DOSSIER]   (sans réseau)
 
 Sorties (site/data/numerique_etat/, contrat docs/contrat_interface.md, schémas docs/schemas/numerique_etat_*.json) :
@@ -44,6 +43,7 @@ import datetime as dt
 import json
 import re
 import shutil
+import subprocess
 import sys
 import unicodedata
 import warnings
@@ -62,7 +62,7 @@ SORTIE = SITE / "numerique_etat"
 DATAGOUV = "https://www.data.gouv.fr/fr/datasets/"
 
 SOURCES = {
-    "panorama": {"id": "numerique_panorama_projets", "jeu": "582e1e2888ee386b7ac65bb4",
+    "panorama": {"id": "numerique_panorama_projets", "jeu": "6b17c9c79ade1b78dac2bfb8",
                  "titre": "Panorama des grands projets numériques de l’État",
                  "producteur": "Direction interministérielle du numérique (DINUM)"},
     "france_relance": {"id": "numerique_france_relance_mtfp", "jeu": "604b41376268c26e7f983c50",
@@ -195,15 +195,67 @@ def arrondi(x, n=3):
     return None if x is None else round(float(x) + 0.0, n)
 
 
+CODE_FORMAT = 3   # déclaré dans pipeline/tout.py : la version publiée est gardée (« conserve »)
+
+
+class FormatSource(SystemExit):
+    """La source ne publie plus sous la forme attendue. À distinguer d'une erreur de code, qui reste un échec."""
+
+
+def colonne(entetes: list[str], accepte, attendue: str, chemin: Path) -> int:
+    """Rang de la première colonne acceptée ; absente : refus de format."""
+    for i, n in enumerate(entetes):
+        if accepte(n):
+            return i
+    raise FormatSource(f"{chemin.name} : colonne « {attendue} » absente")
+
+
+def exiger(col: dict, chemin: Path, *noms: str) -> None:
+    for n in noms:
+        if n not in col:
+            raise FormatSource(f"{chemin.name} : colonne « {n} » absente")
+
+
+def distinctes(rangs: list[int], chemin: Path) -> None:
+    if len(set(rangs)) != len(rangs):
+        raise FormatSource(f"{chemin.name} : deux champs lus dans la même colonne (séparateur ou en-tête changé)")
+
+
+def controler(chemin: Path, colonne_: str, cellules: list, lire=None, remplie: float = 0.5, lue: float = 0.9) -> None:
+    """Une colonne utile doit rester remplie et lisible : un format changé n'est jamais publié en valeurs vides.
+    `remplie` : part minimale de cellules non vides ; `lue` : part minimale des cellules non vides que `lire` comprend."""
+    pleines = [c for c in cellules if propre(c)]
+    if not cellules or len(pleines) < remplie * len(cellules):
+        raise FormatSource(f"{chemin.name} : colonne « {colonne_} » vide ou presque ({len(pleines)} sur {len(cellules)})")
+    if lire:
+        lues = sum(1 for c in pleines if lire(c))
+        if lues < lue * len(pleines):
+            raise FormatSource(f"{chemin.name} : colonne « {colonne_} » illisible ({len(pleines) - lues} valeurs "
+                               f"sur {len(pleines)})")
+
+
+def est_montant(v) -> bool:
+    return nombre(v)[0] is not None
+
+
+def est_date(v) -> bool:
+    return isinstance(v, dt.datetime)
+
+
 def feuille(chemin: Path, index: int = 0, nom: str | None = None) -> list[tuple]:
     import openpyxl
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         wb = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
+        if nom and nom not in wb.sheetnames:
+            raise FormatSource(f"{chemin.name} : feuille « {nom} » absente")
         ws = wb[nom] if nom else wb.worksheets[index]
         lignes = [r for r in ws.iter_rows(values_only=True) if any(c not in (None, "") for c in r)]
         wb.close()
-    return lignes
+    if not lignes:
+        raise FormatSource(f"{chemin.name} : feuille vide, aucune colonne")
+    largeur = max(len(r) for r in lignes)
+    return [tuple(r) + (None,) * (largeur - len(r)) for r in lignes]
 
 
 def manifeste() -> dict:
@@ -224,6 +276,17 @@ def fichiers_source(sid: str) -> list[dict]:
     if not out:  # entrepôt sans manifeste : fichiers présents, URL inconnue
         out = [{"chemin": p, "url": None, "ressource_modifiee_le": None} for p in sorted((LAKE / sid).glob("*"))]
     return sorted(out, key=lambda x: x["chemin"].name)
+
+
+def incomplete(sid: str) -> bool:
+    """La dernière collecte n'a pas tout obtenu et aucune version précédente complète ne la remplace."""
+    e = manifeste().get(sid) or {}
+    anciens = sum(bool(f.get("donnees_anterieures")) for f in e.get("fichiers", []))
+    if e.get("statut") in (None, "ok"):
+        return False
+    if e.get("statut") == "partiel":
+        return len(e.get("erreurs_fichiers", [])) > anciens
+    return not e.get("fichiers") or anciens < len(e["fichiers"])
 
 
 def nombre(v) -> tuple[float | None, str | None]:
@@ -384,7 +447,21 @@ def lire_panorama(prenoms: set, arbre: dict) -> tuple[list[dict], list[dict]]:
                     dates[f"{m.group(1)}-{m.group(2)}"] += 1
             bruts.append((nom, r))
         if not dates:
-            raise SystemExit(f"{f['chemin'].name} : date de publication illisible")
+            raise FormatSource(f"{f['chemin'].name} : date de publication illisible")
+        for prefixe, lire, lue in (
+                ("Ministère porteur", None, 0.0), ("Ministère nom complet", None, 0.0),
+                ("Financement", lambda v: bool(programmes_cites(v, arbre, par_nom)), 0.5),
+                ("Description", None, 0.0),
+                ("Début", lambda v: mois_debut(v) is not None, 0.8),
+                ("Durée prévisionnelle", lambda v: est_montant(v) or nombre(v)[1] != "non publié", 0.8),
+                ("Coût estimé", lambda v: est_montant(v) or nombre(v)[1] != "non publié", 0.8)):
+            i = colonne(entete, lambda n: n.startswith(prefixe) and "tranche" not in n, prefixe, f["chemin"])
+            controler(f["chemin"], prefixe, [r[i] for _, r in bruts], lire, lue=lue)
+        # absente des deux dernières éditions : contrôlée seulement quand elle existe
+        i = next((i for n, i in col.items() if n.startswith("Projet interministériel")), None)
+        if i is not None:
+            controler(f["chemin"], "Projet interministériel", [r[i] for _, r in bruts],
+                      lambda v: propre(v).lower() in ("oui", "non"), remplie=0.0)
         ed = sorted(dates.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
         editions.append({"edition": ed, "url": f["url"], "fichier_source": f["chemin"].name, "lignes": len(bruts)})
         a_phase = any(n.startswith("Phase du projet") for n in col)
@@ -415,7 +492,7 @@ def lire_panorama(prenoms: set, arbre: dict) -> tuple[list[dict], list[dict]]:
             })
     editions.sort(key=lambda e: e["edition"])
     if len({e["edition"] for e in editions}) != len(editions):
-        raise SystemExit("panorama : deux fichiers pour la même édition")
+        raise FormatSource("panorama : deux fichiers pour la même édition")
     for i, e in enumerate(editions, 1):
         e["numero"] = i
     releves.sort(key=lambda r: (r["edition"], r["cle"], r["ministere"] or ""))
@@ -430,7 +507,7 @@ def rapprocher(releves: list[dict]) -> tuple[dict, list[dict], list[dict]]:
     for cle, rs in par_cle.items():  # R1 ne doit jamais réunir deux lignes d'une même édition
         doubles = [e for e, n in Counter(r["edition"] for r in rs).items() if n > 1]
         if doubles:
-            raise SystemExit(f"panorama : « {cle} » présent deux fois dans l'édition {doubles[0]}")
+            raise FormatSource(f"panorama : « {cle} » présent deux fois dans l'édition {doubles[0]}")
     lignee = {cle: cle for cle in par_cle}
 
     def racine(c):
@@ -451,7 +528,7 @@ def rapprocher(releves: list[dict]) -> tuple[dict, list[dict], list[dict]]:
         a, b = cle_nom(ancien), cle_nom(nouveau)
         base = {"regle": "R2", "ancien_nom": ancien, "nouveau_nom": nouveau, "type": type_}
         if a not in par_cle or b not in par_cle:
-            raise SystemExit(f"RENOMMAGES : nom absent des éditions ({ancien if a not in par_cle else nouveau})")
+            raise FormatSource(f"RENOMMAGES : nom absent des éditions ({ancien if a not in par_cle else nouveau})")
         ra, rb = racine(a), racine(b)
         if ra == rb:
             continue
@@ -753,6 +830,15 @@ def construire_france_relance(prenoms: set, arbre: dict, collecte_le: str) -> tu
     f = fichiers_source(src["id"])[0]
     lignes = feuille(f["chemin"])
     col = {propre(c): i for i, c in enumerate(lignes[0]) if c}
+    exiger(col, f["chemin"], "Montant accordé", "Date de décision", "Département", "Ministère",
+           "Direction ou opérateur", "Titre du projet", "Code dispositif", "Libellé dispositif")
+    for nom, lire, remplie in (
+            ("Code dispositif", None, 0.5), ("Libellé dispositif", None, 0.5), ("Ministère", None, 0.5),
+            ("Direction ou opérateur", None, 0.5), ("Titre du projet", None, 0.5),
+            ("Montant accordé", est_montant, 0.1),   # le jeu n'en publie que pour un quart des lignes
+            ("Date de décision", est_date, 0.5),
+            ("Département", lambda v: re.search(r"\((\d{2,3}|2A|2B)\)\s*$", propre(v)) is not None, 0.5)):
+        controler(f["chemin"], nom, [r[col[nom]] for r in lignes[1:]], lire, remplie)
     ref = departements_ref()
     projets, non_publies, titres_retires = [], 0, 0
     for r in lignes[1:]:
@@ -839,12 +925,24 @@ def _grp(lst):
 def construire_ditp(prenoms: set, arbre: dict, collecte_le: str) -> tuple[dict, dict]:
     src = SOURCES["ditp"]
     fs = {("itn7" if "itn7" in f["chemin"].name else "fitn8"): f for f in fichiers_source(src["id"])}
+    if len(fs) != 2:
+        raise FormatSource("guichets DITP : classeurs ITN7 et FITN8 attendus (nom de fichier changé)")
     source = f"{src['producteur']}, « {src['titre']} », data.gouv.fr ({DATAGOUV}{src['jeu']})"
     ref = departements_ref()
     # FITN8 : appels à projets nationaux
     lignes = feuille(fs["fitn8"]["chemin"])
     col = {propre(c): i for i, c in enumerate(lignes[0]) if c}
-    c_montant = next(i for n, i in col.items() if n.startswith("Montant FITN8"))
+    exiger(col, fs["fitn8"]["chemin"], "Année", "Coût Total Projet", "Projet", "Ministère(s) Porteur(s)",
+           "Direction(s) / Etabl.")
+    c_montant = col[list(col)[colonne(list(col), lambda n: n.startswith("Montant FITN8"), "Montant FITN8",
+                                      fs["fitn8"]["chemin"])]]
+    for i, nom, lire in ((col["Année"], "Année", est_date), (col["Projet"], "Projet", None),
+                         (col["Ministère(s) Porteur(s)"], "Ministère(s) Porteur(s)", None),
+                         (col["Coût Total Projet"], "Coût Total Projet", est_montant),
+                         (c_montant, "Montant FITN8", est_montant)):
+        controler(fs["fitn8"]["chemin"], nom, [r[i] for r in lignes[1:]], lire)
+    controler(fs["fitn8"]["chemin"], "Direction(s) / Etabl.", [r[col["Direction(s) / Etabl."]] for r in lignes[1:]],
+              remplie=0.3)   # publiée pour un peu plus de la moitié des projets
     fitn8 = []
     for r in lignes[1:]:
         d = r[col["Année"]]
@@ -859,14 +957,21 @@ def construire_ditp(prenoms: set, arbre: dict, collecte_le: str) -> tuple[dict, 
     fitn8.sort(key=lambda x: (x["date_decision"] or "9999", x["ministere"] or "", x["projet"] or "", x["montant_eur"] or 0))
     # ITN7, axe 3, volet 1 : fonds déconcentré, par collectivité
     lignes = feuille(fs["itn7"]["chemin"], nom="Volet 1")
-    i0 = next(i for i, r in enumerate(lignes) if propre(r[0]) == "SGAR")
+    i0 = colonne([propre(r[0]) for r in lignes], lambda n: n == "SGAR", "SGAR", fs["itn7"]["chemin"])
     ent = [propre(c) for c in lignes[i0]]
 
     def idx(prefixe):
-        return next(i for i, n in enumerate(ent) if n.startswith(prefixe))
+        return colonne(ent, lambda n: n.startswith(prefixe), prefixe, fs["itn7"]["chemin"])
 
     c_dep, c_nom, c_coll, c_insee = idx("Nom du département"), idx("Nom du projet"), idx("Collectivité"), idx("Code INSEE")
     c_type, c_total, c_fin = idx("Type de projet"), idx("Montant total"), idx("Montant financé")
+    distinctes([c_dep, c_nom, c_coll, c_insee, c_type, c_total, c_fin], fs["itn7"]["chemin"])
+    for i, nom, lire in ((c_dep, "Nom du département", lambda v: re.match(r"^(\d{2,3}|2A|2B)\s*-", propre(v)) is not None),
+                         (0, "SGAR", None), (c_coll, "Collectivité", None), (c_nom, "Nom du projet", None), (c_type, "Type de projet", None),
+                         (c_total, "Montant total", est_montant), (c_fin, "Montant financé", est_montant)):
+        controler(fs["itn7"]["chemin"], nom, [r[i] for r in lignes[i0 + 1:]], lire)
+    controler(fs["itn7"]["chemin"], "Code INSEE", [r[c_insee] for r in lignes[i0 + 1:]],
+              lambda v: re.fullmatch(r"\d[\dAB]\d{3}|\d{9}", propre(v)) is not None, remplie=0.3, lue=0.8)
     itn7, non_publies = [], 0
     for r in lignes[i0 + 1:]:
         m = re.match(r"^(\d{2,3}|2A|2B)\s*-\s*(.+)$", propre(r[c_dep]))
@@ -928,18 +1033,25 @@ def construire_ditp(prenoms: set, arbre: dict, collecte_le: str) -> tuple[dict, 
 def construire_ftap(prenoms: set, arbre: dict, collecte_le: str) -> dict:
     src = SOURCES["ftap"]
     f = fichiers_source(src["id"])[0]
-    with open(f["chemin"], encoding="utf-8-sig", newline="") as fh:
-        lignes = list(csv.reader(fh, delimiter=";"))
-    ent = [propre(c) for c in lignes[0]]
+    try:
+        with open(f["chemin"], encoding="utf-8-sig", newline="") as fh:
+            lignes = [r for r in csv.reader(fh, delimiter=";") if any(propre(c) for c in r)]
+    except (UnicodeDecodeError, csv.Error) as exc:
+        raise FormatSource(f"{f['chemin'].name} : fichier illisible ({type(exc).__name__})") from exc
+    ent = [propre(c) for c in lignes[0]] if lignes else []
 
     def idx(mot):
-        return next(i for i, n in enumerate(ent) if mot in n)
+        return colonne(ent, lambda n: mot in n, mot, f["chemin"])
 
     c_g, c_p, c_prog, c_min, c_port, c_m = idx("Guichet"), idx("Projet"), idx("Programme"), idx("Ministère"), idx("Porteur"), idx("Montant")
+    distinctes([c_g, c_p, c_prog, c_min, c_port, c_m], f["chemin"])
+    if any(len(r) != len(ent) for r in lignes[1:]):
+        raise FormatSource(f"{f['chemin'].name} : ligne plus courte ou plus longue que l'en-tête")
+    for i, nom, lire in ((c_g, "Guichet", None), (c_p, "Projet", None), (c_min, "Ministère", None),
+                         (c_port, "Porteur", None), (c_m, "Montant", est_montant)):
+        controler(f["chemin"], nom, [r[i] for r in lignes[1:]], lire)
     laureats = []
     for r in lignes[1:]:
-        if not any(propre(c) for c in r):
-            continue
         montant, _ = nombre(r[c_m])
         laureats.append({"guichet": propre(r[c_g]) or None, "projet": texte(r[c_p], prenoms, 200),
                          "incubateur": propre(r[c_prog]) or None, "ministere": propre(r[c_min]) or None,
@@ -970,8 +1082,18 @@ def construire_fast(prenoms: set, arbre: dict, collecte_le: str) -> dict:
     src = SOURCES["fast"]
     f = fichiers_source(src["id"])[0]
     lignes = feuille(f["chemin"])
-    i0 = next(i for i, r in enumerate(lignes) if propre(r[0]).startswith("AAP"))
+    i0 = colonne([propre(r[0]) for r in lignes], lambda n: n.startswith("AAP"), "AAP", f["chemin"])
     note_source = next((propre(r[0]) for r in lignes[:i0] if propre(r[0]).startswith("NB")), None)
+    attendus = ("Lauréat", "Projet", "Descriptif", "Financement total", "dont coaching")
+    entete = [propre(c) for c in lignes[i0]] + [""] * len(attendus)
+    for rang, attendu in enumerate(attendus, 1):
+        if not entete[rang].startswith(attendu):
+            raise FormatSource(f"{f['chemin'].name} : colonne « {attendu} » absente ou déplacée")
+    lus = [list(r) + [None] * 6 for r in lignes[i0 + 1:]]
+    lus = [r for r in lus if propre(r[1]) or propre(r[2])]
+    for i, nom, lire in ((1, "Lauréats", None), (2, "Projet", None), (3, "Descriptif du projet", None),
+                         (4, "Financement total", est_montant)):
+        controler(f["chemin"], nom, [r[i] for r in lus], lire)
     projets, appel = [], None
     for rang, r in enumerate(lignes[i0 + 1:]):
         r = list(r) + [None] * 6
@@ -994,6 +1116,9 @@ def construire_fast(prenoms: set, arbre: dict, collecte_le: str) -> dict:
                         "dont_coaching_eur": arrondi(coaching, 2),
                         "coaching_mention": coach_txt if coach_txt and coaching is None else None,
                         "_appel": appel})
+    if any(p["_appel"] is None or None in (p["_appel"]["numero"], p["_appel"]["annee"], p["_appel"]["mois"])
+           for p in projets):
+        raise FormatSource(f"{f['chemin'].name} : intitulé d'appel à projets non reconnu")
     appels = []
     for num in sorted({p["appel"] for p in projets if p["appel"] is not None}):
         lst = [p for p in projets if p["appel"] == num]
@@ -1027,7 +1152,7 @@ def construire_fast(prenoms: set, arbre: dict, collecte_le: str) -> dict:
 
 def produire(sortie: Path) -> None:
     for s in SOURCES.values():
-        if not fichiers_source(s["id"]):
+        if not fichiers_source(s["id"]) or incomplete(s["id"]):
             raise SystemExit(f"source absente de l'entrepôt : {s['id']} (python collecte/collecte.py {s['id']})")
     prenoms = local.prenoms()
     arbre = programmes_arbre()
@@ -1145,12 +1270,24 @@ def produire(sortie: Path) -> None:
           f"rapprochés ; France Relance {fr['total']} ; FTAP {ftap['total']} ; FAST {fast['total']}")
 
 
-def main() -> int:
+def collecter() -> int:
+    ids = [s["id"] for s in SOURCES.values()]
+    code = subprocess.call([sys.executable, str(ROOT / "collecte" / "collecte.py"), *ids])
+    return 0 if code == 1 else code   # 1 : aucune source n'a répondu, la production décide
+
+
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("commande", choices=["produire"])
+    ap.add_argument("commande", choices=["collecter", "produire"])
     ap.add_argument("--sortie", type=Path, default=SORTIE)
-    a = ap.parse_args()
-    produire(a.sortie)
+    a = ap.parse_args(argv)
+    if a.commande == "collecter":
+        return collecter()
+    try:
+        produire(a.sortie)
+    except FormatSource as refus:
+        print(f"numerique_etat : format de la source non reconnu : {refus}", file=sys.stderr)
+        return CODE_FORMAT
     return 0
 
 
