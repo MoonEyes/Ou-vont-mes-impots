@@ -153,6 +153,18 @@ def test_fichier_valide_remplace_atomiquement(tmp_path):
     assert dest.read_bytes() == PDF_COMPLET and not tmp.exists()
 
 
+def test_csv_avec_pied_d_extraction():
+    """La réserve parlementaire 2016 de l'Assemblée finit par « Extraction du JJ/MM/AAAA à HHhMM », sans saut de
+    ligne : le fichier est complet. Un pied lui-même coupé ou une ligne de données coupée restent refusés."""
+    import integrite
+    corps = "nom;prenom;montant\r\nA;B;1.00\r\n"
+    for enc in ("cp1252", "utf-8"):
+        integrite.verifier_octets((corps + "Extraction du 01/03/2017 à 14h00").encode(enc), "r.csv")
+    for coupe in ("Extraction du 01/03/2017 à 14h", "Extraction du 01/03", "C;D"):
+        with pytest.raises(integrite.IntegriteInvalide, match="incomplete"):
+            integrite.verifier_octets((corps + coupe).encode("cp1252"), "r.csv")
+
+
 def test_octets_annonces():
     import fetch
 

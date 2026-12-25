@@ -14,6 +14,7 @@ Caches (data/lake/_cache/associations/, non versionnés) : extrait SIRENE (caté
 des personnes morales seulement), prénoms fréquents, appariements par l'API Recherche d'entreprises.
 
 Commandes :
+  python pipeline/associations.py collecter              # réseau : toutes les entrées ci-dessus sauf le stock SIRENE
   python pipeline/associations.py sirene                 # extrait SIRENE des SIREN lus (sans réseau si le stock est là)
   python pipeline/associations.py apparier [--budget 600]   # réseau, reprenable : API pour les bénéficiaires restants
   python pipeline/associations.py produire [--sortie DOSSIER]   # sans réseau, reproductible
@@ -39,6 +40,7 @@ import functools
 import io
 import json
 import re
+import subprocess
 import sys
 import time
 import unicodedata
@@ -1176,12 +1178,23 @@ def produire(sortie: Path = SITE / "associations") -> dict:
             "rnf": st_rnf, "reserve": st_res}
 
 
-def main() -> None:
+def collecter() -> int:
+    """Entrées de la production (collecte/collecte.py) : domaine « associations » du catalogue et jaune PLF 2025.
+    N'apparie rien : `apparier` reste une commande à part."""
+    catalogue = json.loads((ROOT / "collecte" / "catalogue.json").read_text(encoding="utf-8"))
+    ids = [s["id"] for s in catalogue["sources"] if s.get("domaine") == "associations"]
+    code = subprocess.call([sys.executable, str(ROOT / "collecte" / "collecte.py"), *ids, "benef_associations_plf25"])
+    return 0 if code == 1 else code   # 1 : aucune source n'a répondu, la production décide
+
+
+def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("etape", choices=["sirene", "apparier", "produire", "tout"])
+    ap.add_argument("etape", choices=["collecter", "sirene", "apparier", "produire", "tout"])
     ap.add_argument("--budget", type=float, default=600, help="durée max des appels API (s)")
     ap.add_argument("--sortie", type=Path, default=SITE / "associations")
     args = ap.parse_args()
+    if args.etape == "collecter":
+        return collecter()
     if args.etape == "sirene":
         ext = preparer_sirene()
         print(f"extrait SIRENE : {len(ext)} SIREN")
@@ -1192,7 +1205,8 @@ def main() -> None:
             preparer_sirene()
         r = produire(args.sortie)
         print(json.dumps(r, ensure_ascii=False)[:2000])
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

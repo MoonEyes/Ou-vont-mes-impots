@@ -346,3 +346,19 @@ def test_association_de_financement_de_campagne_jamais_nommee():
     assert A.denomination_nominative("L'ASSOCIATION MANDATAIRE POUR LES COMPTES DE LA CAMPAGNE")
     assert not A.denomination_nominative("SECOURS POPULAIRE FRANCAIS")
     assert not A.denomination_nominative("COMMUNE DE TALANGE")
+
+
+def test_collecter_prend_toutes_les_entrees(monkeypatch):
+    """L'étape de pipeline/tout.py collecte les entrées de la production : sans elle, rien ne les télécharge."""
+    import tout
+    assert ("pipeline/associations.py", "collecter") in tout.PAR_ID["associations"].collecter
+    appels = []
+    monkeypatch.setattr(A.subprocess, "call", lambda argv: appels.append(argv) or 1)
+    monkeypatch.setattr(sys, "argv", ["associations.py", "collecter"])
+    assert A.main() == 0   # code 1 (aucune source n'a répondu) : la production décide
+    ids = set(appels[0][2:])
+    assert {f"assoc_jaune_plf{a}" for a in range(2012, 2025)} <= ids
+    assert {"assoc_rnf_fonds_fondations", "assoc_reserve_an", "assoc_reserve_senat", "assoc_banatic_siren_insee",
+            "assoc_departements", "benef_associations_plf25"} <= ids
+    monkeypatch.setattr(A.subprocess, "call", lambda argv: 2)
+    assert A.main() == 2

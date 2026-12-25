@@ -8,7 +8,7 @@ l'annonce, et format coherent avec son extension :
   - JSON / GeoJSON : analysable (jusqu'a 256 Mo ; au-dela, ouverture et fermeture coherentes) ;
     NDJSON / JSONL : derniere ligne analysable ;
   - CSV / TSV : derniere ligne complete (terminee par un saut de ligne, ou sinon meme nombre de
-    champs que l'en-tete) ;
+    champs que l'en-tete), ou pied « Extraction du JJ/MM/AAAA a HHhMM » entier ;
   - Parquet : marqueur PAR1 au debut et a la fin ; gzip : flux complet ; xls/doc (OLE) : taille
     alignee sur les secteurs ;
   - toute extension de donnees : refus d'une page HTML recue a la place du fichier.
@@ -24,6 +24,7 @@ import gzip
 import io
 import json
 import os
+import re
 import zipfile
 from pathlib import Path
 from typing import BinaryIO
@@ -40,6 +41,9 @@ SEUIL_JSON_COMPLET = 256 * 10**6
 SEUIL_ZIP_CRC = 512 * 10**6
 SEUIL_GZIP = 512 * 10**6
 QUEUE = 64 * 1024
+# Pied de certains exports de l'Assemblee nationale (reserve parlementaire 2016), sans saut de ligne final ; ne commencer
+# par ce texte ne suffit pas : la date et l'heure doivent etre entieres. Le « a » peut etre mal decode (cp1252).
+PIED_EXTRACTION = re.compile(r"Extraction du \d{2}/\d{2}/\d{4} \S{1,2} \d{2}h\d{2}")
 
 
 class IntegriteInvalide(RuntimeError):
@@ -135,6 +139,8 @@ def _csv(f, taille):
     lignes = texte_tete.splitlines()
     if not lignes or (taille <= len(tete) and len(lignes) == 1):
         return  # fichier d'une seule ligne
+    if PIED_EXTRACTION.fullmatch(texte_queue.splitlines()[-1]):
+        return
     entete, derniere = lignes[0], texte_queue.splitlines()[-1]
     sep = max([";", ",", "\t", "|"], key=entete.count)
     n_entete = len(next(csv.reader([entete], delimiter=sep)))
