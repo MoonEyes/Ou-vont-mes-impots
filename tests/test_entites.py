@@ -11,6 +11,29 @@ DOSSIER = SITE / "entites"
 sys.path.insert(0, str(ROOT / "pipeline"))
 import entites  # noqa: E402
 import sirene  # noqa: E402
+import tout  # noqa: E402
+
+
+# --- Dépendances dans pipeline/tout.py --------------------------------------------------------------------------------
+
+def _producteurs(rel: str) -> list[str]:
+    """Étapes de pipeline/tout.py qui écrivent ce chemin de site/data."""
+    chemin = f"site/data/{rel}"
+    return [e.id for e in tout.ETAPES if any(chemin == s or chemin.startswith(s + "/") for s in e.sorties)]
+
+
+def test_entites_depend_de_chaque_etape_dont_elle_lit_les_fichiers(monkeypatch):
+    """Sinon entites peut passer avant le producteur et relire les fichiers du passage précédent. Les chemins sont ceux
+    des canaux déclarés, plus ceux réellement lus par les lecteurs sur site/data."""
+    lus = {c["fichiers"] for c in entites.CANAUX.values()}
+    lire = entites.lire
+    monkeypatch.setattr(entites, "lire", lambda rel: lus.add(rel) or lire(rel))
+    entites.collecter_apparitions()
+    assert all(_producteurs(rel) for rel in lus), sorted(rel for rel in lus if not _producteurs(rel))
+    attendues = {e for rel in lus for e in _producteurs(rel)}
+    assert not attendues - set(tout.PAR_ID["entites"].deps), sorted(attendues - set(tout.PAR_ID["entites"].deps))
+    ids = [e.id for e in tout.ordre()]
+    assert all(ids.index(e) < ids.index("entites") for e in attendues)
 
 
 # --- Fonctions (jeu synthétique) -------------------------------------------------------------------------------------
