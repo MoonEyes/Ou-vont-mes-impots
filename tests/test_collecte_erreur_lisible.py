@@ -109,3 +109,14 @@ def test_lien_mort_non_masque_par_une_panne_de_la_meme_commande(statut):
                    duree_estimee_s=1, duree_max_s=120)
     r = tout.lancer_etape(e, argparse.Namespace(sans_reseau=False), time.monotonic() + 3600, None)
     assert r["statut"] == "echec", r["motif"]
+
+
+@pytest.mark.parametrize("statut", ["408", "425"])
+def test_code_passager_ne_fait_pas_echouer_quand_une_autre_source_est_en_panne(statut):
+    lignes = ["ERREUR   a    HTTP 503 ; injoignable apres 6 tentatives : https://x", f"ERREUR   b    HTTP {statut} sur https://y : attendre",
+              "0/2 sources collectees"]
+    code = f"print({chr(10).join(lignes)!r}); raise SystemExit(1)"
+    e = tout.Etape(id="essai", titre="essai", deps=(), sorties=(), collecter=(("-c", code),), produire=(),
+                   duree_estimee_s=1, duree_max_s=120)
+    r = tout.lancer_etape(e, argparse.Namespace(sans_reseau=False), time.monotonic() + 3600, None)
+    assert r["statut"] == "produit", r["motif"]
