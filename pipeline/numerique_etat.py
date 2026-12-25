@@ -450,7 +450,8 @@ def lire_panorama(prenoms: set, arbre: dict) -> tuple[list[dict], list[dict]]:
             raise FormatSource(f"{f['chemin'].name} : date de publication illisible")
         for prefixe, lire, lue in (
                 ("Ministère porteur", None, 0.0), ("Ministère nom complet", None, 0.0),
-                ("Financement", None, 0.0), ("Description", None, 0.0),
+                ("Financement", lambda v: bool(programmes_cites(v, arbre, par_nom)), 0.5),
+                ("Description", None, 0.0),
                 ("Début", lambda v: mois_debut(v) is not None, 0.8),
                 ("Durée prévisionnelle", lambda v: est_montant(v) or nombre(v)[1] != "non publié", 0.8),
                 ("Coût estimé", lambda v: est_montant(v) or nombre(v)[1] != "non publié", 0.8)):
@@ -966,7 +967,7 @@ def construire_ditp(prenoms: set, arbre: dict, collecte_le: str) -> tuple[dict, 
     c_type, c_total, c_fin = idx("Type de projet"), idx("Montant total"), idx("Montant financé")
     distinctes([c_dep, c_nom, c_coll, c_insee, c_type, c_total, c_fin], fs["itn7"]["chemin"])
     for i, nom, lire in ((c_dep, "Nom du département", lambda v: re.match(r"^(\d{2,3}|2A|2B)\s*-", propre(v)) is not None),
-                         (c_coll, "Collectivité", None), (c_nom, "Nom du projet", None), (c_type, "Type de projet", None),
+                         (0, "SGAR", None), (c_coll, "Collectivité", None), (c_nom, "Nom du projet", None), (c_type, "Type de projet", None),
                          (c_total, "Montant total", est_montant), (c_fin, "Montant financé", est_montant)):
         controler(fs["itn7"]["chemin"], nom, [r[i] for r in lignes[i0 + 1:]], lire)
     controler(fs["itn7"]["chemin"], "Code INSEE", [r[c_insee] for r in lignes[i0 + 1:]],

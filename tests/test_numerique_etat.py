@@ -751,6 +751,7 @@ VARIANTES = [
     ("panorama", "p.xlsx", _colonne("Projet interministériel", "O")),
     ("ditp", "fitn8.xlsx", _colonne("Direction(s) / Etabl.", "")),
     ("ditp", "itn7.xlsx", _colonne("Code INSEE correspondant", "n° 35238")),
+    ("ditp", "itn7.xlsx", _colonne("SGAR", "")), ("panorama", "p.xlsx", _colonne("Financement", "mission Santé")),
     ("france_relance", "fr.xlsx", _colonne("Montant accordé", "1.000,00 EUR")),
     ("france_relance", "fr.xlsx", _colonne("Montant accordé", "")),
     ("france_relance", "fr.xlsx", _colonne("Date de décision", "15/06/2021")),
