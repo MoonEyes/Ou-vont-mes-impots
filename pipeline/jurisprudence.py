@@ -380,7 +380,8 @@ def produire(sortie: Path = SORTIE_DEFAUT) -> dict:
     colonnes = ["annee", "juridiction", "decisions", "classees", "fiscale_classement", "fiscale_type_recours",
                 "budgetaire_classement"]
     lignes_c = [[an, j, *[comptes[(an, j)][k] for k in colonnes[2:]]] for (an, j) in sorted(comptes)]
-    entete = {"millesime": f"décisions de {ANNEE_MIN} à {annee_max}, base JADE au {_date_collecte()}",
+    derniere = max((an for an, _ in comptes), default=annee_max)   # l'année de collecte peut être encore vide
+    entete = {"millesime": f"décisions de {ANNEE_MIN} à {derniere}, base JADE au {_date_collecte()}",
               "source": f"DILA, base JADE (jurisprudence administrative), {LICENCE} : {BASE} ; fiche {PAGE}",
               "date_sources": date}
     n_comptes = dump(sortie / "comptes.json", {**entete, "unite": "nombre de décisions", "colonnes": colonnes,

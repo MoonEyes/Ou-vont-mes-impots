@@ -61,3 +61,18 @@ def test_comptes_et_liens_coherents():
     for f in DOSSIER.rglob("*.json"):
         t = f.read_text(encoding="utf-8")
         assert "M. " not in t and "Mme " not in t, f   # aucune civilité, donc aucun nom de personne
+
+
+def test_millesime_ne_dit_pas_une_annee_sans_decision(tmp_path, monkeypatch):
+    """Collecte début janvier 2027, dernière décision de 2026 : le millésime ne promet pas 2027 (passage d'année)."""
+    lignes = [dict.fromkeys(jur.COLONNES, "") | {"id": f"CETATEXT{n}", "juridiction": "Conseil d'État", "date": d,
+                                                 "codes": "19-04", "type_recours": "Plein contentieux fiscal"}
+              for n, d in (("1", "2025-03-01"), ("2", "2026-12-28"))]
+    monkeypatch.setattr(jur, "_lire_meta", lambda: lignes)
+    monkeypatch.setattr(jur, "date_sources", lambda *a, **k: "2027-01-04")
+    monkeypatch.setattr(jur, "JOURNAL", tmp_path / "absent.json")
+    monkeypatch.setattr(jur, "PLAN", tmp_path / "absent_plan.json")
+    jur.produire(tmp_path / "sortie")
+    index = json.loads((tmp_path / "sortie" / "index.json").read_text(encoding="utf-8"))
+    assert index["millesime"] == "décisions de 1965 à 2026, base JADE au 2027-01-04"
+    assert index["couverture"]["annee_max"] == 2026
