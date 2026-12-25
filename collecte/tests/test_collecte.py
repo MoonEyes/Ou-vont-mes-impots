@@ -228,6 +228,39 @@ def test_verification_http_304_compte_meme_sans_changement(lac, second_statut, a
     assert all(not f["change"] for f in e["fichiers"])
 
 
+
+def test_recuperation_apres_echec_total_304_efface_seulement_le_marqueur_ancien(lac):
+    src = {"id": "m", "type": "urls", "domaine": "etat", "titre": "T",
+           "urls": [{"url": "https://x/a.csv", "nom": "a.csv"}, {"url": "https://x/b.csv", "nom": "b.csv"}]}
+    premier = C.collecter(client({"https://x/a.csv": FauxResp(200, b"a\n1\n", {"ETag": '"a"'}),
+                                 "https://x/b.csv": FauxResp(200, b"b\n2\n", {"ETag": '"b"'})}),
+                          src, {}, {}, timeout_s=60)
+    ancien = C.collecter(client({u["url"]: FauxResp(403) for u in src["urls"]}), src, premier, {}, timeout_s=60)
+    assert ancien["statut"] == "erreur" and all(f["donnees_anterieures"] for f in ancien["fichiers"])
+    e = C.collecter(client({u["url"]: FauxResp(304) for u in src["urls"]}), src, ancien, {}, timeout_s=60)
+    assert e["statut"] == "ok" and e["inchange"] is True
+    assert all("donnees_anterieures" not in f and "verifie_le" in f for f in e["fichiers"])
+    assert all(f["donnees_anterieures"] for f in ancien["fichiers"])  # pas de mutation du manifeste ancien
+    assert [f["sha256"] for f in e["fichiers"]] == [f["sha256"] for f in ancien["fichiers"]]
+
+
+def test_recuperation_apres_echec_signature_confirmee_efface_le_marqueur_ancien(lac):
+    api = f"{ODS}/api/explore/v2.1/catalog/datasets/ds"
+    src = {"id": "s", "type": "ods_export", "portail": "t", "dataset": "ds", "domaine": "etat",
+           "titre": "T", "format_export": "csv"}
+    premier = C.collecter(client({api: FauxResp(json_data=META), f"{api}/exports/csv": FauxResp(200, b"a\n1\n")}),
+                          src, {}, PORTAILS, timeout_s=60)
+    ancien = C.collecter(client({api: FauxResp(403)}), src, premier, PORTAILS, timeout_s=60)
+    assert ancien["statut"] == "erreur" and ancien["fichiers"][0]["donnees_anterieures"]
+    c = client({api: FauxResp(json_data=META)})  # l'export ne doit pas être redemandé
+    e = C.collecter(c, src, ancien, PORTAILS, timeout_s=60)
+    assert e["statut"] == "ok" and e["inchange"] is True
+    assert [u for u, _, _ in c.s.appels] == [api]
+    assert "donnees_anterieures" not in e["fichiers"][0] and "verifie_le" in e["fichiers"][0]
+    assert ancien["fichiers"][0]["donnees_anterieures"]
+    assert e["fichiers"][0]["sha256"] == ancien["fichiers"][0]["sha256"]
+
+
 def test_jeu_sans_ressource_neutre_et_lourd_differe(lac):
     url = f"{C.DATAGOUV_API}/datasets/v/"
     src = {"id": "v", "type": "datagouv", "dataset": "v", "domaine": "etat", "titre": "T", "toutes": True}
