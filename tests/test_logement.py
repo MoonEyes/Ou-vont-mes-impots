@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "pipeline"))
 sys.path.insert(0, str(ROOT / "tests"))
 import logement  # noqa: E402
 from test_neutralite import fautes, textes  # noqa: E402
+from version_gardee import gardee  # noqa: E402
 
 if not (DOSSIER / "index.json").exists():
     pytest.skip("site/data/logement absent : lancer `python pipeline/logement.py produire`", allow_module_level=True)
@@ -121,6 +122,8 @@ def test_ensemble_identique_a_la_vue_des_prestations(an, rel):
     d = charger(rel)
     r = d["renvoi_total"]
     if r is None:
+        if gardee("logement"):   # année arrivée dans les prestations après la version gardée
+            return
         assert an not in (charger("prestations/index.json")["fichiers"]["departements"]
                           if (SITE / "prestations" / "index.json").exists() else {})
         return
@@ -263,7 +266,10 @@ def test_liens_existent_et_ne_recopient_pas_les_depenses_fiscales():
         assert (SITE / l["fichier"]).exists(), l
         if l["vue"] == "arbre_etat":
             n = logement._noeud(charger(l["fichier"]), l["id"])
-            assert n is not None and abs(n["md"] - l["md"]) < 1e-9, l
+            assert n is not None, l
+            # logement gardé et arbre passé à un autre millésime : deux années différentes, rien à comparer
+            if not (gardee("logement") and charger(l["fichier"]).get("millesime") != l.get("millesime")):
+                assert abs(n["md"] - l["md"]) < 1e-9, l
         if l["vue"] == "depenses_fiscales_mesures" and mesures is not None:
             assert set(l.get("mesures") or [l.get("id")]) <= mesures
         if l["vue"].startswith("depenses_fiscales"):

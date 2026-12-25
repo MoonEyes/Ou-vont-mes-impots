@@ -384,7 +384,7 @@ def lire_xlsx(chemin: Path, colonnes: tuple[str, ...]) -> list[dict]:
     """Lignes de la première feuille, réduites aux colonnes demandées (les autres ne sont jamais lues)."""
     import openpyxl
     if not chemin.exists():
-        raise SystemExit(f"source absente : {chemin} (lancer `python pipeline/sport.py collecter`)")
+        raise SystemExit(f"source absente de data/lake : {chemin} (lancer `python pipeline/sport.py collecter`)")
     wb = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
     try:
         lignes = wb.worksheets[0].iter_rows(values_only=True)
@@ -631,7 +631,7 @@ def lire_pdf_jop() -> tuple[list[str], str, int | None]:
     import logging
     import pdfplumber
     if not PDF_JOP.exists():
-        raise SystemExit(f"source absente : {PDF_JOP} (lancer `python pipeline/sport.py collecter`)")
+        raise SystemExit(f"source absente de data/lake : {PDF_JOP} (lancer `python pipeline/sport.py collecter`)")
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
     pages, lignes, page_t5 = [], [], None
     with pdfplumber.open(PDF_JOP) as pdf:
@@ -781,7 +781,7 @@ def _manifeste() -> dict:
 def produire() -> dict:
     for p in (PDF_JOP, *CNDS.values()):
         if not p.exists():
-            raise SystemExit(f"source absente : {p} (lancer `python pipeline/sport.py collecter`)")
+            raise SystemExit(f"source absente de data/lake : {p} (lancer `python pipeline/sport.py collecter`)")
     date = date_sources("sport")
     b = budget()
     f = federations()

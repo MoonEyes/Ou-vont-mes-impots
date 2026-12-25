@@ -774,7 +774,7 @@ def collecte(E: Entrees, s: dict, pages: dict) -> dict:
         r["derniere_verification"] = _jour(v.get("verifie_le"))
         r["origine"] = "verification"
         if v.get("statut") != "ok":
-            r.update(statut_collecte="erreur", acces="refus", constat=str(v.get("constat") or "")[:300])
+            r.update(statut_collecte="erreur", acces="refus", constat=_constat_court(str(v.get("constat") or "")))
             return r
         r["statut_collecte"] = "ok"
         tenu = _instant((E.schemas_bruts.get(s["id"]) or {}).get("modified"))

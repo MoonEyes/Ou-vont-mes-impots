@@ -319,13 +319,25 @@ def test_fichier_publie_conforme_au_schema_et_coherent():
 
 
 @pytestmark_publie
+def test_erreur_de_verification_sans_adresse_de_requete(tmp_path):
+    """L'explication affichée reprend le constat : ni adresse ni message brut du serveur."""
+    E = entrees(tmp_path)
+    for brut, court in [("SSLError : HTTPSConnectionPool(host='x') record layer failure (https://x.fr/records)",
+                         "connexion coupée ou transfert interrompu"),
+                        ("HTTP 503 (serveur indisponible) (https://x.fr/records)", "réponse HTTP 503")]:
+        E.verifications["budget_etat_vert"] = {"verifie_le": "2026-11-17T10:00:00+00:00", "statut": "inaccessible",
+                                               "modifie_le": None, "constat": brut}
+        assert F.collecte(E, {"id": "budget_etat_vert", "origine": "sources.json"}, {})["constat"] == court
+
+
 def test_textes_affiches_au_lexique_neutre():
     """Tout texte destiné à l'écran (titres, libellés, explications, constats) suit docs/lexique_neutre.json ; les
     identifiants, chemins et adresses ne sont pas de la rédaction."""
     import test_neutralite as tn
     doc = json.loads(PUBLIE.read_text(encoding="utf-8"))
     techniques = {"id", "etape", "etapes", "titre_etape", "sorties", "fichier", "fichier_millesime", "url", "famille",
-                  "cron", "calendrier", "cles"}
+                  "cron", "calendrier", "cles",
+                  "sources_inaccessibles_passage"}   # messages d'erreur recopiés du rapport de passage
 
     def textes(x, cle=None):
         if isinstance(x, dict):

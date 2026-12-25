@@ -12,6 +12,8 @@ DOSSIER = SITE / "sport"
 sys.path.insert(0, str(ROOT / "pipeline"))
 import sirene  # noqa: E402
 import sport  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+from version_gardee import gardee  # noqa: E402
 
 PUBLIE, NON_PUBLIE = "publié", "non publié en données ouvertes"
 
@@ -117,14 +119,25 @@ def test_budget_repris_tel_quel_des_realisations():
     for p in ("219", "350"):
         r = json.loads((SITE / "realisations" / f"{p}.json").read_text(encoding="utf-8"))["prevu_depense"]["annees"]
         b = BUDGET["programmes"][p]["annees"]
-        assert [a["annee"] for a in b] == [a["annee"] for a in r]
-        for x, y in zip(b, r):
-            assert x["depense_constatee_eur"] == y["depense_constatee_eur"], (p, x["annee"])
-            assert x["vote_lfi_eur"] == y["vote_lfi_eur"], (p, x["annee"])
+        ancien = gardee("sport")   # sport garde sa version : realisations peut avoir une année ou un montant de plus
+        source = {a["annee"]: a for a in r}
+        if ancien:
+            assert b and {a["annee"] for a in b} <= set(source), p
+        else:
+            assert [a["annee"] for a in b] == list(source), p
+        for x in b:
+            for champ in ("depense_constatee_eur", "vote_lfi_eur"):
+                if not (ancien and x[champ] is None):
+                    assert x[champ] == source[x["annee"]][champ], (p, x["annee"], champ)
     ops = json.loads((SITE / "operateurs" / "operateurs.json").read_text(encoding="utf-8"))
     ans = next(o for o in ops["operateurs"] if o["id"] == "ans")
     a = BUDGET["agence_nationale_du_sport"]
-    assert a["siren"] == ans["siren"] and [str(x["annee"]) for x in a["annees"]] == sorted(ans["annees"])
+    annees = [str(x["annee"]) for x in a["annees"]]
+    assert a["siren"] == ans["siren"] and annees
+    if gardee("sport"):
+        assert set(annees) <= set(ans["annees"])
+    else:
+        assert annees == sorted(ans["annees"])
     for x in a["annees"]:
         assert x["financement_etat_total_cp_eur"] == ans["annees"][str(x["annee"])].get("financement_etat_total_cp_eur")
 
