@@ -618,11 +618,14 @@ def empreinte(chemins: list[Path]) -> str:
 
 
 def modifie_le(jeu: str) -> str | None:
-    """Date de modification d'un jeu OFGL ; None si le portail ne répond pas (les fichiers présents restent)."""
+    """Date de modification d'un jeu OFGL ; None si le portail ne répond pas (les fichiers présents restent). Un 429
+    n'est pas avalé : l'appelant cesse alors toute demande au portail."""
     from fetch import get
     try:
         return get(f"{OFGL}/{jeu}", controle="json").json()["metas"]["default"].get("modified")
     except (SystemExit, KeyError) as e:
+        if "HTTP 429" in str(e):
+            raise
         print(f"{jeu}: date de modification non obtenue ({e})", flush=True)
         return None
 
@@ -1205,12 +1208,22 @@ def collecter(forcer: bool = False) -> dict:
                ("ofgl_ccas", "nom_ccas,type,code_dep", AGREGATS_CCAS))
     for prefixe, colonnes, agregats in comptes:
         # tout.py entrepot n'a pas d'adresse pour ces exports : ils sont relus ici quand le portail les a modifiés
-        date = modifie_le(f"ofgl-base-{'syndicats' if prefixe == 'ofgl_syndicats' else 'ccas-cias'}")
+        try:
+            date = modifie_le(f"ofgl-base-{'syndicats' if prefixe == 'ofgl_syndicats' else 'ccas-cias'}")
+        except SystemExit as e:
+            print(f"{prefixe}: {e} ; portail OFGL laissé, fichiers présents gardés", flush=True)
+            break
         perime = date is not None and date != connus.get(prefixe)
-        recus = [obtenir(f"{prefixe}_{annee}", BRUT / f"{prefixe}_{annee}.parquet", SOURCES[prefixe]["url"], {
-            "select": f"siren,{colonnes},ident,type_de_budget,agregat,montant",
-            "where": f"year(exer)={annee} and agregat in ({_odsql_liste(agregats.values())})"}, perime)
-            for annee in ANNEES]
+        recus, freine = [], False
+        for annee in ANNEES:
+            cle = f"{prefixe}_{annee}"
+            recus.append(obtenir(cle, BRUT / f"{cle}.parquet", SOURCES[prefixe]["url"], {
+                "select": f"siren,{colonnes},ident,type_de_budget,agregat,montant",
+                "where": f"year(exer)={annee} and agregat in ({_odsql_liste(agregats.values())})"}, perime))
+            if freine := "HTTP 429" in etat[cle]:
+                break
+        if freine:   # pas d'autre demande au portail avant le prochain passage
+            break
         if date is not None and all(recus):
             retenir(prefixe, date)
     for cle in ("banatic", "cerema_aom", "urssaf_vm"):

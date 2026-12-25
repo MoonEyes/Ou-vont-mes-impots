@@ -892,6 +892,9 @@ def collecter() -> None:
         except SystemExit as e:
             print(f"PLF {plf} : non obtenu ({e})", file=sys.stderr)
             manquants.append(plf)
+            if "HTTP 429" in str(e):   # meme serveur pour tous les jaunes : on n'y revient pas avant le delai demande
+                manquants += [a for a in JAUNES if a > plf and not pdf_complet(a)]
+                break
             continue
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(p.name + ".part")

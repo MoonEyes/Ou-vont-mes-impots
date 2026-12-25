@@ -301,3 +301,33 @@ def test_ofgl_en_panne_garde_le_fichier_et_reessaie(satellites):
     satellites["refus"] = lambda url: False
     local_satellites.collecter()                       # la nouvelle date n'avait pas été retenue
     assert p.read_bytes() == b"PAR12PAR1"
+
+
+def test_ofgl_429_plus_aucune_demande_et_fichiers_gardes(satellites, monkeypatch, capsys):
+    local_satellites.collecter()
+    satellites.update(date="2026-12-01", valeur=b"2")
+    bon, demandes = requests.get, []
+
+    def freine(url, params=None, **k):
+        if url.startswith(local_satellites.OFGL):
+            demandes.append(url)
+            if url.endswith(freine.sur):
+                return Reponse(status=429)
+        return bon(url, params)
+
+    monkeypatch.setattr(requests, "get", freine)
+    for sur, attendu in (("ofgl-base-syndicats", 1), ("/exports/parquet", 2)):   # sur la date, puis sur un export
+        freine.sur, demandes[:] = sur, []
+        local_satellites.collecter()
+        assert len(demandes) == attendu, demandes
+        assert (satellites["brut"] / "ofgl_ccas_2025.parquet").read_bytes() == b"PAR11PAR1"
+        assert tout.RESEAU.search(capsys.readouterr().out)
+
+
+def test_cpf_429_garde_les_fichiers(cdc, monkeypatch):
+    formation.collecter()
+    cdc.update(date="2026-12-01", valeur="9")
+    monkeypatch.setattr(requests, "get", lambda url, params=None, **k: Reponse(status=429))
+    etat = formation.collecter()
+    assert all(cdc["lire"](sid) == "a;b\n1;2\n" for sid in formation.SOURCES)
+    assert all("429" in etat[sid] for sid in formation.SOURCES)

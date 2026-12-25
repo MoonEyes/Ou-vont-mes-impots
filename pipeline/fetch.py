@@ -9,9 +9,12 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import sys
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import requests
@@ -48,14 +51,38 @@ def octets_annonces(r) -> int | None:
     return int(cl) if cl.isdigit() and not r.headers.get("Content-Encoding") else None
 
 
+ATTENTE_MAX_429_S = 300  # au-dela, on n'attend pas : le refus est note et le passage suivant reprend
+
+
+def delai_demande(r) -> int | None:
+    """Secondes demandees par Retry-After (nombre ou date HTTP, comptee depuis l'horloge du serveur quand il la donne).
+    None si l'en-tete est absent ou illisible."""
+    valeur = r.headers.get("Retry-After", "").strip()
+    if valeur.isascii() and valeur.isdigit():
+        return int(valeur)
+
+    def date(texte: str) -> datetime | None:
+        try:
+            d = parsedate_to_datetime(texte)
+        except (TypeError, ValueError):
+            return None
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+    quand = date(valeur)
+    if quand is None:
+        return None
+    maintenant = date(r.headers.get("Date", "")) or datetime.now(timezone.utc)
+    return max(0, math.ceil((quand - maintenant).total_seconds()))
+
+
 def get(url: str, params: dict | None = None, tries: int = 5, *, controle: str | None = None) -> requests.Response:
     """GET avec reprises espacees (les API publiques coupent parfois) et controle d'integrite.
 
     Une reponse n'est acceptee que si son corps a la taille annoncee par Content-Length (hors
     compression) et, si `controle` donne un format ("json", "csv", "pdf", "zip"...), si elle est
     complete pour ce format (collecte/integrite.py). Sinon nouvel essai, puis echec explicite :
-    rien n'est ecrit par l'appelant. 401/403 : arret immediat ; 429 : attente (Retry-After)
-    puis nouvel essai, jamais de contournement."""
+    rien n'est ecrit par l'appelant. 401/403 : arret immediat. 429 : nouvel essai seulement apres le delai demande
+    par Retry-After ; sans delai, ou au-dela de ATTENTE_MAX_429_S, arret immediat. Jamais de contournement."""
     integrite = _integrite()
     error = None
     for attempt in range(1, tries + 1):
@@ -84,9 +111,12 @@ def get(url: str, params: dict | None = None, tries: int = 5, *, controle: str |
                 raise SystemExit(f"{url} -> HTTP {r.status_code} : {r.text[:300]}")
             else:
                 error = f"HTTP {r.status_code}"
-                ra = r.headers.get("Retry-After", "")
-                if r.status_code == 429 and ra.isdigit():
-                    wait = min(max(int(ra), wait), 300)
+                if r.status_code == 429:
+                    delai = delai_demande(r)
+                    if delai is None or delai > ATTENTE_MAX_429_S:
+                        motif = "sans delai donne" if delai is None else f"delai demande {delai} s, trop long"
+                        raise SystemExit(f"{url} -> HTTP 429 : {motif}, aucun nouvel essai")
+                    wait = max(delai, wait)
         if attempt < tries:
             print(f"  tentative {attempt} echouee ({error}), nouvel essai dans {wait}s", file=sys.stderr)
             time.sleep(wait)
