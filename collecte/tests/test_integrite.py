@@ -238,6 +238,16 @@ def test_csv_sans_saut_final_mais_complet_accepte():
         I.verifier_octets(b'a;b;c\n1;2;3\n4;5;"texte coup', "x.csv")
 
 
+def test_csv_finess_a_ligne_de_titre():
+    """Extractions FINESS : la 1re ligne est un titre à 4 champs, les enregistrements en ont 23 ou 32, et le
+    fichier finit sans saut de ligne. Il est complet ; coupé en cours d'enregistrement, il reste refusé."""
+    ligne = b";".join([b"structureej"] + [b"v"] * 22)
+    contenu = b"finess;etalab;109;2026-05-12\n" + ligne + b"\n" + ligne
+    I.verifier_octets(contenu, "x.csv")
+    with pytest.raises(I.IntegriteInvalide, match="6 champs sur 23"):
+        I.verifier_octets(contenu[:-len(ligne) + 20], "x.csv")
+
+
 def test_signature_prime_sur_extension_et_taille_annoncee():
     I.verifier_octets(ZIP, "ressource.csv")              # csv servi zippe : controle en archive
     with pytest.raises(I.IntegriteInvalide):

@@ -159,7 +159,7 @@ ETAPES: tuple[Etape, ...] = (
     axe("justice_defense", "Justice et défense", ("realisations",)),
     axe("local_satellites", "Satellites des collectivités", ("local",)),
     axe("marches", "Marchés publics", ("beneficiaires",)),
-    axe("numerique_etat", "Numérique de l'État", ("base", "territoires"), collecte=False),
+    axe("numerique_etat", "Numérique de l'État", ("base", "territoires"), code_incomplet=3),
     axe("outremer", "Outre-mer", ("base",)),
     Etape("recouvrement", "Recouvrement", ("base",), ("site/data/recouvrement",),
           produire=(m("recouvrement", "produire"),), code_incomplet=3, duree_estimee_s=300),
@@ -641,6 +641,7 @@ def passage(a: argparse.Namespace) -> int:
 
 
 # --- Entrepôt : sources du catalogue lues par les étapes ----------------------------------------------------------
+PAGE_CE = "data/lake/recouvrement/recouvrement_ce_ecart_tva/vat_gap_en.html"
 
 UA = "ou-vont-mes-impots-collecte/0.3 (projet citoyen open source, collecte de donnees ouvertes)"
 
@@ -655,6 +656,7 @@ def entrepot(a: argparse.Namespace) -> int:
     import fcntl
     import requests
     from fetch import _integrite as fetch_integrite
+    from recouvrement import page_ce_lisible
     entrees = json.loads(ENTREES.read_text(encoding="utf-8"))
     ids = [s for s in (a.etapes or "").split(",") if s] or list(entrees["etapes"])
     fichiers = {}   # chemin -> identifiant de source
@@ -706,6 +708,9 @@ def entrepot(a: argparse.Namespace) -> int:
                 if attendu and octets != attendu:   # transfert tronqué : on recommence, rien n'est publié
                     raise requests.ConnectionError(f"transfert tronqué ({octets} octets sur {attendu})")
                 integrite.verifier_fichier(part, nom=cible.name)   # format complet (collecte/integrite.py)
+                if c == PAGE_CE and not page_ce_lisible(part):   # 200 ou 202 méconnaissable : sans nouvel essai
+                    erreur = "page reçue sans la citation attendue (page de vérification, ou contenu changé)"
+                    break
                 erreur = None
                 break
             except (requests.RequestException, integrite.IntegriteInvalide) as exc:

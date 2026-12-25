@@ -2141,14 +2141,20 @@
    "note": "source « pouvoirs_publics_documents » de collecte/catalogue.json (python pipeline/pouvoirs_publics.py collecter) et trois jeux de data/lake/etat déjà collectés par d'autres étapes ; lit aussi site/data/realisations/5xx.json et site/data/fonction_publique/indemnites_elus.json (sorties d'étapes, lecture seule)"
   },
   "millesimes": {
-   "sources": {},
+   "sources": {
+    "etat_plrg_2024": [
+     "data/lake/etat/etat_plrg_2024/Annexe1-Etat_CP-2024.csv",
+     "data/lake/etat/etat_plrg_2024/Annexe2-Etat_CP-2024.csv"
+    ],
+    "etat_plrg_2025": [
+     "data/lake/etat/etat_plrg_2025/Annexe1-Etat_CP-2025.csv",
+     "data/lake/etat/etat_plrg_2025/Annexe2-Etat_CP-2025.csv"
+    ]
+   },
    "caches": [],
-   "hors_catalogue": [
-    "data/lake/etat/etat_plrg_2024",
-    "data/lake/etat/etat_plrg_2025"
-   ],
-   "octets_sources": 0,
-   "note": "relevé écrit à la main lors de l'intégration de la vague 3 (non relevé sous strace) : annexes 1 et 2 des lois relatives aux résultats de la gestion 2024 et 2025 (pipeline/millesimes.py) ; dossiers des sources etat_plrg_2024 et etat_plrg_2025 du catalogue, collectés par pipeline/millesimes.py"
+   "hors_catalogue": [],
+   "octets_sources": 93183,
+   "note": "écrit à la main : annexes 1 et 2 (crédits de paiement) des lois relatives aux résultats de la gestion 2024 et 2025 lues par pipeline/millesimes.py, téléchargées par « tout.py entrepot »"
   },
   "fraicheur": {
    "sources": {},
@@ -2961,6 +2967,9 @@
   "data/lake/etat/etat_plr_2020/PLR2020-Credits_Destination_Nature.xls": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/projet-de-loi-de-reglement-2020-plr-2020/attachments/plr2020_credits_destination_nature_xls",
   "data/lake/etat/etat_plr_2020/RAP2020_synthese.xls": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/projet-de-loi-de-reglement-2020-plr-2020/attachments/rap2020_synthese_xls",
   "data/lake/etat/etat_plrg_2025/Annexe1-Etat_CP-2025.csv": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/projet-de-loi-relatif-aux-resultats-de-la-gestion-et-portant-approbation-des-comptes-de-lannee-plrg-2025/attachments/annexe1_etat_cp_2025csv",
+  "data/lake/etat/etat_plrg_2024/Annexe1-Etat_CP-2024.csv": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/plrg-2024/attachments/annexe1_etat_cp_2024_csv",
+  "data/lake/etat/etat_plrg_2024/Annexe2-Etat_CP-2024.csv": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/plrg-2024/attachments/annexe2_etat_cp_2024_csv",
+  "data/lake/etat/etat_plrg_2025/Annexe2-Etat_CP-2025.csv": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/projet-de-loi-relatif-aux-resultats-de-la-gestion-et-portant-approbation-des-comptes-de-lannee-plrg-2025/attachments/annexe2_etat_cp_2025csv",
   "data/lake/etat/ods_nantesmetropole__244400404_budget-primitif-bp-2010-ccas-nantes.parquet": "https://data.nantesmetropole.fr/api/explore/v2.1/catalog/datasets/244400404_budget-primitif-bp-2010-ccas-nantes/exports/parquet",
   "data/lake/etat/ods_nantesmetropole__244400404_budget-primitif-bp-2010-nantes.parquet": "https://data.nantesmetropole.fr/api/explore/v2.1/catalog/datasets/244400404_budget-primitif-bp-2010-nantes/exports/parquet",
   "data/lake/etat/ods_nantesmetropole__244400404_budget-primitif-bp-2011-ccas-nantes.parquet": "https://data.nantesmetropole.fr/api/explore/v2.1/catalog/datasets/244400404_budget-primitif-bp-2011-ccas-nantes/exports/parquet",

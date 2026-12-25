@@ -6,6 +6,7 @@ Les tests sur site/data/numerique_etat tournent sans réseau ni entrepôt ; la r
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import os
@@ -536,3 +537,256 @@ def test_rattachement_ministere_et_programme(projets):
 def test_sommes_par_edition_signalees(editions):
     assert editions["calculs"]["calcule_par_le_site"] is True
     assert lire("panorama/ministeres.json")["calculs"]["calcule_par_le_site"] is True
+
+
+# --- Collecte par la mise à jour officielle ----------------------------------------------------------------------------
+
+JEU_PANORAMA = "6b17c9c79ade1b78dac2bfb8"   # l'ancien jeu 582e1e2888ee386b7ac65bb4 répond 404 depuis décembre 2026
+
+
+def test_jeu_panorama_actuel_dans_le_module_et_au_catalogue():
+    cat = json.loads((ROOT / "collecte" / "catalogue.json").read_text(encoding="utf-8"))["sources"]
+    assert ne.SOURCES["panorama"]["jeu"] == JEU_PANORAMA
+    assert next(s for s in cat if s["id"] == "numerique_panorama_projets")["dataset"] == JEU_PANORAMA
+
+
+def test_le_passage_officiel_collecte_les_cinq_sources(monkeypatch):
+    import tout
+    assert tout.PAR_ID["numerique_etat"].collecter == (("pipeline/numerique_etat.py", "collecter"),)
+    appels = []
+    monkeypatch.setattr(ne.subprocess, "call", lambda cmd, **k: appels.append(cmd) or 1)   # 1 : rien n'a répondu
+    assert ne.main(["collecter"]) == 0   # la production décide ; pas d'étape en échec
+    assert set(appels[0][2:]) == {s["id"] for s in ne.SOURCES.values()}
+
+
+@pytest.mark.parametrize("entree", [
+    {"statut": "partiel", "fichiers": [{"chemin": "a.xlsx"}], "erreurs_fichiers": [{"url": "u", "erreur": "HTTP 503"}]},
+    {"statut": "delai_depasse", "fichiers": [{"chemin": "a.xlsx"}]},
+    {"statut": "erreur", "fichiers": []},
+])
+def test_collecte_incomplete_garde_la_version_publiee(entree, tmp_path, monkeypatch):
+    """Des éditions manquantes ne sont pas publiées comme une série complète : l'étape reste « conservée »."""
+    import tout
+    (tmp_path / "a.xlsx").write_bytes(b"x")
+    man = tmp_path / "manifest.json"
+    man.write_text(json.dumps({s["id"]: entree for s in ne.SOURCES.values()}), encoding="utf-8")
+    monkeypatch.setattr(ne, "ROOT", tmp_path)
+    monkeypatch.setattr(ne, "LAKE", tmp_path)
+    monkeypatch.setattr(ne, "MANIFESTE", man)
+    with pytest.raises(SystemExit) as refus:
+        ne.produire(tmp_path / "sortie")
+    assert tout.FIN_ENTREE_ABSENTE.search(str(refus.value))
+
+
+# --- Format inattendu à la source : version publiée gardée ------------------------------------------------------------
+
+def _classeur(chemin, lignes, feuille="Feuil1"):
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.active.title = feuille
+    for r in lignes:
+        wb.active.append(r)
+    wb.save(chemin)
+
+
+ENTETE_PANORAMA = ["Nom du projet", "Date de publication", "Ministère porteur", "Coût estimé", "Début",
+                   "Durée prévisionnelle", "Financement", "Ministère nom complet", "Description"]
+EDITION = [ENTETE_PANORAMA, ["PROJET A", "2025-12-01", "MI", 1, "2020-01-01", 3, "354", "Intérieur", "Objet"]]
+
+
+def _entrepot_invente(tmp_path, monkeypatch, classeurs: dict) -> None:
+    """Entrepôt et manifeste inventés : {source: {nom de fichier: (lignes, feuille)}} ; les autres sources ont un
+    fichier quelconque."""
+    man = {}
+    for s in ne.SOURCES.values():
+        fichiers = classeurs.get(s["id"], {"autre.bin": None})
+        for nom, contenu in fichiers.items():
+            if nom.endswith(".xlsx"):
+                _classeur(tmp_path / nom, *contenu)
+            else:
+                (tmp_path / nom).write_text(contenu or "x", encoding="utf-8")
+        man[s["id"]] = {"statut": "ok", "fichiers": [{"chemin": n} for n in fichiers]}
+    (tmp_path / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    monkeypatch.setattr(ne, "ROOT", tmp_path)
+    monkeypatch.setattr(ne, "LAKE", tmp_path)
+    monkeypatch.setattr(ne, "MANIFESTE", tmp_path / "manifest.json")
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1798070400")
+
+
+def _conservee(tmp_path, capsys) -> str:
+    """La commande sort avec le code que l'orchestrateur traite en « conserve », sans rien écrire."""
+    import tout
+    code = ne.main(["produire", "--sortie", str(tmp_path / "sortie")])
+    assert code == tout.PAR_ID["numerique_etat"].code_incomplet == 3
+    assert not (tmp_path / "sortie").exists()
+    return capsys.readouterr().err.strip().splitlines()[-1]
+
+
+@pytest.mark.parametrize("second, motif", [
+    (([["Autre colonne"], ["x"]],), "date de publication illisible"),   # classeur ajouté sans les colonnes attendues
+    ((EDITION,), "deux fichiers pour la même édition"),                  # copie corrigée à côté de l'ancienne
+])
+def test_classeur_du_panorama_au_format_inattendu(second, motif, tmp_path, monkeypatch, capsys):
+    _entrepot_invente(tmp_path, monkeypatch, {
+        ne.SOURCES["panorama"]["id"]: {"a.xlsx": (EDITION,), "b.xlsx": second}})
+    assert motif in _conservee(tmp_path, capsys)
+
+
+@pytest.mark.parametrize("source, classeurs", [
+    ("france_relance", {"a.xlsx": ([["Autre colonne"], ["x"]],)}),
+    ("ditp", {"fitn8.xlsx": ([["Autre colonne"], ["x"]],), "itn7.xlsx": ([["SGAR"]], "Volet 1")}),
+    ("ftap", {"a.csv": "Autre colonne\nx\n"}),
+    ("fast", {"a.xlsx": ([["Autre colonne"], ["x"]],)}),
+])
+def test_autre_jeu_au_format_inattendu(source, classeurs, tmp_path, monkeypatch, capsys):
+    _entrepot_invente(tmp_path, monkeypatch, {ne.SOURCES[source]["id"]: classeurs})
+    for autre in ("panorama", "france_relance", "ditp", "ftap", "fast"):
+        if autre != source:
+            monkeypatch.setattr(ne, f"construire_{autre}", lambda *a: ({}, {}))
+    assert "colonne" in _conservee(tmp_path, capsys)
+
+
+def test_erreur_de_code_jamais_prise_pour_un_format(tmp_path, monkeypatch):
+    _entrepot_invente(tmp_path, monkeypatch, {})
+
+    def bogue(*_):
+        raise KeyError("faute dans le code")
+
+    monkeypatch.setattr(ne, "construire_panorama", bogue)
+    with pytest.raises(KeyError):
+        ne.main(["produire", "--sortie", str(tmp_path / "sortie")])
+
+
+# --- Variantes de format, lecteur par lecteur : refusées, jamais publiées avec des valeurs vides ----------------------
+
+JOUR = dt.datetime(2021, 6, 15)
+ENTETE_PANO = ["Nom du projet", "Date de publication", "Ministère porteur", "Ministère nom complet", "Début",
+               "Durée prévisionnelle", "Coût estimé", "Financement", "Coût estimé par tranche",
+               "Description", "Projet interministériel"]
+ENTETE_FR = ["Code dispositif", "Libellé dispositif", "Ministère", "Direction ou opérateur", "Titre du projet",
+             "Montant accordé", "Date de décision", "Département"]
+ENTETE_FITN8 = ["Année", "Projet", "Ministère(s) Porteur(s)", "Direction(s) / Etabl.", "Coût Total Projet",
+                "Montant FITN8 octroyé (P363)"]
+ENTETE_ITN7 = ["SGAR", "Nom du département concerné", "Nom du projet", "Collectivité candidate",
+               "Code INSEE correspondant", "Type de projet", "Montant total du projet", "Montant financé"]
+ENTETE_FTAP = ["Guichet", "Projet", "Programme", "Ministère (centre financier)", "Porteur", "Montant attribué", "Résumé"]
+ENTETE_FAST = ["AAP FAST", "Lauréats", "Projet", "Descriptif du projet", "Financement total octroyé", "dont coaching"]
+
+
+def _valides() -> dict:
+    """Jeux inventés au format actuel : {lecteur: {nom de fichier: [lignes]}}."""
+    return {
+        "panorama": {"p.xlsx": [list(ENTETE_PANO)] + [[f"PROJET {i}", "2025-12-01", "MI", "Intérieur", "2020-01-01", 3, 10, "354", "", "Objet", "Non"]
+                                                for i in range(4)]},
+        "france_relance": {"fr.xlsx": [list(ENTETE_FR)] + [["D1", "Dispositif", "[Intérieur]", "Préfecture", f"Titre {i}", 1000,
+                                                      JOUR, "Paris (75)"] for i in range(4)]},
+        "ditp": {"fitn8.xlsx": [list(ENTETE_FITN8)] + [[JOUR, f"Projet {i}", "MI", "DGFiP", 200, 100] for i in range(4)],
+                 "itn7.xlsx": [list(ENTETE_ITN7)] + [["Bretagne", "35 - Ille-et-Vilaine", f"Projet {i}", "Commune de Rennes",
+                                                "35238", "Type", 200, 100] for i in range(4)]},
+        "ftap": {"a.csv": [list(ENTETE_FTAP)] + [["G", f"Projet {i}", "", "Intérieur", "Ministère de l'intérieur", "1 000 €",
+                                            "r"] for i in range(4)]},
+        "fast": {"f.xlsx": [["Récapitulatif"], list(ENTETE_FAST),
+                            ["1er appel à projets JUIN 2019", "Région Grand Est", "Union", "Objet", 70000, ""],
+                            ["", "DIHAL", "Bidonvilles", "Objet", 35000, ""]]},
+    }
+
+
+def _lire(lecteur, classeurs, tmp_path, monkeypatch, separateur=";", encodage="utf-8"):
+    for nom, lignes in classeurs.items():
+        if nom.endswith(".csv"):
+            texte_csv = "".join(separateur.join(str(c) for c in r) + "\r\n" for r in lignes)
+            (tmp_path / nom).write_bytes(texte_csv.encode(encodage))
+        else:
+            _classeur(tmp_path / nom, lignes, "Volet 1" if "itn7" in nom else "Feuil1")
+    sid = ne.SOURCES[lecteur]["id"]
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({sid: {"statut": "ok", "fichiers": [{"chemin": n} for n in classeurs]}}), encoding="utf-8")
+    monkeypatch.setattr(ne, "ROOT", tmp_path)
+    monkeypatch.setattr(ne, "MANIFESTE", tmp_path / "manifest.json")
+    monkeypatch.setattr(ne, "lien_action", lambda *_: {})
+    if lecteur == "panorama":
+        return ne.lire_panorama(set(), {})
+    return getattr(ne, f"construire_{lecteur}")(set(), {}, "2026-12-24")
+
+
+@pytest.mark.parametrize("lecteur", ["panorama", "france_relance", "ditp", "ftap", "fast"])
+def test_format_actuel_accepte(lecteur, tmp_path, monkeypatch):
+    assert _lire(lecteur, _valides()[lecteur], tmp_path, monkeypatch)
+
+
+def _renommer(colonne, nouveau="Autre"):
+    def f(lignes):
+        entete = next(r for r in lignes if colonne in r)
+        entete[entete.index(colonne)] = nouveau
+    return f
+
+
+def _colonne(entete, valeur, sauf=0):
+    """Toutes les cellules de la colonne (après les `sauf` premières lignes de données) prennent `valeur`."""
+    def f(lignes):
+        i0 = next(i for i, r in enumerate(lignes) if entete in r)
+        j = lignes[i0].index(entete)
+        for r in lignes[i0 + 1 + sauf:]:
+            r[j] = valeur
+    return f
+
+
+def _intitules(lignes):
+    for r in lignes[2:]:
+        if r[0]:
+            r[0] = "Appel à projets du printemps"
+
+
+def _decalage(lignes):
+    for i, r in enumerate(lignes[1:]):
+        r.insert(1, "Région" if i == 0 else "x")
+
+
+VARIANTES = [
+    ("panorama", "p.xlsx", _renommer("Coût estimé")), ("panorama", "p.xlsx", _colonne("Coût estimé", "10 M€")),
+    ("panorama", "p.xlsx", _renommer("Durée prévisionnelle")), ("panorama", "p.xlsx", _colonne("Début", "T1 2020")),
+    ("panorama", "p.xlsx", _renommer("Ministère porteur")), ("panorama", "p.xlsx", _renommer("Financement")),
+    ("panorama", "p.xlsx", lambda l: l.__delitem__(slice(1, None))),
+    ("panorama", "p.xlsx", _renommer("Ministère nom complet")), ("panorama", "p.xlsx", _renommer("Description")),
+    ("panorama", "p.xlsx", _colonne("Projet interministériel", "O")),
+    ("ditp", "fitn8.xlsx", _colonne("Direction(s) / Etabl.", "")),
+    ("ditp", "itn7.xlsx", _colonne("Code INSEE correspondant", "n° 35238")),
+    ("ditp", "itn7.xlsx", _colonne("SGAR", "")), ("panorama", "p.xlsx", _colonne("Financement", "mission Santé")),
+    ("france_relance", "fr.xlsx", _colonne("Montant accordé", "1.000,00 EUR")),
+    ("france_relance", "fr.xlsx", _colonne("Montant accordé", "")),
+    ("france_relance", "fr.xlsx", _colonne("Date de décision", "15/06/2021")),
+    ("france_relance", "fr.xlsx", _colonne("Date de décision", "15/06/2021", sauf=2)),
+    ("france_relance", "fr.xlsx", _colonne("Département", "75 - Paris")),
+    ("france_relance", "fr.xlsx", _colonne("Ministère", "")),
+    ("ditp", "fitn8.xlsx", _colonne("Année", "2021")),
+    ("ditp", "fitn8.xlsx", _colonne("Montant FITN8 octroyé (P363)", "100 k€")),
+    ("ditp", "fitn8.xlsx", _colonne("Coût Total Projet", "")),
+    ("ditp", "itn7.xlsx", _colonne("Montant financé", "100 k€")),
+    ("ditp", "itn7.xlsx", _colonne("Nom du département concerné", "Ille-et-Vilaine (35)")),
+    ("ditp", "itn7.xlsx", _renommer("Type de projet")),
+    ("ftap", "a.csv", _colonne("Montant attribué", "1 k€")), ("ftap", "a.csv", _renommer("Porteur")),
+    ("ftap", "a.csv", lambda l: l.append(["Total"])), ("ftap", "a.csv", lambda l: l[2].insert(1, "en trop")),
+    ("ftap", "a.csv", lambda l: l.__delitem__(slice(1, None))),
+    ("fast", "f.xlsx", _intitules), ("fast", "f.xlsx", _colonne("Financement total octroyé", "70 k€")),
+    ("fast", "f.xlsx", _decalage), ("fast", "f.xlsx", _renommer("AAP FAST", "Appel")),
+]
+
+
+@pytest.mark.parametrize("lecteur, fichier, variante", VARIANTES)
+def test_format_change_refuse(lecteur, fichier, variante, tmp_path, monkeypatch):
+    classeurs = _valides()[lecteur]
+    variante(classeurs[fichier])
+    with pytest.raises(ne.FormatSource):
+        _lire(lecteur, classeurs, tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("separateur, encodage", [(",", "utf-8"), ("\t", "utf-8"), (";", "cp1252"), (";", "utf-16")])
+def test_csv_ftap_separateur_ou_encodage_change(separateur, encodage, tmp_path, monkeypatch):
+    with pytest.raises(ne.FormatSource):
+        _lire("ftap", _valides()["ftap"], tmp_path, monkeypatch, separateur, encodage)
+
+
+def test_classeur_itn7_renomme_refuse(tmp_path, monkeypatch):
+    c = _valides()["ditp"]
+    with pytest.raises(ne.FormatSource):
+        _lire("ditp", {"fitn8.xlsx": c["fitn8.xlsx"], "volet-deconcentre.xlsx": c["itn7.xlsx"]}, tmp_path, monkeypatch)

@@ -34,6 +34,8 @@ Règles :
     intercommunalité, syndicat, département reconnus par leur code) ; le reste est agrégé sans nom ni intitulé ;
   - intitulés de projets : null s'ils contiennent une civilité ou un prénom suivi d'un nom (pipeline/local.py) ;
   - deux sources ne sont jamais additionnées ; leurs écarts sont publiés (montant, différence, part) avec la raison ;
+  - jeu ISD sans département ni valeur : les valeurs ISD déjà publiées sont reprises avec leur ancienne date (ligne
+    « GARDÉ : ») ; toute autre forme non lisible garde toute la version publiée (code 3) ;
   - dates par pipeline/reproductible.py ; tris explicites : deux productions sur le même entrepôt sont identiques.
 """
 from __future__ import annotations
@@ -644,22 +646,67 @@ def lire_asd() -> tuple[dict, dict, dict, list]:
     return series, noms, nat, sorted(annees)
 
 
-def lire_isd() -> tuple[dict, dict]:
+# Forme vue le 23/12/2026 : le jeu 619 n'a plus ni département ni valeur.
+ISD_SANS_VALEURS = {"annee", "libelle_indicateur", "source", "code_isd", "libelle_isd"}
+
+
+def isd_publie(libelles_lus: list[str]) -> tuple[dict, dict, str] | None:
+    """Valeurs ISD de la version publiée et leur date de collecte, quand le jeu lu n'en a plus.
+
+    None (rien n'est repris) si la version publiée manque, est incomplète ou sans date, ou si le jeu lu a, pour un
+    indicateur publié, moins de lignes que de valeurs publiées (fichier vide ou tronqué). Les années ne sont pas
+    exigées une à une : le jeu vu le 23/12/2026 n'a plus FI02 en 2010, année publiée. L'appariement se fait par
+    libellé : la source ne numérote pas FI07 et FI08 comme la version publiée."""
+    index = charger(SORTIE_DEFAUT / "index.json") or {}
+    libelles = index.get("couverture", {}).get("aide_sociale", {}).get("isd_indicateurs")
+    date = index.get("sources", {}).get("drees_isd", {}).get("collecte_le")
+    if not libelles or not date:
+        return None
+    isd, attendu = {}, defaultdict(int)
+    for d in index.get("departements", []):
+        doc = charger(SORTIE_DEFAUT / f"{d['code']}.json")
+        if doc is None:
+            return None
+        for c in doc.get("aide_sociale", {}).get("collectivites", []):
+            isd[c["code"]] = c["isd"]
+    for inds in isd.values():
+        for ind, valeurs in inds.items():
+            attendu[libelles[ind]["libelle"]] += sum(v is not None for v in valeurs.values())
+    lues = defaultdict(int)
+    for x in libelles_lus:
+        lues[x] += 1
+    if not sum(attendu.values()) or any(lues[x] < n for x, n in attendu.items()):
+        return None
+    return isd, libelles, date
+
+
+def lire_isd() -> tuple[dict, dict, str | None]:
+    """-> (valeurs[code][indicateur][année], libellés, date de la reprise ou None si le jeu a été lu)."""
     import duckdb
     con = duckdb.connect()
-    colonnes = {c[0] for c in con.execute(f"describe select * from '{ISD_PARQUET}'").fetchall()}
-    absentes = sorted({"code_dep", "id_indicateur", "value"} - colonnes)
-    if absentes:   # format changé : rien n'est écrit, pipeline/tout.py garde la version publiée
-        print(f"DREES indicateurs financiers : colonne(s) {', '.join(absentes)} absente(s) (fichier non exploitable)",
-              flush=True)
+    try:
+        colonnes = {c[0] for c in con.execute(f"describe select * from '{ISD_PARQUET}'").fetchall()}
+        absentes = sorted({"code_dep", "id_indicateur", "value"} - colonnes)
+        if colonnes == ISD_SANS_VALEURS:
+            publie = isd_publie([r[0] for r in con.execute(f"select libelle_indicateur from '{ISD_PARQUET}'").fetchall()])
+            if publie:
+                print(f"GARDÉ : indicateurs financiers de la DREES (ISD) : le jeu n'a plus ni département ni valeur ; "
+                      f"valeurs de la version publiée reprises (collecte du {publie[2]})", flush=True)
+                return publie
+        if not absentes:
+            rows = con.execute(f"""select code_dep, id_indicateur, code_isd, libelle_indicateur, annee, value
+                                   from '{ISD_PARQUET}' order by code_dep, id_indicateur, annee""").fetchall()
+    except duckdb.Error:
+        absentes, rows = ["(fichier illisible)"], []
+    if absentes or not rows:   # rien n'est écrit, pipeline/tout.py garde la version publiée
+        print(f"DREES indicateurs financiers : colonne(s) {', '.join(absentes) or '(aucune ligne)'} absente(s) "
+              "(fichier non exploitable)", flush=True)
         raise SystemExit(3)
-    rows = con.execute(f"""select code_dep, id_indicateur, code_isd, libelle_indicateur, annee, value
-                           from '{ISD_PARQUET}' order by code_dep, id_indicateur, annee""").fetchall()
     isd, libelles = defaultdict(lambda: defaultdict(dict)), {}
     for code, ind, cisd, lib, an, val in rows:
         libelles[ind] = {"code_isd": cisd, "libelle": lib}
         isd[propre(code)][ind][str(an)] = nombre(val)
-    return isd, dict(sorted(libelles.items()))
+    return isd, dict(sorted(libelles.items())), None
 
 
 def _lignes_dep(rows, hi):
@@ -724,7 +771,7 @@ def valeur_et_marque(x):
 
 def bloc_aide_sociale(dep: str, ref: dict, asd: tuple, isd: tuple, apa_pch: tuple) -> tuple[dict | None, list]:
     series, noms, _nat, annees = asd
-    isd_v, isd_lib = isd
+    isd_v, isd_lib = isd[:2]
     apa, pch, _ = apa_pch
     codes = COLLECTIVITES_DREES.get(dep, [dep])
     out, ecarts = [], []
@@ -818,10 +865,20 @@ def produire(sortie: Path = SORTIE_DEFAUT) -> dict:
     sru = lire_sru()
     asd = lire_asd()
     isd = lire_isd()
+    reprise_du = isd[2]
+    limites = list(LIMITES)
+    if reprise_du:   # jeu relu mais inexploitable : la date reste celle de la collecte des valeurs reprises
+        SOURCES["drees_isd"]["collecte_le"] = reprise_du
+        constat = ("le jeu « ISD - Indicateurs financiers » de la DREES ne publie plus ni département ni valeur : "
+                   f"les valeurs ISD sont celles de la collecte du {reprise_du}, ni relues ni recalculées")
+        inaccessibles.append({"source": "drees_isd", "constat": constat, "statut": "reprise"})
+        limites.append(constat[0].upper() + constat[1:] + ".")
     apa_pch = lire_apa_pch()
     date = date_sources("collectivites", "secu")
     millesime = (f"Projets {min(couv_inv['annees'])} à {max(couv_inv['annees'])} ; SRU éditions "
                  f"{min(sru)} à {max(sru)} ; aide sociale {asd[3][0]} à {asd[3][-1]} ; sources collectées au {date}")
+    if reprise_du:
+        millesime += f" ; indicateurs financiers (ISD) repris de la collecte du {reprise_du}"
     source = "DGCL (DETR, DSIL, DPV, DSID), ministère chargé du logement (inventaire SRU), DREES (enquête Aide " \
              "sociale, ISD, APA et PCH) ; liens vers site/data/local"
     sortie.mkdir(parents=True, exist_ok=True)
@@ -958,7 +1015,7 @@ def produire(sortie: Path = SORTIE_DEFAUT) -> dict:
                         "collecte/catalogue.json (" + ID_DGCL + ") ; local/dotations/communes garde les 15 projets "
                         "les plus élevés par commune et par exercice, la liste complète par projet est ici",
         "methode": METHODE,
-        "limites": LIMITES,
+        "limites": limites,
         "regle": "une valeur absente ou masquée à la source reste null avec sa marque, jamais 0 ; deux sources ne sont "
                  "jamais additionnées, leurs écarts sont publiés ; bénéficiaires nommés : personnes morales seulement",
         "tailles_octets": {"max": max(tailles.values()), "total": sum(tailles.values())},

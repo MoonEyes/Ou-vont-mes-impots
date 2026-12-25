@@ -29,8 +29,9 @@ def _integrite():
     if mod is None:
         spec = importlib.util.spec_from_file_location("integrite", ROOT / "collecte" / "integrite.py")
         mod = importlib.util.module_from_spec(spec)
-        sys.modules["integrite"] = mod
         spec.loader.exec_module(mod)
+        # publié seulement une fois chargé : les fils de `tout.py entrepot` ne voient jamais un module à moitié vide
+        mod = sys.modules.setdefault("integrite", mod)
     return mod
 
 

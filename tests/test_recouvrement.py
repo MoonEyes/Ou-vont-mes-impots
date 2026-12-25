@@ -485,9 +485,10 @@ def test_citation_retrouvee_malgre_les_coupures():
 # Avec l'entrepôt : relecture des sources, citations, reproductibilité
 # ------------------------------------------------------------------------------------------------------------
 
-# La Commission répond parfois 429 à cette page (non contourné) : l'étape garde alors la version publiée. Seul ce cas,
-# noté au journal du passage, dispense de relire la page ; toute autre absence reste une erreur.
-SANS_PAGE_CE = "page HTML de la Commission européenne refusée (HTTP 429) : ses citations ne sont pas relues"
+# La Commission ne donne pas toujours cette page (429, 403, panne, page de vérification : rien n'est contourné) : sans
+# copie, l'étape garde la version publiée. Seul un échec noté au journal du passage dispense de relire la page.
+# Les citations du code et celles des données publiées sont relues ; sans la page, elles doivent rester identiques.
+SANS_PAGE_CE = "page HTML de la Commission européenne non obtenue : ses citations ne sont pas relues"
 
 
 @entrepot
@@ -501,6 +502,17 @@ def test_citations_presentes_dans_les_documents_collectes(estimations):
             continue   # page non obtenue (voir plus bas) : les citations des PDF sont relues quand même
         t = page_ce if e["document"].endswith(".html") else rec.textes_page(e["document"], e["page"])
         assert rec.citation_presente(e["citation"], t), e["id"]
+    publiees = (estimations["estimations"] + estimations["constats"]
+                + estimations["securite_sociale_detecte_recouvre"]["montants"])
+    for e in publiees:
+        nom, numero = e["source"]["document"].rsplit("/", 1)[-1], e["source"]["page"]
+        if nom.endswith(".html") and page_ce is None:
+            continue
+        t = page_ce if nom.endswith(".html") else rec.textes_page(nom, numero)
+        assert rec.citation_presente(e["citation"], t), ("publiée", e["id"])
+    if page_ce is None:   # rien à relire : aucune citation de la page ne doit avoir changé depuis sa publication
+        assert {e["id"]: e["citation"] for e in publiees if e["source"]["document"].endswith(".html")} == {
+            e["id"]: e["citation"] for e in rec.ESTIMATIONS + rec.CONSTATS if e["document"].endswith(".html")}
     v = estimations["verification_documents"]
     assert v["citations"] == v["retrouvees"] == len(rec.ESTIMATIONS) + len(rec.CONSTATS) + len(rec.SECURITE_SOCIALE)
     if refusee:

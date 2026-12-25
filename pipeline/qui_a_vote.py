@@ -297,12 +297,77 @@ def _blanchir(m: re.Match) -> str:
     return " " * len(m.group(0))
 
 
+# Amendement qui rétablit ou réécrit un article : tout le texte proposé est cité, chaque alinéa commençant par « « ».
+REECRITURE = re.compile(r"^(?:[IVX]+\s*\.\s*[-–—]\s*)?(?:R[ée]tablir|R[ée]diger)(?:\s+ainsi)?\s+cet\s+article\b")
+# Une instruction du projet (« Le tableau de l'article L. 423-23 est ainsi rédigé : ») met fin au texte inséré resté ouvert
+REPRISE = re.compile(r"\barticles?\s+(?:L\.\s?|LO\s|R\.\s?)?\d[^«]*\b(?:est|sont) ainsi (?:modifi|r[ée]dig|r[ée]tabli|compl[ée]t)"
+                     r"[ée]e?s?\s*:$")
+CITE_D_ENTREE = re.compile(r"^(?:[IVX]+\s*\.?\s*[-–—]\s*)?«")
+ANNONCE_TEXTE = re.compile(r"(?:\bainsi (?:r[ée]dig[ée]|r[ée]tabli)e?s?|\bsuivante?s?)\s*:$")
+# Amendement qui ajoute des alinéas au projet (« après l'alinéa 40, insérer les deux alinéas suivants : », scrutin 5063)
+AJOUT_ALINEAS = re.compile(r"\b(?:ins[ée]rer|ajouter|compl[ée]ter|substituer)\b[^:«]*\balin[ée]as?\s+"
+                           r"(?:suivants?|ainsi r[ée]dig[ée]s?)\s*[:;\s]*$", re.I)
+NUMEROTATION = re.compile(r"^(?:(?:(?:[IVXL]+|[A-Z]{1,2})(?:\s(?:bis|ter|quater))?\s*\.\s*(?:[-–—]\s*)?)|\d+°\s*|[a-z]\)\s*)*")
+CHANGE_LE_CODE = re.compile(r"\b(?:(?:est|sont) (?:ainsi )?(?:compl[ée]t|modifi|r[ée]dig|r[ée]tabli|abrog|remplac|supprim)|"
+                            r"il est (?:ins[ée]r|ajout|r[ée]tabli))")
+NOMME = re.compile(r"\barticles?\s+(?:L\.\s?|LO\s|R\.\s?)?\d|" + CODE_RE, re.I)
+AVANT_UN_RENVOI = re.compile(r"\b(?:mentionn|pr[ée]vu|vis[ée]|d[ée]fini|fix[ée]|au sens|application|conform|condition|est\b|"
+                             r"sont\b)", re.I)
+
+
+def _est_une_instruction(alinea: str) -> bool:
+    """Un alinéa ajouté qui change le code : l'article ou le code y est nommé avant tout renvoi et tout verbe d'état, puis
+    vient « est complété », « est ainsi modifié », « il est inséré »… Une phrase qui cite seulement n'en est pas une."""
+    t = re.sub(r"«[^»]*»", _blanchir, NUMEROTATION.sub("", alinea))
+    m = NOMME.search(t)
+    return bool(m and not AVANT_UN_RENVOI.search(t[:m.start()]) and CHANGE_LE_CODE.search(t))
+
+
+def _instructions(alineas: list[str]) -> list[str]:
+    """Les alinéas tels qu'il faut les lire : après « Rétablir cet article » ou « Rédiger ainsi cet article », les
+    alinéas cités sont les instructions de l'article proposé, et perdent ce premier guillemet. Cela suppose que le premier
+    alinéa proposé soit lui-même cité : sinon les instructions sont en clair et les alinéas cités sont le texte à insérer.
+    Le texte à insérer dans
+    le code garde le sien (donc reste ignoré), qu'il ait un second niveau ou non : dans ce dernier cas on le reconnaît à
+    « Art. » ou à l'annonce qui le précède, et il dure jusqu'au guillemet fermant.
+
+    Après « insérer les alinéas suivants » (ou compléter, ajouter, substituer), seuls les alinéas cités qui changent
+    eux-mêmes le code (`_est_une_instruction`) perdent leur guillemet ; le premier alinéa non cité ferme l'ajout."""
+    out, ouvert, insere, annonce, premier, ajout = [], False, False, False, False, False
+    for l in alineas:
+        if premier:  # l'article proposé n'est cité que si son premier alinéa l'est ; sinon seul le texte inséré l'est
+            premier, ouvert = False, bool(CITE_D_ENTREE.match(l))
+        if ouvert and l.startswith("«"):
+            t = l[1:].strip()
+            if t and not t.startswith("«"):
+                insere = not REPRISE.search(t) and (insere or annonce or t.startswith("Art."))
+                ferme = t.count("»") > t.count("«")
+                if ferme and t.endswith("»"):
+                    t = t[:-1].rstrip()
+                annonce = not insere and bool(ANNONCE_TEXTE.search(t))
+                if not insere and (not ajout or _est_une_instruction(t)):
+                    l = t
+                insere = insere and not ferme
+            else:
+                annonce = False  # texte à deux niveaux, déjà ignoré, ou « « » seul devant un tableau
+        elif REECRITURE.match(l):
+            premier, ouvert, insere, annonce, ajout = True, False, False, False, False
+        elif AJOUT_ALINEAS.search(l):
+            premier, ouvert, insere, annonce, ajout = False, True, False, False, True
+        else:
+            annonce = False  # ligne de tableau : le texte annoncé est là
+            insere = insere and l.count("»") <= l.count("«")
+            ouvert = ouvert and not ajout and not SECTION.match(l)
+        out.append(l)
+    return out
+
+
 def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int, int]]:
     """[(code, article, indice de l'alinéa, position de la citation dans l'alinéa)] dans l'ordre de lecture, une entrée
     par alinéa citant (voir `citations`)."""
     out: list[tuple[str, str, int, int]] = []
     ctx = None
-    for k, l in enumerate(alineas):
+    for k, l in enumerate(_instructions(alineas)):
         l = re.sub(r"[\u2010\u2011]", "-", l).replace("\u00a0", " ").replace("\u202f", " ")
         if SECTION.match(l):
             ctx = None
@@ -519,7 +584,8 @@ def role_citation(alinea: str, position: int) -> str:
 
 def _citations_qui_modifient(alineas: list[str]) -> list[tuple[str, str, int]]:
     """[(code, article, indice de l'alinéa)] des seules citations dont l'article est modifié (`role_citation`)."""
-    return [(c, a, k) for c, a, k, pos in _citations_par_alinea(alineas) if role_citation(alineas[k], pos) == "modifie"]
+    lus = _instructions(alineas)
+    return [(c, a, k) for c, a, k, pos in _citations_par_alinea(alineas) if role_citation(lus[k], pos) == "modifie"]
 
 
 def citations_modifiees(alineas: list[str]) -> list[tuple[str, str]]:
@@ -606,8 +672,9 @@ def en_partie_de_l_impot(impot: str, alineas: list[str]) -> str | None:
     mod, pert, ks = _modifications_de_l_impot(impot, alineas)
     if not pert or len(pert) == len(mod):
         return None
-    pris = sorted({j for k in ks for j in _bloc(alineas, k)})
-    return _montrer(" ".join(re.sub(r"\s+", " ", alineas[j]).strip() for j in pris), LONGUEUR_PASSAGE)
+    lus = _instructions(alineas)
+    pris = sorted({j for k in ks for j in _bloc(lus, k)})
+    return _montrer(" ".join(re.sub(r"\s+", " ", lus[j]).strip() for j in pris), LONGUEUR_PASSAGE)
 
 
 def impots_cites(cits: list[tuple[str, str]]) -> dict[str, list[str]]:
