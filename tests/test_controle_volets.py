@@ -23,8 +23,8 @@ class Monde:
     """Entrepôt et site réduits dans un dossier temporaire ; `produire()` y écrit comme en vrai."""
 
     def __init__(self, tmp: Path, monkeypatch):
-        lac, cache, site = tmp / "lac", tmp / "cache", tmp / "site"
-        lac.mkdir(), cache.mkdir(), site.mkdir()
+        lac, cache, site = tmp / "lac", tmp / "cache", tmp / "site" / "data"
+        lac.mkdir(), cache.mkdir(), site.mkdir(parents=True)
         sortie = site / "controle"
         self.sortie = sortie
         chemins = {"ROOT": tmp, "SITE": site, "SORTIE": sortie, "SORTIE_ROD": sortie / "rod_crtc", "CACHE_CC": cache,
@@ -172,14 +172,6 @@ def test_exclusion_de_confidentialite_toujours_appliquee(monde):
     assert monde.noms() == ["Organisation Alpha"]
 
 
-def test_retrait_autorise_dans_pertes_autorisees(monde, monkeypatch):
-    monkeypatch.setattr(garde_lignes, "autorisations",
-                        lambda: {"site/data/controle/lobbying": {"lignes_max": 1000, "motif": "décidé"}})
-    monde.repertoire(_org("W1", "Organisation Alpha"))
-    controle.produire()
-    assert monde.noms() == ["Organisation Alpha"]
-
-
 @pytest.mark.parametrize("source", ["HCSP_PDF", "URSSAF_EXOS"])
 def test_source_des_aides_absente_volet_garde(monde, source):
     avant = monde.octets("aides_entreprises.json")
@@ -219,3 +211,131 @@ def test_rien_de_publie_comportement_inchange(tmp_path, monkeypatch):
     controle.HATVP_JSON.unlink()
     with pytest.raises(FileNotFoundError):
         controle.produire()
+
+
+# --- Exclusions pendant que le volet est gardé, et retrait autorisé vu par la vraie garde ------------------------------
+
+@pytest.fixture
+def neuf(tmp_path, monkeypatch):
+    """Rien de publié : chaque essai publie lui-même son point de départ."""
+    return Monde(tmp_path, monkeypatch)
+
+
+def _actif(ident, nom, ministere="Justice", domaine="Santé", **k):
+    """Organisation avec une dépense déclarée, une activité et une action auprès d'un ministère."""
+    action = {"reponsablesPublics": [f"{controle.FONCTION_GOUV} - {ministere}"]}
+    activite = {"publicationCourante": {"domainesIntervention": [domaine, "Budget"],
+                                        "actionsRepresentationInteret": [action]}}
+    return {**_org(ident, nom, **k), "exercices": [{"publicationCourante": {
+        "dateFin": "31-12-2025", "montantDepense": "> = 10 000 euros et < 25 000 euros", "activites": [activite]}}]}
+
+
+ALPHA = _actif("W1", "Organisation Alpha")
+BETA = _actif("W2", "Organisation Beta", ministere="Logement", domaine="Impôts")
+GAMMA = _actif("W3", "Organisation Gamma")
+DELTA = _actif("123456789", "Organisation Delta", type_id="SIREN")
+
+
+def _publier(neuf, *orgs, cj="5710"):
+    controle.CACHE_SIRENE.write_text(json.dumps({"123456789": {"cj": cj}}), encoding="utf-8")
+    neuf.repertoire(*orgs)
+    controle.produire()
+
+
+def _agregats(neuf):
+    o, m = neuf.lire("lobbying/organisations.json"), neuf.lire("lobbying/ministeres.json")
+    index = neuf.lire("index.json")["influence"]
+    # ordre des ex aequo indifférent
+    return (o["organisations"], o["totaux_par_annee"], sorted(m["cibles"], key=str), sorted(m["domaines"], key=str),
+            {k: index[k] for k in ("organisations_publiees", "annee_reference", "depenses_annee_reference", "cibles")})
+
+
+@pytest.mark.parametrize("exclue,cj", [
+    ({**BETA, "categorieOrganisation": {"code": "AVIND", "label": "Avocat"}}, "5710"),
+    ({**BETA, "denomination": "Cabinet de M. Untel"}, "5710"),
+    (DELTA, "1000"),
+])
+def test_depart_et_exclusion_au_meme_passage(neuf, exclue, cj, capsys):
+    """Le volet est gardé pour la sortie de Gamma ; l'organisation exclue en sort quand même, agrégats compris."""
+    avant_exclusion = DELTA if cj == "1000" else BETA
+    _publier(neuf, ALPHA, GAMMA)
+    attendu = _agregats(neuf)   # ce que donne une production sans l'organisation exclue
+    millesime = neuf.lire("lobbying/organisations.json")["millesime"]
+    _publier(neuf, ALPHA, avant_exclusion, GAMMA)
+    capsys.readouterr()
+    _publier(neuf, ALPHA, exclue, cj=cj)
+    assert _agregats(neuf) == attendu and neuf.noms() == ["Organisation Alpha", "Organisation Gamma"]
+    o = neuf.lire("lobbying/organisations.json")
+    assert o["exclus"]["organisations"] == 1 and o["exclus"]["actions"] == 1 and o["millesime"] == millesime
+    assert o["retraits_depuis_publication"] == {"organisations": 1, "agregats_approches": 0}
+    assert neuf.lire("index.json")["influence"]["exclus"] == 1
+    assert "1 organisation(s) exclue(s) retirée(s)" in capsys.readouterr().out
+    avant = neuf.octets("lobbying")
+    _publier(neuf, ALPHA, exclue, cj=cj)
+    assert neuf.octets("lobbying") == avant
+
+
+def test_exclue_non_verifiee_a_civilite_retiree(neuf):
+    """Cache SIRENE perdu et nom désormais refusé : la règle de nom s'applique sans la catégorie juridique."""
+    _publier(neuf, ALPHA, DELTA)
+    controle.CACHE_SIRENE.unlink()
+    neuf.repertoire(ALPHA, {**DELTA, "denomination": "Cabinet de M. Untel"})
+    controle.produire()
+    assert neuf.noms() == ["Organisation Alpha"]
+
+
+def test_exclusion_appliquee_meme_sans_aucune_autre_source(neuf):
+    """Les trois volets gardés mais une exclusion à appliquer : pas de code 3, qui la ferait annuler par tout.py."""
+    _publier(neuf, ALPHA, BETA, GAMMA)
+    controle.SITEMAP.unlink(), controle.HCSP_PDF.unlink()
+    _publier(neuf, ALPHA, {**BETA, "categorieOrganisation": {"code": "AVIND"}})
+    assert neuf.noms() == ["Organisation Alpha", "Organisation Gamma"]
+
+
+def _passage_garde(neuf, tmp_path, monkeypatch, pertes: dict, *orgs) -> list[str]:
+    """Publie, puis rejoue une production jugée par la vraie garde de pipeline/tout.py avec ces entrées `pertes`."""
+    import shutil
+
+    import tout
+    fichier = tmp_path / "pertes.json"
+    fichier.write_text(json.dumps({"pertes": [{"axe": a, "lignes_max": n, "motif": "essai"}
+                                              for a, n in pertes.items()]}), encoding="utf-8")
+    monkeypatch.setattr(garde_lignes, "AUTORISATIONS", fichier)
+    monkeypatch.setattr(tout, "ROOT", tmp_path)
+    shutil.copytree(neuf.sortie, tmp_path / "avant" / "site" / "data" / "controle")
+    neuf.repertoire(*orgs)
+    controle.produire()
+    return tout.pertes(tout.PAR_ID["controle"], tmp_path / "avant")
+
+
+AXE, VOLET = "site/data/controle", "site/data/controle/lobbying"
+
+
+@pytest.mark.parametrize("pertes", [{}, {VOLET: 1000}, {AXE: 1000}, {VOLET: 1000, AXE: 1}, {VOLET: 1, AXE: 1000}])
+def test_autorisation_incomplete_rien_retire_et_la_garde_ne_restaure_pas(neuf, tmp_path, monkeypatch, pertes):
+    _publier(neuf, ALPHA, BETA)
+    assert _passage_garde(neuf, tmp_path, monkeypatch, pertes, ALPHA) == []
+    assert neuf.noms() == ["Organisation Alpha", "Organisation Beta"]
+
+
+def test_autorisation_documentee_suffit_devant_la_garde(neuf, tmp_path, monkeypatch):
+    _publier(neuf, ALPHA, BETA)
+    assert _passage_garde(neuf, tmp_path, monkeypatch, {VOLET: 1000, AXE: 1000}, ALPHA) == []
+    assert neuf.noms() == ["Organisation Alpha"]
+
+
+def test_autorisation_ne_couvre_pas_une_categorie_non_verifiee(neuf, tmp_path, monkeypatch):
+    _publier(neuf, ALPHA, DELTA)
+    controle.CACHE_SIRENE.unlink()
+    assert _passage_garde(neuf, tmp_path, monkeypatch, {VOLET: 1000, AXE: 1000}, ALPHA, DELTA) == []
+    assert neuf.noms() == ["Organisation Alpha", "Organisation Delta"]
+
+
+@pytest.mark.parametrize("pertes,refus", [({}, True), ({AXE: 1000}, False)])
+def test_exclusion_qui_retire_des_lignes_exige_l_entree_de_l_axe(neuf, tmp_path, monkeypatch, pertes, refus):
+    """Sans gain ailleurs, la garde refuse la baisse (toute l'étape est alors restaurée) : la consigne le dit."""
+    _publier(neuf, ALPHA, BETA)
+    obtenu = _passage_garde(neuf, tmp_path, monkeypatch, pertes, ALPHA,
+                            {**BETA, "categorieOrganisation": {"code": "AVIND"}})
+    assert bool(obtenu) == refus and all(AXE in r for r in obtenu)
+    assert AXE in controle.__doc__ and "restaure" in controle.__doc__
