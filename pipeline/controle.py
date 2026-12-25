@@ -20,6 +20,14 @@ Entrées :
   data/lake/aides_entreprises/aides_urssaf_exos_champ_large_par_grandes_categories.parquet (exonérations Urssaf)
   API Recherche d'entreprises (pipeline/sirene.py) : catégorie juridique des organisations HATVP
 
+Trois volets indépendants : rapports de contrôle (publications/, rod_crtc/), représentation d'intérêts (lobbying/),
+aides aux entreprises (aides_entreprises.json). Un volet dont une source manque garde sa version publiée et sa date
+(ligne « GARDÉ : », index.json `volets_conserves`), les autres sont refaits ; les trois gardés : rien n'est écrit,
+code 3. Sources d'un volet : plan du site ccomptes.fr et jeux data.gouv.fr ; répertoire HATVP ; rapport du HCSP et
+exonérations Urssaf. Le volet lobbying est aussi gardé quand une organisation publiée en disparaîtrait parce qu'elle
+n'est plus au répertoire ou que sa catégorie juridique n'est plus vérifiable (retrait admis seulement par une entrée
+`site/data/controle/lobbying` de pipeline/pertes_autorisees.json) ; une exclusion de confidentialité s'applique.
+
 Sorties (site/data/controle/, chaque fichier < 5 Mo) :
   index.json                     comptes, couverture, sources, sources inaccessibles, recherche publique
   publications/programmes.json   publications de la Cour reliées aux programmes LOLF (titre, mission, opérateur), NEB
@@ -84,6 +92,11 @@ SORTIE = SITE / "controle"
 CC = "https://www.ccomptes.fr"
 UA = {"User-Agent": "ou-vont-mes-impots/0.1 (projet citoyen open source)"}
 MAX_OCTETS = 5_000_000
+CODE_INCOMPLET = 3   # aucun des trois volets n'a ses sources : rien écrit (déclaré dans pipeline/tout.py)
+
+
+class PlanIndisponible(RuntimeError):
+    """Plan du site ccomptes.fr non obtenu et aucune copie locale."""
 
 
 # --- Utilitaires ---------------------------------------------------------------------------------------------------
@@ -269,7 +282,7 @@ def urls_sitemap(rafraichir: bool = False, age_max_s: float = 0) -> list[tuple[s
             SITEMAP.parent.mkdir(parents=True, exist_ok=True)
             _ecrire_atomique(SITEMAP, r.text)
         elif not SITEMAP.exists():
-            raise RuntimeError("plan du site ccomptes.fr indisponible (non contourné)")
+            raise PlanIndisponible("plan du site ccomptes.fr indisponible (non contourné)")
     t = SITEMAP.read_text(encoding="utf-8")
     return re.findall(r"<loc>([^<]+)</loc>\s*(?:<xhtml:link[^>]*/>\s*)*<lastmod>([^<]+)</lastmod>", t)
 
@@ -1653,9 +1666,26 @@ def cible_publiable(c: str) -> str:
     return c if texte_sans_personne(c) and not re.search(r"\d{2}[ .]\d{2}[ .]\d{2}", c) else "texte libre non publié"
 
 
-def produire_influence() -> dict:
-    pubs = charger_hatvp()
+def organisations_retirees(orgs: list, au_repertoire: set, non_verifiees: set) -> str | None:
+    """Organisations publiées que la nouvelle version perdrait sans qu'une règle l'exige : absentes du répertoire, ou
+    catégorie juridique non vérifiée à ce passage (cache en retard). Renvoie le constat (des nombres, aucun nom). Une
+    organisation encore au répertoire mais exclue pour ne nommer aucune personne est retirée comme avant."""
+    f = SORTIE / "lobbying" / "organisations.json"
+    if not f.exists():
+        return None
+    publiees = Counter(o[0] for o in json.loads(f.read_text(encoding="utf-8"))["organisations"])
+    perdues = publiees - Counter(o[0] for o in orgs)
+    absentes = sum(n for i, n in perdues.items() if i not in au_repertoire)
+    inconnues = sum(n for i, n in perdues.items() if i in non_verifiees)
+    motifs = ([f"{absentes} organisation(s) publiée(s) absente(s) du répertoire"] if absentes else []) + \
+        ([f"{inconnues} organisation(s) publiée(s) à la catégorie juridique non vérifiée"] if inconnues else [])
+    return " ; ".join(motifs) or None
+
+
+def produire_influence(pubs: list[dict]) -> dict:
+    """Renvoie les comptes et les fichiers écrits, ou {"garde": motif} sans rien écrire."""
     cache = charger_sirene()
+    non_verifiees = set()
     connus_bruts = labels_ministeres(pubs)
     simples = sorted({c for c in connus_bruts if "," not in c} | set(MINISTERE_MISSIONS), key=len, reverse=True)
     orgs, exclus = [], {"organisations": 0, "motifs": Counter(), "actions": 0}
@@ -1674,6 +1704,7 @@ def produire_influence() -> dict:
             e = cache.get(ident)
             if e is None:
                 motif = "catégorie juridique non encore vérifiée"
+                non_verifiees.add(ident)
             elif not sirene.personne_morale(e.get("cj")):
                 motif = "catégorie juridique hors personnes morales (1000, groupement de personnes physiques, inconnue)"
         elif tid not in ("RNA", "HATVP"):
@@ -1740,6 +1771,10 @@ def produire_influence() -> dict:
                                  "Déclarations de patrimoine et d'intérêts : hors périmètre.",
               "avertissement": "Montants déclarés par les organisations, par tranche ; la dépense réelle de chaque "
                                "organisation est comprise entre les bornes de sa tranche."}
+    import garde_lignes
+    retrait = organisations_retirees(orgs, {p.get("identifiantNational") for p in pubs}, non_verifiees)
+    if retrait and "site/data/controle/lobbying" not in garde_lignes.autorisations():
+        return {"garde": retrait}
     fichiers = {}
     fichiers["lobbying/organisations.json"] = dump(SORTIE / "lobbying" / "organisations.json", {
         **entete, "unite": "euros (bornes de tranche)",
@@ -2084,32 +2119,102 @@ def sources_inaccessibles() -> list[dict]:
     return out
 
 
-def produire() -> dict:
+# --- Volets : chacun garde sa version publiée quand sa source manque ------------------------------------------------
+
+# volet -> (clés de index.json, clés de index.json["fichiers"])
+VOLETS = {"controle": (("controle", "rod_crtc"), ("controle", "rod_crtc")),
+          "influence": (("influence",), ("influence",)),
+          "aides_entreprises": (("aides_entreprises",), ("aides",))}
+
+
+def version_publiee(volet: str) -> dict | None:
+    """Ce que l'index publié dit du volet ; None si le volet n'a jamais été publié en entier."""
+    try:
+        index = json.loads((SORTIE / "index.json").read_text(encoding="utf-8"))
+        cles, listes = VOLETS[volet]
+        fichiers = {k: index["fichiers"][k] for k in listes}
+        if not all((SORTIE / f).exists() for lst in fichiers.values() for f in lst):
+            return None
+        deja = (index.get("volets_conserves") or {}).get(volet) or {}
+        date = deja.get("version_publiee") or index["millesime"]
+        if volet == "influence":   # le fichier dit la date du répertoire lu
+            date = json.loads((SORTIE / "lobbying" / "organisations.json").read_text(encoding="utf-8"))["millesime"]
+        return {"index": {k: index[k] for k in cles}, "fichiers": fichiers, "version_publiee": date}
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def absentes(*sources: tuple[str, Path]) -> str | None:
+    manquantes = [nom for nom, chemin in sources if not chemin.exists()]
+    return "source absente : " + ", ".join(manquantes) if manquantes else None
+
+
+def volet_controle() -> dict:
+    motif = absentes(("plan du site ccomptes.fr", SITEMAP),
+                     ("métadonnées data.gouv.fr des rapports des chambres", META_ROD),
+                     ("publications 2011-2016 de la Cour (data.gouv.fr)", PUBS_2011_2016))
+    if motif and version_publiee("controle"):
+        return {"garde": motif}
     geo = referentiel_geo()
     fiches, hors = construire_rod(geo)
     c = produire_controle(geo, fiches)
     r = produire_rod(geo, fiches, hors)
-    i = produire_influence()
-    a = produire_aides()
-    index = {
-        "millesime": f"Sources collectées au {date_sources()}",
-        "source": "pipeline/controle.py (voir chaque fichier)",
-        "fichiers": {"controle": sorted(c["fichiers"]), "rod_crtc": sorted(r["fichiers"]),
-                     "influence": sorted(i["fichiers"]), "aides": ["aides_entreprises.json"]},
-        "controle": {**c["comptes"], "couverture_ccomptes": c["couverture_ccomptes"],
-                     "departements": c["departements"]},
+    return {"fichiers": {"controle": sorted(c["fichiers"]), "rod_crtc": sorted(r["fichiers"])}, "index": {
+        "controle": {**c["comptes"], "couverture_ccomptes": c["couverture_ccomptes"], "departements": c["departements"]},
         "rod_crtc": {"fichier": "controle/rod_crtc/index.json",
                      **{k: r["comptes"][k] for k in ("rapports", "par_annee", "avec_code_commune", "avec_code_epci",
                                                      "avec_siren", "intitules_non_publies")},
-                     "couverture": r["couverture"]},
-        "influence": i["comptes"],
-        "aides_entreprises": {"estimations": a["estimations"], "fourchette_md": a["fourchette_md"],
-                              "verification": dict(a["verification"])},
+                     "couverture": r["couverture"]}}}
+
+
+def volet_influence() -> dict:
+    ancien = version_publiee("influence")
+    try:
+        pubs = charger_hatvp()
+    except (OSError, ValueError, KeyError) as exc:
+        if not ancien:
+            raise
+        return {"garde": f"répertoire HATVP absent ou illisible ({type(exc).__name__})"}
+    i = produire_influence(pubs)
+    if "garde" in i:
+        return i
+    return {"fichiers": {"influence": sorted(i["fichiers"])}, "index": {"influence": i["comptes"]}}
+
+
+def volet_aides() -> dict:
+    motif = absentes(("rapport du HCSP", HCSP_PDF), ("exonérations Urssaf", URSSAF_EXOS))
+    if motif and version_publiee("aides_entreprises"):
+        return {"garde": motif}
+    a = produire_aides()
+    return {"fichiers": {"aides": ["aides_entreprises.json"]}, "index": {"aides_entreprises": {
+        "estimations": a["estimations"], "fourchette_md": a["fourchette_md"],
+        "verification": dict(a["verification"])}}}
+
+
+def produire() -> dict:
+    volets = {"controle": volet_controle(), "influence": volet_influence(), "aides_entreprises": volet_aides()}
+    conserves = {}
+    for nom, v in volets.items():
+        if "garde" in v:
+            ancien = version_publiee(nom)
+            conserves[nom] = {"motif": v["garde"], "version_publiee": ancien["version_publiee"]}
+            volets[nom] = ancien
+            print(f"GARDÉ : {nom} : {v['garde']} ; version publiée gardée ({ancien['version_publiee']})", flush=True)
+    if len(conserves) == len(VOLETS):
+        print("controle : aucun volet n'a ses sources, rien écrit", flush=True)
+        raise SystemExit(CODE_INCOMPLET)
+    index = {
+        "millesime": f"Sources collectées au {date_sources()}",
+        "source": "pipeline/controle.py (voir chaque fichier)",
+        "fichiers": {k: lst for v in volets.values() for k, lst in v["fichiers"].items()},
+        **{k: x for v in volets.values() for k, x in v["index"].items()},
         "regle_personnes": "Aucune personne physique nommée : ni dirigeants, ni collaborateurs, ni responsables "
                            "publics (fonction et ministère seulement), ni auteurs des réponses aux rapports, ni "
                            "ordonnateurs ou comptables des organismes contrôlés.",
         "sources_inaccessibles": sources_inaccessibles(),
         "recherche_publique": RECHERCHE_PUBLIQUE}
+    if conserves:   # un objet, pas une liste : sa disparition au passage suivant n'est pas une perte de lignes
+        index["volets_conserves"] = conserves
     dump(SORTIE / "index.json", index)
     return index
 
@@ -2135,10 +2240,18 @@ def main() -> None:
         volets = [v for v in parts if v in a.volets.split(",")]
         total = sum(parts[v] for v in volets) or 1
         if "ccomptes" in volets:
-            collecter_ccomptes(a.budget * parts["ccomptes"] / total, paralleles=a.paralleles, depuis=a.depuis,
-                               anciennes=not a.sans_anciennes, pause_s=max(a.pause or PAUSE_S, PAUSE_S))
+            try:
+                collecter_ccomptes(a.budget * parts["ccomptes"] / total, paralleles=a.paralleles, depuis=a.depuis,
+                                   anciennes=not a.sans_anciennes, pause_s=max(a.pause or PAUSE_S, PAUSE_S))
+            except PlanIndisponible:   # les autres collectes ne dépendent pas de ccomptes.fr
+                print("  ccomptes.fr : serveur indisponible, plan du site non obtenu (non contourné)",
+                      file=sys.stderr, flush=True)
         if "hatvp" in volets:
-            resoudre_hatvp(a.budget * parts["hatvp"] / total, pause_s=a.pause)
+            try:
+                resoudre_hatvp(a.budget * parts["hatvp"] / total, pause_s=a.pause)
+            except (FileNotFoundError, json.JSONDecodeError, KeyError) as exc:
+                print(f"  HATVP : répertoire absent ou illisible ({type(exc).__name__}), SIREN non recherchés",
+                      file=sys.stderr, flush=True)
         if "siren_rod" in volets:
             resoudre_siren_rod(a.budget * parts["siren_rod"] / total, pause_s=max(a.pause or PAUSE_S, PAUSE_S))
     else:

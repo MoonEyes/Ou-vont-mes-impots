@@ -76,7 +76,7 @@ class Etape:
     produire: tuple[tuple[str, ...], ...] = ()    # commandes de production (sans réseau sauf `local`)
     a_relancer: int | None = None                 # code de sortie « passage partiel, relancer » (local.py : 3)
     code_incomplet: int | None = None             # code de sortie « entrée incomplète, rien écrit » : sorties gardées,
-                                                  # sans relance (ue, recouvrement, secu, prestations : 3)
+                                                  # sans relance (ue, recouvrement, secu, prestations, controle : 3)
     duree_estimee_s: int = 60                     # collecte comprise, cache chaud ; mesurée le 17/11/2026
     duree_max_s: int = 3600                       # garde-fou par commande
 
@@ -136,7 +136,7 @@ ETAPES: tuple[Etape, ...] = (
     Etape("controle", "Juridictions financières, lobbying, aides aux entreprises",
           ("base", "realisations", "beneficiaires", "local", "niches", "ue"), ("site/data/controle",),
           collecter=(m("controle", "collecter", "--budget", "1800"),), produire=(m("controle", "produire"),),
-          duree_estimee_s=1900),
+          code_incomplet=3, duree_estimee_s=1900),
     Etape("local_fonctions", "Dépenses par fonction des collectivités (balances DGFiP)", ("local",),
           ("site/data/local/fonctions",), produire=(m("local_fonctions"),), duree_estimee_s=300),
     Etape("subventions", "Subventions par convention (attribuants nationaux)", ("local",), ("site/data/subventions",),
