@@ -147,3 +147,42 @@ def test_produire_reproductible_et_identique_au_depot(tmp_path):
         empreintes.append({str(f.relative_to(sortie)): hashlib.sha256(f.read_bytes()).hexdigest()
                            for f in sorted(sortie.rglob("*.json"))})
     assert empreintes[0] == empreintes[1]
+
+
+def test_le_passage_hebdomadaire_telecharge_les_sources(monkeypatch):
+    """Issue #14 : sans commande de collecte, l'entrepôt du passage hebdomadaire ne reçoit jamais ces fichiers ;
+    l'étape reste « conservée » et les chiffres vieillissent. Aucun réseau : seule la commande est relevée."""
+    sys.path.insert(0, str(ROOT / "pipeline"))
+    import europe_comparaison
+    import tout
+
+    assert tout.PAR_ID["europe_comparaison"].collecter == (("pipeline/europe_comparaison.py", "collecter"),)
+    appels = []
+    monkeypatch.setattr(europe_comparaison.subprocess, "call", lambda argv, **kw: appels.append(argv) or 0)
+    assert europe_comparaison.main(["collecter"]) == 0
+    catalogue = json.loads((ROOT / "collecte" / "catalogue.json").read_text(encoding="utf-8"))
+    attendues = {s["id"] for s in catalogue["sources"] if s.get("module") == "pipeline/europe_comparaison.py"}
+    assert len(attendues) == 7 and attendues <= set(appels[0])
+
+
+@pytest.mark.parametrize("page,code", [
+    ("<html><head><title>Statistics Explained — Temporary unavailability</title></head></html>", 3),
+    ("<html><head><title>Government expenditure</title></head><body>texte réécrit</body></html>", None),
+])
+def test_page_de_panne_eurostat_garde_la_version_publiee(tmp_path, monkeypatch, capsys, page, code):
+    """Eurostat sert sa page d'indisponibilité en HTTP 200 (du 23/12/2026 au 04/01/2027) : l'étape sort en code 3
+    (version publiée gardée). Un article réécrit, lui, reste une erreur."""
+    sys.path.insert(0, str(ROOT / "pipeline"))
+    import europe_comparaison
+    import tout
+
+    for _, _, doc, _, _, _ in europe_comparaison.AVERTISSEMENTS:
+        (tmp_path / doc).write_text(page, encoding="utf-8")
+    monkeypatch.setattr(europe_comparaison, "DOCS", tmp_path)
+    with pytest.raises(SystemExit) as e:
+        europe_comparaison.verifier_citations()
+    if code:
+        assert e.value.code == code == tout.PAR_ID["europe_comparaison"].code_incomplet
+        assert "indisponible" in capsys.readouterr().out
+    else:
+        assert "introuvable" in str(e.value.code)
