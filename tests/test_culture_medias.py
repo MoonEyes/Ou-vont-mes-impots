@@ -86,6 +86,105 @@ def test_actions_et_lignes_hors_action_du_budget_vert():
     assert [h["code"] for h in p["lignes_hors_action"]] == ["FDC/ADP"] and p["lignes_hors_action"][0]["lecture"]
 
 
+# ------------------------------------------------------------------- titres et sociétés de presse relus (liste exacte)
+
+LISTE_RELUE = ROOT / "pipeline" / "donnees_ref" / "presse_titres_societes.txt"
+# Chaînes de la source, masquées à tort par « prénom fréquent suivi d'un mot » : aucune n'est un nom de personne.
+TITRES_RELUS = [
+    "ACTEURS DU FRANCO-ALLEMAND / acteursdufrancoallemand.com", "CHARLIE HEBDO / charliehebdo.fr", "CLARA MAGAZINE",
+    "J'AIME LIRE", "J'AIME LIRE MAX", "J'AIME RIRE", "LE JOURNAL DES MONSIEUR ET MADAME", "MARIANNE / marianne.net",
+    "MARIE CLAIRE", "MARIE CLAIRE IDEES", "MARIE CLAIRE MAISON", "MES PREMIERS J'AIME LIRE", "VAN TRIP",
+    "marcelle.media",
+]
+SOCIETES_RELUES = ["MARIANNE SA"]
+# « PAUL VARTIMEUX » est un nom inventé pour ces essais.
+NON_EXACTES = [
+    "PAUL VARTIMEUX",
+    "CHARLIE HEBDO / charliehebdo.fr PAUL VARTIMEUX",     # titre suivi d'un nom
+    "PAUL VARTIMEUX CHARLIE HEBDO / charliehebdo.fr",     # titre précédé d'un nom
+    "MARIE CLAIRE VARTIMEUX",
+    "MARIE CLAIRE / PAUL VARTIMEUX",
+    "MARIE CLAIRE (PAUL VARTIMEUX)",                      # titre : les parenthèses restent contrôlées
+    "Charlie Hebdo / charliehebdo.fr",                    # casse différente de la chaîne listée
+    "Marie Claire",
+    "Marcelle.media",
+    "CHARLIE HEBDO",                                      # sous-chaîne d'une entrée
+    "AIME LIRE",
+    "MARIE CLAIRE IDEES ET MAISON",
+]
+
+
+@pytest.mark.parametrize("titre", TITRES_RELUS)
+def test_titre_relu_publie(titre):
+    assert cm._nom_publie(titre, cm._filtre_noms()) == (titre, False)
+
+
+@pytest.mark.parametrize("societe", SOCIETES_RELUES)
+def test_societe_relue_publiee(societe):
+    publiable = cm._filtre_noms()
+    assert cm._nom_publie(societe, publiable, groupe=True) == (societe, False)
+    # la comparaison se fait après le nettoyage existant (parenthèses des groupes retirées)
+    assert cm._nom_publie(f"  {societe}  (PAUL VARTIMEUX 60 %)", publiable, groupe=True) == (societe, False)
+
+
+@pytest.mark.parametrize("chaine", NON_EXACTES)
+def test_chaine_non_exacte_reste_masquee(chaine):
+    assert cm._nom_publie(chaine, cm._filtre_noms()) == (None, True)
+
+
+@pytest.mark.parametrize("chaine", ["MARIANNE SA / PAUL VARTIMEUX", "PAUL VARTIMEUX / MARIANNE SA",
+                                    "P. VARTIMEUX / MARIANNE SA", "Marianne SA"])
+def test_groupe_avec_un_nom_reste_masque(chaine):
+    assert cm._nom_publie(chaine, cm._filtre_noms(), groupe=True) == (None, True)
+
+
+@pytest.mark.parametrize("chaine", TITRES_RELUS + SOCIETES_RELUES)
+def test_filtre_commun_inchange(chaine):
+    """La liste ne sert qu'à culture_medias : les autres axes, par local.objet_publiable, masquent comme avant."""
+    import local
+    assert local.objet_publiable(chaine, longueur=200) is None
+
+
+def test_liste_relue_versionnee():
+    import local
+    entrees = [li.strip() for li in LISTE_RELUE.read_text(encoding="utf-8").splitlines()
+               if li.strip() and not li.startswith("#")]
+    assert set(TITRES_RELUS + SOCIETES_RELUES) <= set(entrees)
+    assert len(entrees) == len(set(entrees))
+    for e in entrees:
+        assert e == cm._propre(e) and not cm.PARENTHESES.search(e) and not cm.INITIALE_NOM.search(e), e
+        assert local.objet_publiable(e, longueur=200) is None, f"entrée inutile : {e}"
+
+
+@pytest.mark.parametrize("contenu", [None, "", "# en-tête seul\n\n"])
+def test_liste_relue_absente_ou_vide_echoue(tmp_path, monkeypatch, contenu):
+    """Comme les listes de prénoms : erreur, jamais de repli qui remasquerait les titres sans le dire."""
+    chemin = tmp_path / "presse_titres_societes.txt"
+    if contenu is not None:
+        chemin.write_text(contenu, encoding="utf-8")
+    monkeypatch.setattr(cm, "RELUS", chemin)
+    with pytest.raises(RuntimeError, match="presse_titres_societes.txt (absent|vide)"):
+        cm._filtre_noms()
+
+
+@pytest.mark.skipif(not (LAKE / "culture_medias_presse_titres").exists() or
+                    not (LAKE / "culture_medias_presse_groupes").exists(),
+                    reason="entrepôt data/lake/culture_medias absent")
+def test_liste_relue_presente_dans_la_source():
+    """Pas d'entrée inventée : chaque ligne de la liste est un titre ou une société de la source, après nettoyage."""
+    chaines = set()
+    for jeu, motif, groupe in (("presse_titres", "beneficiaires", False), ("presse_titres", "groupes ou societes", True),
+                               ("presse_groupes", "groupe ou societe", True)):
+        lignes = cm.lire_csv(cm._un_fichier(jeu, ".csv"))
+        col = cm._colonne(list(lignes[0].keys()), motif)
+        for x in lignes:
+            b = cm._propre(x[col])
+            chaines.add(cm._propre(cm.PARENTHESES.sub("", b)) if groupe else b)
+    for li in LISTE_RELUE.read_text(encoding="utf-8").splitlines():
+        if li.strip() and not li.startswith("#"):
+            assert li.strip() in chaines, li
+
+
 # --------------------------------------------------------------------------------------------- fichiers publiés
 
 @pytest.mark.parametrize("nom", FICHIERS)
