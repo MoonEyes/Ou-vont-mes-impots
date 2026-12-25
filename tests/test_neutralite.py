@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "site" / "data"
+sys.path.insert(0, str(ROOT / "pipeline"))
 LEXIQUE = json.loads((ROOT / "docs" / "lexique_neutre.json").read_text(encoding="utf-8"))
 
 # Clés dont la valeur est rédigée par le pipeline (et tout ce qu'elles contiennent).
@@ -75,6 +77,20 @@ def test_lexique_charge_et_regles_actives():
         assert not fautes(neutre), neutre
 
 
+def sans_citations(rel: str, doc):
+    """mise_a_jour.json recopie des messages d'erreur (motif d'une étape, constat d'une source : adresse, message du
+    serveur ou du module). Ce n'est pas de la rédaction. Nos phrases fixes sont contrôlées dans le code qui les écrit
+    (test_phrases_du_rapport_de_passage_neutres)."""
+    if rel != "mise_a_jour.json":
+        return doc
+    # « gardée en partie » : messages GARDÉ de nos modules, rédigés par nous, donc contrôlés
+    etapes = [{**{k: v for k, v in e.items()
+                  if k != "motif" or str(v).startswith("version précédente gardée en partie")},
+               "sources_inaccessibles": [{k: v for k, v in s.items() if k != "constat"}
+                                         for s in e.get("sources_inaccessibles") or []]} for e in doc["etapes"]]
+    return {**doc, "etapes": etapes}
+
+
 FICHIERS = sorted(DATA.rglob("*.json"))
 
 
@@ -82,10 +98,39 @@ FICHIERS = sorted(DATA.rglob("*.json"))
 def test_libelles_des_donnees_neutres(dossier):
     erreurs = []
     for f in (x for x in FICHIERS if x.relative_to(DATA).parts[0] == dossier):
-        for cle, t in textes(json.loads(f.read_text(encoding="utf-8"))):
+        doc = sans_citations(str(f.relative_to(DATA)), json.loads(f.read_text(encoding="utf-8")))
+        for cle, t in textes(doc):
             for raison in fautes(t):
                 erreurs.append(f"{f.relative_to(DATA)} [{cle}] {raison} : {t[:120]}")
     assert not erreurs, "\n".join(erreurs[:20])
+
+
+def test_citations_techniques_ignorees_textes_rediges_controles():
+    cite = "HTTP 503 https://exemple.fr/datasets/x/records ; ligne en trop"
+    doc = {"avertissement": "un record", "etapes": [{"etape": "base", "motif": cite,
+                                                     "sources_inaccessibles": [{"commande": "x", "constat": cite}]}]}
+    assert [c for c, t in textes(sans_citations("mise_a_jour.json", doc)) if fautes(t)] == ["avertissement"]
+    # la dispense ne vaut que pour le rapport de passage : ailleurs, motif et constat sont rédigés
+    garde = {"etapes": [{"etape": "local", "motif": "version précédente gardée en partie : un record"}]}
+    assert [c for c, t in textes(sans_citations("mise_a_jour.json", garde)) if fautes(t)] == ["motif"]
+    reste = sans_citations("mise_a_jour.json", doc)["etapes"]
+    assert [(e["etape"], e["sources_inaccessibles"]) for e in reste] == [("base", [{"commande": "x"}])]
+    autre = [c for c, t in textes(sans_citations("sport/index.json", doc)) if fautes(t)]
+    assert autre == ["avertissement", "motif", "constat"]
+
+
+def test_phrases_du_rapport_de_passage_neutres():
+    """Les phrases fixes que pipeline/tout.py écrit dans mise_a_jour.json (motifs, légende des statuts)."""
+    import ast
+    import inspect
+    import textwrap
+
+    import tout
+    phrases = [n.value for f in (tout.executer, tout.lancer_etape, tout.nommer_refus, tout.ecrire_rapport, tout.passage)
+               for n in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(f))))
+               if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    assert any("dernière version publiée" in p for p in phrases)
+    assert not [(p, fautes(p)) for p in phrases if fautes(p)]
 
 
 def test_tendances_relatives_au_sens_publie():

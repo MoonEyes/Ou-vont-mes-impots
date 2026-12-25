@@ -256,3 +256,41 @@ def test_production_reproductible_octet_pour_octet(tmp_path):
         a = hashlib.sha256((tmp_path / nom).read_bytes()).hexdigest()
         b = hashlib.sha256((DATA / nom).read_bytes()).hexdigest()
         assert a == b, f"{nom} : la production ne redonne pas le fichier versionné"
+
+
+# ------------------------------------------------------------------------------------ table des ressorts (sans réseau)
+
+ENTETE_RESSORTS = ("Commune;Libellé Commune;Orig. CA;N° CA;Cour d'Appel compétente;Orig. TJ;N° TJ;Tribunal judiciaire "
+                   "compétent;Orig. TPRX;N° TPRX;Tribunal de proximité compétent (hors communes exclusives aux TJ);"
+                   "Orig. CPH;N° CPH;Conseil de Prud'hommes compétent")
+
+
+def _table(ville: str) -> str:
+    return (f"{ENTETE_RESSORTS}\r\n01001;A;1;23;Cour d'Appel de Lyon;1;39;Tribunal judiciaire de {ville};;;;1;937;"
+            f"Conseil de Prud'hommes de {ville}\r\n")
+
+
+def test_ressorts_en_tete_du_nouveau_fichier(tmp_path, monkeypatch):
+    """En-tête de la ressource de juillet 2026 (jeu des juridictions compétentes) : lue, tribunal de proximité vide = None."""
+    monkeypatch.setattr(jd, "LAKE", tmp_path)
+    (tmp_path / "justice_defense_structures_justice.csv").write_text(_table("Bourg-en-Bresse"), encoding="utf-8")
+    r = jd.lire_ressorts()
+    assert r["communes"] == [["01001", 23, 39, None, 937]]
+    assert r["tables"]["tribunaux_judiciaires"] == {"39": "Tribunal judiciaire de Bourg-en-Bresse"}
+
+
+def test_ressorts_la_ressource_du_catalogue_et_elle_seule(tmp_path, monkeypatch):
+    """Le catalogue vise la même ressource que le module ; un ancien fichier resté en cache n'est jamais lu."""
+    catalogue = json.loads((ROOT / "collecte" / "catalogue.json").read_text(encoding="utf-8"))
+    entree = next(s for s in catalogue["sources"] if s["id"] == "justice_defense_structures_justice")
+    assert entree["type"] == "datagouv_ressources" and entree["ressources"] == [jd.RESSOURCE_RESSORTS]
+    monkeypatch.setattr(jd, "LAKE", tmp_path)
+    dossier = tmp_path / "justice_defense_structures_justice"
+    dossier.mkdir()
+    ancien = dossier / "donnees-geocodees-des-structures-de-la-justice-mai2026_e2a1941b.csv"
+    ancien.write_text(_table("Ancien"), encoding="utf-8")
+    (dossier / "0000-autre-edition_00000000.csv").write_text(_table("Autre"), encoding="utf-8")
+    with pytest.raises(FileNotFoundError):  # seul l'ancien cache : l'étape s'arrête, la version publiée reste
+        jd.lire_ressorts()
+    (dossier / f"2026-juillet_{jd.RESSOURCE_RESSORTS[:8]}.csv").write_text(_table("Neuf"), encoding="utf-8")
+    assert jd.lire_ressorts()["tables"]["tribunaux_judiciaires"] == {"39": "Tribunal judiciaire de Neuf"}

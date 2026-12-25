@@ -1101,3 +1101,187 @@ def test_donnees_publiees_en_partie_coherent_si_present():
         for s in charger(x["fichier"])["scrutins"]:
             if "en_partie" in s:
                 assert s["en_partie"].strip() and x["id"] in ids[s["numero"]].get("impots_en_partie", [x["id"]])
+
+
+# --- Amendements qui rétablissent ou réécrivent un article : tout le texte proposé est entre guillemets ----------------
+# Forme de la source : une phrase d'introduction sans guillemet, puis chaque alinéa du texte proposé commence par « « »
+# (le guillemet fermant n'est qu'à la fin, et manque parfois). Ce texte proposé est l'article du projet : ses
+# instructions modifient le code. Un second niveau (« « ») porte le texte à insérer dans le code. Dispositifs inventés.
+
+RETABLIR = "Rétablir cet article dans la rédaction suivante :"
+UNE_LIGNE = ("Au 1° du I de l’article L. 136-8 du code de la sécurité sociale, le taux : « 3,1 % » est remplacé par le "
+             "taux : « 3,4 % ».")
+PLUSIEURS_LIGNES = [
+    "Rédiger ainsi cet article :",
+    "« I. – L’article L. 136-8 du code de la sécurité sociale est ainsi modifié :",
+    "« 1° Au 1° du I, le taux : « 3,1 % » est remplacé par le taux : « 3,4 % » ;",
+    "« 2° Il est ajouté un VII ainsi rédigé :",
+    "« VII. – Le produit est suivi chaque année. »",
+    "« II. – Le I entre en vigueur le 1er janvier 2031. »",
+]
+
+
+@pytest.mark.parametrize("alineas", [
+    [RETABLIR, "« " + UNE_LIGNE + " »"],
+    [RETABLIR, "« " + UNE_LIGNE],                                   # guillemet ouvrant jamais refermé
+    PLUSIEURS_LIGNES,
+    ["Rétablir ainsi cet article :",
+     "« I. – Le code de la sécurité sociale est ainsi modifié :",
+     "« 1° Au 1° du I de l’article L. 136-8, le taux : « 3,1 % » est remplacé par le taux : « 3,4 % ». »"],
+], ids=["une_ligne", "guillemet_non_referme", "plusieurs_alineas", "article_nu_dans_le_bloc_cite"])
+def test_un_article_propose_entre_guillemets_modifie_bien_le_code(alineas):
+    assert Q.citations_modifiees(alineas) == [("CSS", "L. 136-8")]
+    ok, motif = Q.objet_de_l_impot("csg", alineas)
+    assert ok, motif
+
+
+def test_le_scrutin_sur_un_article_retabli_entre_guillemets_est_rattache_a_la_csg():
+    amdt = _amendement("A9", "21", [RETABLIR, "« " + UNE_LIGNE + " »"], article_vise="6 bis")
+    assert "csg" in amdt["rattachement"]
+    retenus, _, _ = Q.retenir_scrutins([_scrutin(7002, amendement_numero="21")],
+                                       {"PLFSS 2026": ["PRJLANR5L17B2141"]}, {}, {}, {("PLFSS 2026", "21"): [amdt]})
+    assert [(s["numero"], s["impots"]) for s in retenus] == [(7002, ["csg"])]
+
+
+# Le texte inséré n'a parfois qu'un seul niveau de guillemets, comme les instructions qui le précèdent
+RENVOI_DANS_LE_TEXTE_INSERE = [
+    RETABLIR,
+    "« L’article L. 241-1 du code de la sécurité sociale est ainsi modifié :",
+    "« 1° Il est ajouté un IV ainsi rédigé :",
+    "« IV. – Sont concernés les revenus mentionnés à l’article L. 136-8 du présent code. »",
+]
+
+
+def test_article_retabli_entre_guillemets_seul_l_article_modifie_est_retenu():
+    assert Q.citations_modifiees(RENVOI_DANS_LE_TEXTE_INSERE) == [("CSS", "L. 241-1")]
+
+
+# Gardes-fous : verts avant la correction, à garder verts
+
+@pytest.mark.parametrize("alineas", [
+    RENVOI_DANS_LE_TEXTE_INSERE,
+    [RETABLIR, "« II. – Le I s’applique aux revenus mentionnés à l’article L. 136-8 du code de la sécurité sociale. »"],
+    [RETABLIR, "« Au I de l’article L. 241-1 du code de la sécurité sociale, le montant prévu au II de l’article "
+               "L. 136-8 du même code est supprimé. »"],
+    ["Rédiger ainsi cet article :",
+     "« Le code de la sécurité sociale est ainsi modifié :",
+     "« 1° L’article L. 241-1 est ainsi rédigé :",
+     "« « Art. L. 241-1. – La cotisation est due par les personnes mentionnées à l’article L. 136-8. » »"],
+    ["L’article L. 241-1 du code de la sécurité sociale est ainsi rédigé :",
+     "« Art. L. 241-1. – La cotisation est due sur les revenus mentionnés à l’article L. 136-8 du même code."],
+    # alinéas cités d'un article en cours de rédaction : un verbe de modification dans le texte inséré n'en fait pas
+    # une modification de l'article qu'il cite
+    ["I. – Le code de la sécurité sociale est complété par un article L. 999-1 ainsi rédigé :",
+     "« « Art. L. 999-1. – Les taux de l’article L. 136-8 du même code peuvent être modifiés par décret.",
+     "« « L’article L. 136-8 du code de la sécurité sociale est complété par les montants publiés chaque année. » »"],
+    ["À l’alinéa 3, substituer aux mots : « un an » les mots :",
+     "« « deux ans à compter de la date mentionnée à l’article L. 136-8 du code de la sécurité sociale » »."],
+], ids=["texte_insere_un_niveau", "renvoi_dans_le_texte_cite", "renvoi_dans_un_alinea_cite_qui_modifie_un_autre",
+        "texte_insere_deux_niveaux", "est_ainsi_redige_puis_alinea_cite", "texte_insere_avec_verbe_de_modification",
+        "mots_substitues"])
+def test_temoin_un_article_seulement_cite_entre_guillemets_n_est_pas_modifie(alineas):
+    assert ("CSS", "L. 136-8") not in Q.citations_modifiees(alineas)
+    assert not Q.objet_de_l_impot("csg", alineas)[0]
+
+
+def test_temoin_un_bloc_ouvert_dans_un_texte_insere_ne_deborde_pas_sur_la_suite():
+    """Le texte inséré (deux niveaux) nomme un code : l'article nu de la phrase suivante ne lui est pas attribué."""
+    alineas = [RETABLIR,
+               "« Le titre est complété par les dispositions suivantes :",
+               "« « Le code de la sécurité sociale est ainsi modifié : » »",
+               "« L’article L. 136-8 est abrogé. »"]
+    assert ("CSS", "L. 136-8") not in Q.citations_modifiees(alineas)
+
+
+def test_temoin_un_texte_retabli_a_un_seul_niveau_reste_un_texte_insere():
+    alineas = [RETABLIR,
+               "« Le i du 1° du I de l’article 31 du code général des impôts est ainsi rétabli :",
+               "« i) Pour les logements loués au sens de l’article 279-0 bis A du même code, la déduction est majorée. »"]
+    assert ("CGI", "279-0 bis A") not in Q.citations_modifiees(alineas)
+    assert ("CGI", "279-0 bis A") not in Q.citations(alineas)
+
+
+def test_apres_un_tableau_sans_guillemet_fermant_les_instructions_sont_encore_lues():
+    alineas = [RETABLIR,
+               "« Le code de la sécurité sociale est ainsi modifié :",
+               "« 1° Le tableau de l’article L. 241-1 est ainsi rédigé :",
+               "«", "Revenu", "Taux",
+               "« 2° L’article L. 136-8 est abrogé. »"]
+    assert ("CSS", "L. 136-8") in Q.citations_modifiees(alineas)
+
+
+def test_temoin_un_article_reecrit_sans_guillemets_garde_son_texte_insere_ignore():
+    """« Rédiger ainsi cet article » ne dit pas que le texte proposé est cité : ici ses instructions sont en clair et
+    seul le texte à insérer dans le code est entre guillemets, à un seul niveau et sans « Art. »."""
+    alineas = ["Rédiger ainsi cet article :",
+               "Le code de la sécurité sociale est ainsi modifié :",
+               "1° L’article L. 241-1 est ainsi rétabli :",
+               "« Le taux prévu à l’article L. 136-8 du code de la sécurité sociale est porté à la connaissance des "
+               "cotisants. »",
+               "2° L’article L. 241-2 est complété par un alinéa ainsi rédigé :",
+               "« Le présent alinéa ne modifie pas l’article L. 136-8 du même code. »"]
+    assert Q.citations_modifiees(alineas) == [("CSS", "L. 241-1"), ("CSS", "L. 241-2")]
+    assert ("CSS", "L. 136-8") not in Q.citations(alineas)
+
+
+def test_un_numero_de_section_avant_le_premier_guillemet_n_empeche_pas_la_lecture():
+    alineas = ["Rédiger ainsi cet article :", "I- « " + UNE_LIGNE]
+    alineas += ["« II. – Au II de l’article L. 136-8 du code de la sécurité sociale, le taux : « 6,2 % » est remplacé "
+                "par le taux : « 6,6 % ». »"]
+    assert Q.citations_modifiees(alineas) == [("CSS", "L. 136-8")]
+
+
+# --- Amendements qui ajoutent des alinéas au projet : « insérer les deux alinéas suivants » ---------------------------
+# Les alinéas ajoutés sont cités. Un alinéa à un seul niveau de guillemets peut être une instruction du projet, qui
+# modifie le code (forme du scrutin 5063). Dispositifs inventés.
+
+def _ajout(annonce: str, *cites: str) -> list[str]:
+    return ["I. – À l’alinéa 29, supprimer les mots :", "« inventés ».", annonce, *cites,
+            "IV. – Compléter cet article par l’alinéa suivant :",
+            "« VII. – La perte de recettes est compensée à due concurrence."]
+
+
+INSTRUCTION = ("« I bis. – Le A du I de l’article L. 136-8 du code de la sécurité sociale est complété par un 4° ainsi "
+               "rédigé :")
+TEXTE_AJOUTE = "« « 4° Les sommes mentionnées à l’article 208 octies du code général des impôts. » »"
+
+
+@pytest.mark.parametrize("annonce", [
+    "III. – En conséquence, après l’alinéa 40, insérer les deux alinéas suivants :",
+    "Compléter cet article par les deux alinéas suivants : ;",
+    "Après l’alinéa 4, insérer l’alinéa suivant :",
+    "III. – Compléter l’alinéa 12 par les trois alinéas suivants :",
+])
+def test_une_instruction_dans_les_alineas_ajoutes_modifie_le_code(annonce):
+    alineas = _ajout(annonce, INSTRUCTION, TEXTE_AJOUTE)
+    assert Q.citations_modifiees(alineas) == [("CSS", "L. 136-8")]
+    assert Q.objet_de_l_impot("csg", alineas)[0]
+
+
+def test_le_scrutin_sur_des_alineas_ajoutes_est_rattache_a_la_csg():
+    alineas = _ajout("Après l’alinéa 40, insérer les deux alinéas suivants :", INSTRUCTION, TEXTE_AJOUTE)
+    amdt = _amendement("A10", "22", alineas, article_vise=None)
+    assert "csg" in amdt["rattachement"]
+    retenus, _, _ = Q.retenir_scrutins([_scrutin(7003, amendement_numero="22")],
+                                       {"PLFSS 2026": ["PRJLANR5L17B2141"]}, {}, {}, {("PLFSS 2026", "22"): [amdt]})
+    assert [(s["numero"], s["impots"]) for s in retenus] == [(7003, ["csg"])]
+
+
+@pytest.mark.parametrize("cites", [
+    ["« Les revenus mentionnés à l’article L. 136-8 du code de la sécurité sociale sont complétés par décret. »"],
+    ["« « " + INSTRUCTION[2:], TEXTE_AJOUTE],
+    ["« Art. L. 241-1. – La cotisation est due par les assurés.",
+     "« L’article L. 136-8 du code de la sécurité sociale est abrogé. »"],
+    ["« I bis. – Le titre est complété par les dispositions suivantes :",
+     "« L’article L. 136-8 du code de la sécurité sociale est abrogé. »"],
+], ids=["texte_qui_cite", "deux_niveaux", "apres_un_article_insere", "apres_une_annonce_de_texte"])
+def test_temoin_un_texte_ajoute_qui_cite_un_article_ne_le_modifie_pas(cites):
+    alineas = _ajout("Après l’alinéa 40, insérer les deux alinéas suivants :", *cites)
+    assert ("CSS", "L. 136-8") not in Q.citations_modifiees(alineas)
+    assert not Q.objet_de_l_impot("csg", alineas)[0]
+
+
+def test_temoin_des_mots_substitues_ne_sont_pas_des_alineas_ajoutes():
+    alineas = ["À l’alinéa 3, substituer aux mots : « un an » les mots :",
+               "« L’article L. 136-8 du code de la sécurité sociale est abrogé »."]
+    assert ("CSS", "L. 136-8") not in Q.citations_modifiees(alineas)

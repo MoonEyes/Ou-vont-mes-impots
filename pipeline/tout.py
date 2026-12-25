@@ -76,7 +76,7 @@ class Etape:
     produire: tuple[tuple[str, ...], ...] = ()    # commandes de production (sans réseau sauf `local`)
     a_relancer: int | None = None                 # code de sortie « passage partiel, relancer » (local.py : 3)
     code_incomplet: int | None = None             # code de sortie « entrée incomplète, rien écrit » : sorties gardées,
-                                                  # sans relance (ue, recouvrement, secu, prestations : 3)
+                                                  # sans relance (ue, recouvrement, secu, prestations, controle : 3)
     duree_estimee_s: int = 60                     # collecte comprise, cache chaud ; mesurée le 17/11/2026
     duree_max_s: int = 3600                       # garde-fou par commande
 
@@ -136,7 +136,7 @@ ETAPES: tuple[Etape, ...] = (
     Etape("controle", "Juridictions financières, lobbying, aides aux entreprises",
           ("base", "realisations", "beneficiaires", "local", "niches", "ue"), ("site/data/controle",),
           collecter=(m("controle", "collecter", "--budget", "1800"),), produire=(m("controle", "produire"),),
-          duree_estimee_s=1900),
+          code_incomplet=3, duree_estimee_s=1900),
     Etape("local_fonctions", "Dépenses par fonction des collectivités (balances DGFiP)", ("local",),
           ("site/data/local/fonctions",), produire=(m("local_fonctions"),), duree_estimee_s=300),
     Etape("subventions", "Subventions par convention (attribuants nationaux)", ("local",), ("site/data/subventions",),
@@ -148,7 +148,8 @@ ETAPES: tuple[Etape, ...] = (
           ("site/data/prestations",), collecter=(m("prestations", "collecter"),),
           produire=(m("prestations", "produire"),), code_incomplet=3, duree_estimee_s=120),
     Etape("europe_comparaison", "Comparaison européenne (Eurostat)", ("base",), ("site/data/comparaison",),
-          produire=(m("europe_comparaison", "produire"),), duree_estimee_s=120),
+          collecter=(m("europe_comparaison", "collecter"),), produire=(m("europe_comparaison", "produire"),),
+          code_incomplet=3, duree_estimee_s=120),
     # Axes : sorties site/data/<id>/, commandes « collecter » (réseau, si collecte) et « produire ».
     axe("aide_developpement", "Aide publique au développement", ("base",), collecte=False),
     axe("associations", "Associations subventionnées (RNA, SIRENE)", ("beneficiaires",), collecte=False),
@@ -202,7 +203,8 @@ ETAPES: tuple[Etape, ...] = (
         ("local", "revenus_communes"), duree_s=120),
     axe("entites", "Organisations reliées d'une source à l'autre (SIREN, Splink)", ("subventions", "associations",
         "beneficiaires", "marches", "aides_entreprises", "fonds_europeens", "controle", "etat_actionnaire",
-        "operateurs", "sante_etablissements", "education_recherche"), collecte=False, duree_s=60),
+        "operateurs", "sante_etablissements", "education_recherche", "projets_subventionnes", "territoires",
+        "deliberations", "culture_medias", "numerique_etat"), collecte=False, duree_s=60),
     axe("application_lois", "Application des lois : mesures prévues et publiées, délais (baromètre de l'Assemblée nationale et de LexImpact)", ("base",), duree_s=30),
     axe("deliberations", "Délibérations et budgets publiés au format national (SCDL, data.gouv.fr)", ("local",),
         duree_s=300),

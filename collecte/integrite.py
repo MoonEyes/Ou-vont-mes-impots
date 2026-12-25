@@ -24,6 +24,7 @@ import gzip
 import io
 import json
 import os
+import re
 import zipfile
 from pathlib import Path
 from typing import BinaryIO
@@ -194,6 +195,9 @@ def verifier_flux(f: BinaryIO, taille: int, nom: str | Path, octets_attendus: in
     ext = extension(nom)
     if ext in FORMATS_DONNEES and ext not in FORMATS_OLE and _est_html(_tete(f, 512)):
         raise IntegriteInvalide("page HTML recue a la place du fichier (refus, erreur ou page d'attente)")
+    # page de panne servie en HTTP 200 (Eurostat) : la copie deja presente ne doit pas etre remplacee
+    if ext in {".htm", ".html"} and re.search(rb"<title>[^<]*temporary unavailability", _tete(f), re.I):
+        raise IntegriteInvalide("page d'indisponibilite temporaire recue a la place du document")
     controle = _par_signature(_tete(f, 1024)) or CONTROLES.get(ext)
     if controle:
         controle(f, taille)

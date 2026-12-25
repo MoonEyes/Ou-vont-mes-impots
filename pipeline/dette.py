@@ -27,6 +27,7 @@ import zipfile
 from datetime import datetime, timezone
 from html import unescape
 from pathlib import Path
+from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -136,15 +137,33 @@ RECHERCHE_PUBLIQUE = [
 # Collecte (reseau)
 # --------------------------------------------------------------------------------------------------------------
 
+# Serveurs auxquels aucune connexion n'a abouti dans ce passage : leurs autres sources ne sont plus essayées.
+HOTES_MUETS: set[str] = set()
+
+
+def _connexion_impossible(exc: Exception) -> bool:
+    """Vrai seulement si la connexion ne s'est pas établie (délai, réseau inaccessible, refus, nom inconnu). Un serveur
+    qui coupe ou se tait après la connexion lève aussi ConnectionError dans requests : il est joint."""
+    import requests
+    from urllib3.exceptions import NewConnectionError
+    raison = getattr(exc.args[0] if exc.args else None, "reason", None)
+    return isinstance(exc, requests.ConnectTimeout) or isinstance(raison, NewConnectionError)
+
+
 def _telecharger(url: str, essais: int = 5) -> tuple[int, bytes]:
     import requests
-    erreur = None
+    hote = urlsplit(url).netloc
+    if hote in HOTES_MUETS:
+        raise RuntimeError(f"{url} : {hote} injoignable plus tôt dans ce passage, non réessayé")
+    erreur, muet = None, True
     for i in range(1, essais + 1):
         try:
-            r = requests.get(url, timeout=180, headers={"User-Agent": "ou-vont-mes-impots (collecte open data)"})
+            r = requests.get(url, timeout=(20, 180), headers={"User-Agent": "ou-vont-mes-impots (collecte open data)"})
         except (requests.ConnectionError, requests.Timeout) as exc:
             erreur = exc
+            muet = muet and _connexion_impossible(exc)
         else:
+            muet = False
             corps = r.content
             if r.status_code in (401, 403, 429) or b"Just a moment..." in corps[:3000]:
                 return r.status_code or 403, b""  # refus : on s'arrete, jamais de contournement
@@ -155,6 +174,8 @@ def _telecharger(url: str, essais: int = 5) -> tuple[int, bytes]:
                 break
         if i < essais:
             time.sleep(2 ** i)
+    if muet:
+        HOTES_MUETS.add(hote)
     raise RuntimeError(f"{url} : {erreur}")
 
 

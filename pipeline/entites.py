@@ -2,7 +2,8 @@
 
 Ce module ne télécharge rien : il relit les fichiers déjà publiés dans site/data par les autres axes (subventions,
 associations, bénéficiaires, marchés, aides aux entreprises, fonds européens, contrôle, État actionnaire, opérateurs,
-établissements de santé, éducation et recherche) et range chaque apparition d'une organisation sous son SIREN.
+établissements de santé, éducation et recherche, projets subventionnés, territoires, délibérations, culture et médias,
+numérique de l'État) et range chaque apparition d'une organisation sous son SIREN.
 
 Méthode (recherche publique du 18/11/2026, docs/contrat_interface.md) :
   1. jointure exacte par SIREN (un SIRET est ramené à ses 9 premiers chiffres) : décision « même » ;

@@ -20,7 +20,8 @@ Sorties (site/data/culture_medias/, contrat docs/contrat_interface.md, schémas 
 Règles : une cellule vide, « nc » ou « ε » à la source reste null avec sa mention, jamais 0 ; une somme faite ici
 porte le statut « calculé » ; deux sources ou deux millésimes sont mis côte à côte, jamais additionnés ; un écart
 entre sources est publié, jamais corrigé. Titres et groupes de presse : noms passés par local.objet_publiable
-(nom masqué, montant conservé, si un nom de personne est possible). Dates par pipeline/reproductible.py : deux
+(nom masqué, montant conservé, si un nom de personne est possible), sauf les chaînes relues à la main de
+pipeline/donnees_ref/presse_titres_societes.txt, publiées sur correspondance exacte. Dates par pipeline/reproductible.py : deux
 productions sur le même entrepôt sont identiques octet pour octet.
 """
 from __future__ import annotations
@@ -625,10 +626,26 @@ LIBELLES_COLONNES = {
 }
 
 
+# Titres et sociétés de presse relus à la main : publiés malgré le filtre, sur correspondance exacte de la chaîne.
+RELUS = Path(__file__).resolve().parent / "donnees_ref" / "presse_titres_societes.txt"
+
+
+def _lire_relus() -> set[str]:
+    """Liste relue (lignes « # » = en-tête). Fichier absent ou vide : erreur, jamais de repli."""
+    if not RELUS.exists():
+        raise RuntimeError(f"{RELUS} absent : la liste relue est versionnée dans le dépôt ; aucun repli")
+    relus = {li.strip() for li in RELUS.read_text(encoding="utf-8").splitlines()
+             if li.strip() and not li.startswith("#")}
+    if not relus:
+        raise RuntimeError(f"{RELUS} vide : aucun repli")
+    return relus
+
+
 def _filtre_noms():
     import local  # pipeline/local.py : filtre des noms de personnes (prénoms fréquents, civilités)
     liste = local.prenoms()
-    return lambda texte: local.objet_publiable(texte, liste, longueur=200)
+    relus = _lire_relus()
+    return lambda texte: texte if texte in relus else local.objet_publiable(texte, liste, longueur=200)
 
 
 INITIALE_NOM = re.compile(r"(?<!\w)[A-Z]\.\s*[A-Z][A-Za-z'-]{1,}")
@@ -742,7 +759,10 @@ def construire_presse(bv: list[dict]) -> dict:
                        "Le total par année est une somme faite ici (« calculé »).",
             "regle_personnes": "Le nom d'un titre ou d'un groupe est publié tel que le ministère le publie, sauf s'il "
                                "peut contenir un nom de personne (prénom fréquent suivi d'un mot, civilité) : il est "
-                               "alors masqué (null, « titre_masque » ou « groupe_masque » vrai) et le montant reste publié. Les "
+                               "alors masqué (null, « titre_masque » ou « groupe_masque » vrai) et le montant reste publié. "
+                               "Exception : des titres et des sociétés relus à la main, inscrits dans une liste versionnée "
+                               "(pipeline/donnees_ref/presse_titres_societes.txt), sont publiés quand la chaîne entière, "
+                               "après nettoyage, est exactement celle de la liste. Les "
                                "précisions entre parenthèses des noms de groupe (actionnaires, parts, anciens noms) ne "
                                "sont pas reprises.",
         },
