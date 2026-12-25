@@ -406,7 +406,7 @@ Pour une commune : ce que dépensent la commune, son intercommunalité, son dép
 | Fichier | Schéma | Contenu | Source |
 |---|---|---|---|
 | `local/index.json` | `local_index` | blocs disponibles par commune (masque de bits sur `blocs`), SIREN des départements et régions | pipeline |
-| `local/geo/<dep>.json` | `local_geo` | commune → population, EPCI, département, région | geo.api.gouv.fr |
+| `local/geo/<dep>.json` | `local_geo` | commune → population, EPCI, département, région. Fusion d'intercommunalités sans comptes OFGL : la commune garde l'ancienne tant que la nouvelle n'en a pas | geo.api.gouv.fr |
 | `local/budgets/communes/<dep>.json`, `departements.json`, `regions.json` | `local_budget` | 21 grands agrégats, 4 derniers exercices | OFGL comptes consolidés |
 | `local/budgets/epci/<dep siège>.json` | `local_budget_epci` | EPCI + bloc communal consolidé (`ofgl-base-ei`, flux croisés retirés) | OFGL |
 | `local/budgets/fonctions/departements.json`, `<siren>.json` | `local_fonctions_departements`, `local_fonctions` | dépenses par fonction (départements : niveau 1 de la présentation fonctionnelle de l'OFGL, 4 exercices, `nomenclature.<annee>` M52 ou M57 et `fonctions.<code>.libelles.<annee>` car un même code change de sens d'une nomenclature à l'autre, `libelle` = dernier exercice ; lu par Ma commune ; pilote 44 et Bretagne). Quand le fichier source (Mégalis, Nantes) d'un exercice manque à un passage, cet exercice est repris de la version publiée (de même pour les délibérations de `local/decisions/`, repassées par les filtres d'objets) | OFGL, Mégalis, Nantes Métropole |
