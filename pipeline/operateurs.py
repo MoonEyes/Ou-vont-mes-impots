@@ -15,7 +15,7 @@ Sorties :
   site/data/operateurs/index.json        totaux par année, couverture, sources, recherche préalable, limites
 
 Commandes :
-  python pipeline/operateurs.py collecter   télécharge les jaunes (miroir Assemblée nationale), sans contournement
+  python pipeline/operateurs.py collecter   jaunes absents ou tronqués (miroir Assemblée nationale), sans contournement
   python pipeline/operateurs.py siren       complète le cache SIREN (réseau, API Recherche d'entreprises)
   python pipeline/operateurs.py produire    sans réseau (cache d'analyse des PDF : data/lake/_cache/operateurs/)
 
@@ -806,9 +806,9 @@ LIMITES = [
 
 
 def produire() -> None:
-    jaunes = {plf: analyser(plf) for plf in sorted(JAUNES) if chemin_pdf(plf).exists()}
-    if not jaunes:
-        raise SystemExit("aucun jaune dans data/lake : lancer « collecter »")
+    if manquants := [plf for plf in sorted(JAUNES) if not pdf_complet(plf)]:
+        raise SystemExit(absents(manquants))   # jamais de publication avec un millésime en moins
+    jaunes = {plf: analyser(plf) for plf in sorted(JAUNES)}
     res = construire(jaunes)
     ops = res["operateurs"]
     cache = json.loads(CACHE_SIREN.read_text(encoding="utf-8")) if CACHE_SIREN.exists() else {}
@@ -872,25 +872,40 @@ def produire() -> None:
           f"{a_resoudre} ; SCSP 2024 {t24.get('scsp_cp_eur', 0) / 1e9:.2f} Md€", file=sys.stderr)
 
 
+def pdf_complet(plf: int) -> bool:
+    """Le jaune est là et complet (en-tête et marqueur final du PDF, collecte/integrite.py)."""
+    from fetch import _integrite
+    return _integrite().est_valide(chemin_pdf(plf))
+
+
 def collecter() -> None:
-    import requests
+    """Télécharge les jaunes absents ou tronqués. fetch.get reprend un transfert coupé ; un refus (401, 403) n'est
+    jamais contourné. Un jaune non obtenu ne prive pas des autres, mais la commande finit en erreur."""
+    from fetch import get, octets_annonces, remplacer_si_valide  # contrôle collecte/integrite.py
+    manquants = []
     for plf, j in JAUNES.items():
         p = chemin_pdf(plf)
-        if p.exists():
+        if pdf_complet(plf):
             continue
-        r = requests.get(j["url"], headers=HEADERS, timeout=300)
-        if r.status_code in (401, 403, 429):
-            print(f"PLF {plf} : refus {r.status_code}, non contourné", file=sys.stderr)
+        try:
+            r = get(j["url"], controle="pdf")
+        except SystemExit as e:
+            print(f"PLF {plf} : non obtenu ({e})", file=sys.stderr)
+            manquants.append(plf)
             continue
-        r.raise_for_status()
-        if not r.content.startswith(b"%PDF"):
-            raise SystemExit(f"PLF {plf} : réponse non PDF")
         p.parent.mkdir(parents=True, exist_ok=True)
-        from fetch import octets_annonces, remplacer_si_valide  # controle collecte/integrite.py
         tmp = p.with_name(p.name + ".part")
         tmp.write_bytes(r.content)
-        remplacer_si_valide(tmp, p, octets_attendus=octets_annonces(r))  # PDF tronque : erreur, rien d'ecrit
+        remplacer_si_valide(tmp, p, octets_attendus=octets_annonces(r))  # PDF tronqué : erreur, rien d'écrit
         print(f"PLF {plf} : {len(r.content)} octets", file=sys.stderr)
+    if manquants:
+        raise SystemExit(absents(manquants))
+
+
+def absents(plfs: list[int]) -> str:
+    """Message d'arrêt reconnu par pipeline/tout.py : étape « conservée », la version publiée reste."""
+    return (f"source absente de data/lake : jaune(s) PLF {', '.join(map(str, plfs))} manquant(s) ou tronqué(s) "
+            "(python pipeline/operateurs.py collecter)")
 
 
 def main(argv: list[str]) -> None:
@@ -898,7 +913,7 @@ def main(argv: list[str]) -> None:
     if cmd == "collecter":
         collecter()
     elif cmd == "siren":
-        jaunes = {plf: analyser(plf) for plf in sorted(JAUNES) if chemin_pdf(plf).exists()}
+        jaunes = {plf: analyser(plf) for plf in sorted(JAUNES) if pdf_complet(plf)}
         ops = construire(jaunes)["operateurs"]
         noms = entites_siren(ops)
         cache = completer_siren(noms)

@@ -23,6 +23,7 @@ Sorties (site/data/local_satellites/) :
 
 Commandes :
     python pipeline/local_satellites.py collecter   # réseau ; un refus 401/403/429 est noté, jamais contourné
+        (exports OFGL relus quand le portail les a modifiés ; extraits refaits quand leurs sources changent)
     python pipeline/local_satellites.py produire    # sans réseau
     python pipeline/local_satellites.py             # les deux
 
@@ -39,8 +40,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import html
 import json
+import os
 import re
 import shutil
 import sys
@@ -599,7 +602,29 @@ def lire_extrait(nom: str) -> dict:
 
 def ecrire_extrait(nom: str, obj) -> None:
     EXTRAITS.mkdir(parents=True, exist_ok=True)
-    (EXTRAITS / f"{nom}.json").write_text(json.dumps(obj, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    tmp = EXTRAITS / f"{nom}.json.part"
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, EXTRAITS / f"{nom}.json")
+
+
+def empreinte(chemins: list[Path]) -> str:
+    """sha256 des fichiers lus pour fabriquer un extrait (noms et contenus, quelle que soit leur date)."""
+    h = hashlib.sha256()
+    for p in sorted(chemins):
+        h.update(p.name.encode() + b"\0")
+        with p.open("rb") as fh:
+            h.update(hashlib.file_digest(fh, "sha256").digest())
+    return h.hexdigest()
+
+
+def modifie_le(jeu: str) -> str | None:
+    """Date de modification d'un jeu OFGL ; None si le portail ne répond pas (les fichiers présents restent)."""
+    from fetch import get
+    try:
+        return get(f"{OFGL}/{jeu}", controle="json").json()["metas"]["default"].get("modified")
+    except (SystemExit, KeyError) as e:
+        print(f"{jeu}: date de modification non obtenue ({e})", flush=True)
+        return None
 
 
 # --- Comptes OFGL -----------------------------------------------------------------------------------------------------
@@ -1158,32 +1183,48 @@ def collecter_categories(sirens: set[str]) -> dict:
 
 
 def collecter(forcer: bool = False) -> dict:
+    from fetch import write_json
     BRUT.mkdir(parents=True, exist_ok=True)
     etat = {}
+    suivi = EXTRAITS / "empreintes.json"   # ce qui a servi aux fichiers présents : dates OFGL, empreintes des sources
+    connus = json.loads(suivi.read_text(encoding="utf-8")) if suivi.exists() else {}
 
-    def obtenir(cle: str, dest: Path, url: str, params: dict | None = None):
-        if dest.exists() and dest.stat().st_size > 0 and not forcer:
+    def retenir(cle: str, valeur: str) -> None:
+        connus[cle] = valeur
+        write_json(suivi, connus)
+
+    def obtenir(cle: str, dest: Path, url: str, params: dict | None = None, perime: bool = False):
+        if dest.exists() and dest.stat().st_size > 0 and not (forcer or perime):
             etat[cle] = "présent"
         else:
             etat[cle] = telecharger(url, dest, params)
         print(f"{cle}: {etat[cle]}", flush=True)
         return etat[cle] in ("ok", "présent")
 
-    for annee in ANNEES:
-        obtenir(f"ofgl_syndicats_{annee}", BRUT / f"ofgl_syndicats_{annee}.parquet", SOURCES["ofgl_syndicats"]["url"], {
-            "select": "siren,synd_name,categorie_synd,dep_current_code,ident,type_de_budget,agregat,montant",
-            "where": f"year(exer)={annee} and agregat in ({_odsql_liste(AGREGATS_SYNDICATS.values())})"})
-        obtenir(f"ofgl_ccas_{annee}", BRUT / f"ofgl_ccas_{annee}.parquet", SOURCES["ofgl_ccas"]["url"], {
-            "select": "siren,nom_ccas,type,code_dep,ident,type_de_budget,agregat,montant",
-            "where": f"year(exer)={annee} and agregat in ({_odsql_liste(AGREGATS_CCAS.values())})"})
+    comptes = (("ofgl_syndicats", "synd_name,categorie_synd,dep_current_code", AGREGATS_SYNDICATS),
+               ("ofgl_ccas", "nom_ccas,type,code_dep", AGREGATS_CCAS))
+    for prefixe, colonnes, agregats in comptes:
+        # tout.py entrepot n'a pas d'adresse pour ces exports : ils sont relus ici quand le portail les a modifiés
+        date = modifie_le(f"ofgl-base-{'syndicats' if prefixe == 'ofgl_syndicats' else 'ccas-cias'}")
+        perime = date is not None and date != connus.get(prefixe)
+        recus = [obtenir(f"{prefixe}_{annee}", BRUT / f"{prefixe}_{annee}.parquet", SOURCES[prefixe]["url"], {
+            "select": f"siren,{colonnes},ident,type_de_budget,agregat,montant",
+            "where": f"year(exer)={annee} and agregat in ({_odsql_liste(agregats.values())})"}, perime)
+            for annee in ANNEES]
+        if date is not None and all(recus):
+            retenir(prefixe, date)
     for cle in ("banatic", "cerema_aom", "urssaf_vm"):
         obtenir(cle, BRUT / SOURCES[cle]["fichier"], SOURCES[cle]["url"])
     for code, fiche in SISPEA_FICHES.items():
         obtenir(f"sispea_{code}", BRUT / f"sispea_{ANNEE_EAU}_{code}.7z",
                 f"{OFB}/{fiche}/attachments/SISPEA_extraction_{ANNEE_EAU}_{code}.7z")
 
-    def extrait(nom: str, fabrique):
-        if (EXTRAITS / f"{nom}.json").exists() and not forcer:
+    def extrait(nom: str, fabrique, entrees: list[Path]):
+        """Refait l'extrait quand une de ses entrées a changé ; une entrée absente ou un échec gardent l'ancien."""
+        present = (EXTRAITS / f"{nom}.json").exists()
+        lisible = bool(entrees) and all(p.exists() for p in entrees)
+        sha = empreinte(entrees) if lisible else None
+        if present and not forcer and (sha is None or connus.get(f"extrait_{nom}") == sha):
             etat[f"extrait_{nom}"] = "présent"
         else:
             res = fabrique()
@@ -1191,12 +1232,16 @@ def collecter(forcer: bool = False) -> dict:
                 etat[f"extrait_{nom}"] = res
             else:
                 ecrire_extrait(nom, res)
+                if sha:
+                    retenir(f"extrait_{nom}", sha)
                 etat[f"extrait_{nom}"] = "ok"
         print(f"extrait_{nom}: {etat[f'extrait_{nom}']}", flush=True)
 
-    extrait("banatic", lambda: extraire_banatic(BRUT / SOURCES["banatic"]["fichier"]))
-    extrait("aom", lambda: extraire_aom(BRUT / SOURCES["cerema_aom"]["fichier"]))
-    extrait("sispea", lambda: extraire_sispea(BRUT))
+    banatic, aom = BRUT / SOURCES["banatic"]["fichier"], BRUT / SOURCES["cerema_aom"]["fichier"]
+    sispea = [BRUT / f"sispea_{ANNEE_EAU}_{code}.7z" for code in SISPEA_FICHES]
+    extrait("banatic", lambda: extraire_banatic(banatic), [banatic])
+    extrait("aom", lambda: extraire_aom(aom), [aom])
+    extrait("sispea", lambda: extraire_sispea(BRUT), sispea)
 
     def sirens_parquets(prefixe: str) -> list[str]:
         con = _duck()
@@ -1204,7 +1249,8 @@ def collecter(forcer: bool = False) -> dict:
         return sorted(s for (s,) in con.execute(f"select distinct siren from read_parquet('{motif}')").fetchall()
                       if sirene.siren_valide(s))
 
-    extrait("sieges_ccas", lambda: collecter_sieges(sirens_parquets("ofgl_ccas")))
+    ccas = sorted(BRUT.glob("ofgl_ccas_*.parquet"))
+    extrait("sieges_ccas", lambda: collecter_sieges(sirens_parquets("ofgl_ccas")), ccas)
 
     def categories():
         b, a, sp = lire_extrait("banatic"), lire_extrait("aom"), lire_extrait("sispea")
@@ -1213,7 +1259,9 @@ def collecter(forcer: bool = False) -> dict:
         sirens |= {s["siren"] for s in sp["services"].values() if s["siren"]}
         return collecter_categories(sirens)
 
-    extrait("categories_juridiques", categories)
+    extrait("categories_juridiques", categories,
+            [EXTRAITS / f"{n}.json" for n in ("banatic", "aom", "sispea")] + ccas
+            + sorted(BRUT.glob("ofgl_syndicats_*.parquet")))
     return etat
 
 

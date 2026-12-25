@@ -569,7 +569,7 @@ data/lake/aides_entreprises/ (exonérations Urssaf)  + site/data/realisations, b
 
 ### 2.21 Opérateurs de l'État et agences : `operateurs/` (pipeline/operateurs.py)
 
-Producteur : `pipeline/operateurs.py`. Source : annexe « Opérateurs de l'État » (jaune) aux PLF 2024, 2025 et 2026, en PDF, lue sur le miroir officiel de l'Assemblée nationale (budget.gouv.fr refuse les scripts, 403, non contourné) ; liste data.gouv.fr des opérateurs et catégories (PLF 2024 à 2026) pour le statut, les membres et le programme chef de file ; SIREN par dénomination identique (API Recherche d'entreprises, personnes morales de droit public ou EPIC seulement). Commandes : `python pipeline/operateurs.py collecter` (réseau), `python pipeline/operateurs.py siren` (réseau, ≤ 4 appels/s, cache `data/lake/_cache/operateurs_siren.json`), `python pipeline/operateurs.py produire` (sans réseau, cache d'analyse `data/lake/_cache/operateurs/`). Tests : `pytest tests/test_operateurs.py`.
+Producteur : `pipeline/operateurs.py`. Source : annexe « Opérateurs de l'État » (jaune) aux PLF 2024, 2025 et 2026, en PDF, lue sur le miroir officiel de l'Assemblée nationale (budget.gouv.fr refuse les scripts, 403, non contourné) ; liste data.gouv.fr des opérateurs et catégories (PLF 2024 à 2026) pour le statut, les membres et le programme chef de file ; SIREN par dénomination identique (API Recherche d'entreprises, personnes morales de droit public ou EPIC seulement). Commandes : `python pipeline/operateurs.py collecter` (réseau ; télécharge les jaunes absents ou tronqués ; `produire` s'arrête s'il en manque un, la version publiée reste), `python pipeline/operateurs.py siren` (réseau, ≤ 4 appels/s, cache `data/lake/_cache/operateurs_siren.json`), `python pipeline/operateurs.py produire` (sans réseau, cache d'analyse `data/lake/_cache/operateurs/`). Tests : `pytest tests/test_operateurs.py`.
 
 ```
 data/lake/etat/an__jaune_operateurs_plf<2024|2025|2026>/ (PDF) + listes data.gouv.fr
@@ -861,7 +861,7 @@ site/data/arbre : mission « Aide publique au développement » ┘
 
 ### 2.32 Formation professionnelle : `formation/` (pipeline/formation.py)
 
-Compte personnel de formation (CPF), droit individuel à la formation des élus locaux et FIPHFP : ce que la Caisse des dépôts publie sur les dispositifs qu'elle gère (opendata.caissedesdepots.fr, Licence Ouverte 2.0). Agrégats seulement. Commandes : `python pipeline/formation.py collecter` (réseau ; le portail coupe souvent, reprises espacées ; un refus 401/403/429 est noté, jamais contourné), `python pipeline/formation.py produire` (sans réseau). Tests : `pytest tests/test_formation.py`.
+Compte personnel de formation (CPF), droit individuel à la formation des élus locaux et FIPHFP : ce que la Caisse des dépôts publie sur les dispositifs qu'elle gère (opendata.caissedesdepots.fr, Licence Ouverte 2.0). Agrégats seulement. Commandes : `python pipeline/formation.py collecter` (réseau ; le portail coupe souvent, reprises espacées ; un refus 401/403/429 est noté, jamais contourné ; un jeu déjà présent est retéléchargé quand le portail l'a modifié, et un échec garde l'ancienne copie ; sur un cache vide, la vérification des SIREN peut demander plus d'un passage), `python pipeline/formation.py produire` (sans réseau). Tests : `pytest tests/test_formation.py`.
 
 ```
 opendata.caissedesdepots.fr (API Explore v2.1, agrégats `group_by` calculés par le portail : le jeu des formations
@@ -1024,7 +1024,7 @@ data/lake/outremer/outremer/ (geo.api.gouv.fr ; OFGL dotations-communes, dotatio
 
 ### 2.37 Satellites locaux : `local_satellites/` (pipeline/local_satellites.py)
 
-Pour chaque commune (code Insee), par département : les syndicats, le CCAS ou le CIAS, l'autorité organisatrice de la mobilité (AOM) et les services d'eau et d'assainissement qui la concernent, leurs dépenses (total, et par habitant quand une population est publiée), le taux de versement mobilité et le prix de l'eau. Commandes : `python pipeline/local_satellites.py collecter` (réseau ; un refus 401/403/429 est noté, jamais contourné ; la lecture des archives SISPEA demande `py7zr` et `xlrd`), `python pipeline/local_satellites.py produire` (sans réseau). Tests : `pytest tests/test_local_satellites.py`.
+Pour chaque commune (code Insee), par département : les syndicats, le CCAS ou le CIAS, l'autorité organisatrice de la mobilité (AOM) et les services d'eau et d'assainissement qui la concernent, leurs dépenses (total, et par habitant quand une population est publiée), le taux de versement mobilité et le prix de l'eau. Commandes : `python pipeline/local_satellites.py collecter` (réseau ; un refus 401/403/429 est noté, jamais contourné ; la lecture des archives SISPEA demande `py7zr` et `xlrd` ; les exports OFGL sont relus quand le portail les a modifiés, les extraits sont refaits quand leurs sources changent), `python pipeline/local_satellites.py produire` (sans réseau). Tests : `pytest tests/test_local_satellites.py`.
 
 ```
 data/lake/collectivites/local_satellites/ (OFGL syndicats et CCAS-CIAS par exercice ; BANATIC ; Cerema AOM ;
