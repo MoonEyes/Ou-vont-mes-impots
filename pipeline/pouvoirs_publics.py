@@ -881,7 +881,7 @@ def ecrire(dossier: Path, nom: str, donnees: dict) -> None:
 def produire(sortie: Path = SORTIE) -> dict:
     manquants = [DOCUMENTS[k][0] for k in DOCUMENTS if not chemin(k).exists()]
     if manquants or not (DOCS / "plf2016_bg_msn_dest.csv").exists():
-        raise SystemExit(f"entrées absentes ({manquants}) : lancer `python pipeline/pouvoirs_publics.py collecter`")
+        raise SystemExit(f"sources absentes de data/lake ({manquants}) : lancer `python pipeline/pouvoirs_publics.py collecter`")
     collecte_le = date_sources("pouvoirs_publics")
     valeurs = fusionner(lire_realisations(), lire_plf2016(), lire_plf_annee(2021), lire_plf_annee(2022),
                         lire_budget_vert_2026(), lire_recapitulation_pap())
