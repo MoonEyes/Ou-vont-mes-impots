@@ -148,7 +148,8 @@ ETAPES: tuple[Etape, ...] = (
           ("site/data/prestations",), collecter=(m("prestations", "collecter"),),
           produire=(m("prestations", "produire"),), code_incomplet=3, duree_estimee_s=120),
     Etape("europe_comparaison", "Comparaison européenne (Eurostat)", ("base",), ("site/data/comparaison",),
-          produire=(m("europe_comparaison", "produire"),), duree_estimee_s=120),
+          collecter=(m("europe_comparaison", "collecter"),), produire=(m("europe_comparaison", "produire"),),
+          code_incomplet=3, duree_estimee_s=120),
     # Axes : sorties site/data/<id>/, commandes « collecter » (réseau, si collecte) et « produire ».
     axe("aide_developpement", "Aide publique au développement", ("base",), collecte=False),
     axe("associations", "Associations subventionnées (RNA, SIRENE)", ("beneficiaires",), collecte=False),

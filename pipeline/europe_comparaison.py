@@ -6,9 +6,8 @@ de niveau : un rang, une médiane, un écart en points, une évolution, et les a
 publiés par Eurostat (cités mot pour mot, vérifiés dans les documents collectés à chaque production).
 
 Commandes :
-    python collecte/collecte.py eu_comparaison_cofog_pib eu_comparaison_cofog_part eu_comparaison_cofog_meur \
-        eu_comparaison_taxag eu_comparaison_population eu_comparaison_pib eu_comparaison_documents
-        (réseau, collecteur du dépôt : un refus 401/403 n'est jamais contourné ; sources déclarées dans
+    python pipeline/europe_comparaison.py collecter
+        (réseau, collecteur du dépôt : un refus 401/403 n'est jamais contourné ; sources eu_comparaison_* de
         collecte/catalogue.json, tracées dans data/lake/manifest.json)
     python pipeline/europe_comparaison.py produire [--sortie DOSSIER]   (sans réseau)
 
@@ -25,6 +24,7 @@ import html
 import json
 import re
 import statistics
+import subprocess
 import sys
 import unicodedata
 from pathlib import Path
@@ -262,13 +262,38 @@ def verifier_citations() -> dict:
         if _norm(citation) not in textes[doc]:
             manquantes.append(aid)
     if manquantes:
-        raise SystemExit(f"citation Eurostat introuvable dans le document collecté : {manquantes}")
+        # page de panne servie en HTTP 200 : ce n'est pas une citation disparue, la version publiée reste. Une seule
+        # citation manquante dans un document qui n'est pas en panne est une vraie erreur.
+        docs = {doc for aid, _, doc, *_ in AVERTISSEMENTS if aid in manquantes}
+        reecrits = sorted(d for d in docs if not re.search(
+            r"<title>[^<]*Temporary unavailability", (DOCS / d).read_text(encoding="utf-8", errors="replace"), re.I))
+        if not reecrits:
+            print(f"Eurostat indisponible (page de panne reçue) : {sorted(docs)} ; rien n'est écrit", flush=True)
+            raise SystemExit(3)
+        raise SystemExit(f"citation Eurostat introuvable dans {reecrits} : {manquantes}")
     return {"citations": len(AVERTISSEMENTS), "retrouvees": len(AVERTISSEMENTS),
             "methode": "chaque citation est recherchée mot pour mot dans le document collecté "
                        "(data/lake/europe/eu_comparaison_documents/) ; la production échoue sinon"}
 
 
+def sources_en_echec() -> dict:
+    """Sources que la dernière collecte n'a pas obtenues en entier (manifeste de l'entrepôt) : {id: motif}."""
+    chemin = LAKE.parent / "manifest.json"
+    manifeste = json.loads(chemin.read_text(encoding="utf-8")) if chemin.exists() else {}
+    out = {}
+    for sid in [s for s, _, _ in SOURCES.values()] + [DOCS.name]:
+        m = manifeste.get(sid) or {}
+        if m.get("statut", "ok") != "ok":
+            erreurs = m.get("erreurs_fichiers") or [{}]
+            out[sid] = str(m.get("erreur") or erreurs[0].get("erreur") or m["statut"])[:80]
+    return out
+
+
 def produire(sortie: Path = SORTIE) -> None:
+    # une source non obtenue : rien n'est écrit, la version publiée garde sa date (collecte.py date aussi les échecs)
+    if echecs := sources_en_echec():
+        print(f"source non obtenue : {sorted(echecs)} ; rien n'est écrit", flush=True)
+        raise SystemExit(3)
     verification = verifier_citations()
     pib_l, lab, meta_pib = charger("cofog_pib")
     part_l, _, meta_part = charger("cofog_part")
@@ -541,12 +566,24 @@ def _ecrire(chemin: Path, doc: dict) -> None:
     chemin.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
+def collecter() -> int:
+    ids = [sid for sid, _, _ in SOURCES.values()] + [DOCS.name]
+    code = subprocess.call([sys.executable, str(ROOT / "collecte" / "collecte.py"), *ids])
+    if echecs := sources_en_echec():   # ligne reprise par pipeline/tout.py dans `sources_inaccessibles`
+        detail = " ; ".join(f"{s} : {m}" for s, m in echecs.items())
+        print(f"accès refusé ou source inaccessible (non contourné) : {detail}", flush=True)
+    return code
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
+    sp.add_parser("collecter")
     p = sp.add_parser("produire")
     p.add_argument("--sortie", type=Path, default=SORTIE)
     a = ap.parse_args(argv)
+    if a.cmd == "collecter":
+        return collecter()
     produire(a.sortie)
     return 0
 
