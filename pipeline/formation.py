@@ -542,8 +542,9 @@ SOURCES_INACCESSIBLES = [
 ]
 
 
-def _annee_complete(annee: str, mois_presents: set[str], date: str) -> bool:
-    return len(mois_presents) == 12 and int(annee) < int(date[:4])
+def _annee_complete(annee: str, mois_presents: set[str], date: str, derniere: str) -> bool:
+    # le dernier mois publié peut être arrêté en cours de route : il faut des dossiers d'une année suivante
+    return len(mois_presents) == 12 and int(annee) < int(date[:4]) and annee < derniere
 
 
 def produire_cpf(date: str) -> dict:
@@ -561,7 +562,7 @@ def produire_cpf(date: str) -> dict:
     cpf_annees = {}
     for a in annees:
         b = _bloc(par_an[a])
-        b["complete"] = _annee_complete(a, {m for x, m in par_mois if x == a}, date)
+        b["complete"] = _annee_complete(a, {m for x, m in par_mois if x == a}, date, annees[-1])
         b["prix_moyen_eur"] = _r(b["montant_eur"] / b["dossiers"]) if b["dossiers"] else None
         cpf_annees[a] = b
     entete = {

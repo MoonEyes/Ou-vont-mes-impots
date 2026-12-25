@@ -38,7 +38,8 @@ def _produire_decisions(tmp_path, monkeypatch, annees):
     for nom, valeur in {"SITE": site, "SORTIE": sortie, "CACHE_JORF": tmp_path / "jorf",
                         "nomenclature": lambda: {"libelles": {}}, "lire_plrg": lambda: {},
                         "amendements_an": lambda n: [], "amendements_senat": lambda n: [],
-                        "scrutins_an": lambda a: [], "mouvements_jorf": lambda n: (mvts, {}),
+                        "scrutins_an": lambda a: [], "ecrire_amendements_et_scrutins": lambda *a: ({}, {}),
+                        "mouvements_jorf": lambda n: (mvts, {}),
                         "date_sources": lambda **k: "2027-01-04", "controler_realisations": lambda: 0}.items():
         monkeypatch.setattr(decisions, nom, valeur)
     decisions.produire()
