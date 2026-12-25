@@ -52,6 +52,7 @@ import time
 import zipfile
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sirene  # noqa: E402
@@ -1146,7 +1147,10 @@ def url_stock_etablissements() -> str | None:
     import requests
     for i in range(4):
         try:
-            d = requests.get(DATAGOUV_SIRENE, timeout=60, headers=ENTETE_HTTP).json()
+            reponse = requests.get(DATAGOUV_SIRENE, timeout=60, headers=ENTETE_HTTP)
+            if reponse.status_code == 429:   # refus : aucun nouvel essai
+                return None
+            d = reponse.json()
             for r in d["resources"]:
                 t = r["title"]
                 if "StockEtablissement " in t and "parquet" in t.lower() and "Historique" not in t:
@@ -1196,11 +1200,17 @@ def collecter(forcer: bool = False) -> dict:
         connus[cle] = valeur
         write_json(suivi, connus)
 
+    freines = set()   # serveurs qui ont répondu 429 : plus rien ne leur est demandé pendant ce passage
+
     def obtenir(cle: str, dest: Path, url: str, params: dict | None = None, perime: bool = False):
         if dest.exists() and dest.stat().st_size > 0 and not (forcer or perime):
             etat[cle] = "présent"
+        elif urlparse(url).netloc in freines:
+            etat[cle] = "non demandé : ce serveur a répondu HTTP 429 plus tôt dans ce passage"
         else:
             etat[cle] = telecharger(url, dest, params)
+            if "HTTP 429" in etat[cle]:
+                freines.add(urlparse(url).netloc)
         print(f"{cle}: {etat[cle]}", flush=True)
         return etat[cle] in ("ok", "présent")
 
@@ -1263,7 +1273,12 @@ def collecter(forcer: bool = False) -> dict:
                       if sirene.siren_valide(s))
 
     ccas = sorted(BRUT.glob("ofgl_ccas_*.parquet"))
-    extrait("sieges_ccas", lambda: collecter_sieges(sirens_parquets("ofgl_ccas")), ccas)
+    def sieges():
+        if urlparse(DATAGOUV_SIRENE).netloc in freines:
+            return "non demandé : data.gouv.fr a répondu HTTP 429 plus tôt dans ce passage"
+        return collecter_sieges(sirens_parquets("ofgl_ccas"))
+
+    extrait("sieges_ccas", sieges, ccas)
 
     def categories():
         b, a, sp = lire_extrait("banatic"), lire_extrait("aom"), lire_extrait("sispea")

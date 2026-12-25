@@ -10,10 +10,13 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 
 import requests
+
+from fetch import ATTENTE_MAX_429_S, delai_demande
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "data" / "lake" / "_cache" / "recherche_entreprises.json"
@@ -131,15 +134,60 @@ def _sauver(cache: dict) -> None:
     cache.update(fusion)
 
 
+# Refus 429 : etat partage par tous les fils et tous les appels du processus, donc pour tout le passage.
+_frein = {"arret": False, "jusqua": 0.0, "creneau": 0.0}
+_verrou_frein = threading.Lock()
+
+
+def _freiner(secondes: float) -> None:
+    with _verrou_frein:
+        _frein["jusqua"] = max(_frein["jusqua"], time.monotonic() + secondes)
+
+
+def _arreter(motif: str) -> None:
+    with _verrou_frein:
+        deja, _frein["arret"] = _frein["arret"], True
+    if not deja:
+        print(f"  {API} -> HTTP 429 : {motif}, plus aucune demande pendant ce passage", file=sys.stderr)
+
+
+def _attendre() -> bool:
+    """Attend la fin du delai demande (les fils repartent espaces de PAUSE_S). False : les demandes sont arretees."""
+    while True:
+        with _verrou_frein:
+            if _frein["arret"]:
+                return False
+            maintenant = time.monotonic()
+            if _frein["jusqua"] <= maintenant:
+                return True
+            depart = max(_frein["jusqua"], _frein["creneau"])
+            _frein["creneau"] = depart + PAUSE_S
+        time.sleep(depart - maintenant)
+
+
 def _interroger(siren: str) -> dict | None:
-    """Renvoie l'entree de cache, ou None si l'API est injoignable (on reessaiera plus tard)."""
+    """Renvoie l'entree de cache, ou None si l'API est injoignable ou refuse (on reessaiera plus tard).
+
+    429 : tous les fils attendent le delai de Retry-After ; sans delai, au-dela de ATTENTE_MAX_429_S, ou au cinquieme
+    refus, plus aucune demande pendant ce passage."""
     for tentative in range(5):
+        if not _attendre():
+            return None
         try:
             r = requests.get(API, params={"q": siren, "page": 1, "per_page": 1}, headers=HEADERS, timeout=30)
         except (requests.ConnectionError, requests.Timeout):
             time.sleep(2 ** tentative)
             continue
-        if r.status_code == 429 or r.status_code >= 500:
+        if r.status_code == 429:
+            delai = delai_demande(r)
+            if delai is None or delai > ATTENTE_MAX_429_S:
+                _arreter("sans delai donne" if delai is None else f"delai demande {delai} s, trop long")
+                return None
+            _freiner(max(delai, 2 ** tentative))
+            if tentative == 4:
+                _arreter("refus repetes")
+            continue
+        if r.status_code >= 500:
             time.sleep(2 ** tentative)
             continue
         if r.status_code >= 400:
@@ -161,7 +209,6 @@ def resoudre(sirens, budget_s: float = 480, cache: dict | None = None, parallele
 
     L'API repond en 1 a 6 s : appels en parallele, mais jamais plus de 1 / PAUSE_S par seconde au total.
     """
-    import threading
     from concurrent.futures import ThreadPoolExecutor
 
     cache = charger_cache() if cache is None else cache
@@ -172,7 +219,7 @@ def resoudre(sirens, budget_s: float = 480, cache: dict | None = None, parallele
     faits = [0]
 
     def tache(s):
-        if time.monotonic() - debut > budget_s:
+        if _frein["arret"] or time.monotonic() - debut > budget_s:
             return
         with verrou:  # espacement global des appels
             attente = prochain[0] - time.monotonic()

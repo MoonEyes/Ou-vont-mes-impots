@@ -1727,11 +1727,44 @@ def totaux_publies(totaux: dict) -> dict:
             for a, v in sorted(totaux.items()) if v["organisations_declarantes"]}
 
 
+def apport_publie(o: list, du_jour: dict, cibles: dict) -> dict:
+    """Ce qu'une organisation avait apporté à la version publiée, quand le répertoire du jour dit autre chose que sa
+    ligne `o`. Nombres, cibles et domaines : ceux de la ligne (cinq premiers au plus). Ce que la ligne ne dit pas (année,
+    fonction, domaines par cible) est pris au répertoire du jour quand il la cite encore, sinon à la dernière année."""
+    def repartir(n: int, connu: dict, annees: list) -> Counter:
+        """`n` réparti sur les années `connu` du jour ; le reste sur les années publiées, la plus récente d'abord."""
+        res = Counter()
+        for an in list(connu) + sorted(annees, reverse=True):
+            prend = min(n, connu.get(an, n) - res[an])
+            if prend > 0:
+                res[an] += prend
+                n -= prend
+        return res
+
+    exercices = [an for an, _, _ in o[5]] or list(du_jour["activites_par_annee"])
+    publies = dict(o[8])
+    res = {"cibles": {}, "domaines": publies,
+           "activites_par_annee": repartir(o[6], du_jour["activites_par_annee"], exercices)}
+    for nom, n in o[9]:
+        for cle in sorted((k for k in cibles if k[1] == nom), key=lambda k: k not in du_jour["cibles"]):
+            connu = du_jour["cibles"].get(cle)
+            prend = min(n, connu["actions"] if connu else n, cibles[cle]["actions"])
+            annees = [int(a) for a in cibles[cle]["par_annee"]]
+            domaines = {d: v for d, v in connu["domaines"].items() if d in publies} if connu else publies
+            res["cibles"][cle] = {"actions": prend, "domaines": Counter({d: min(v, prend) for d, v in domaines.items()}),
+                                  "annees": repartir(prend, connu["annees"] if connu else {}, annees)}
+            n -= prend
+            if n <= 0:
+                break
+    return res
+
+
 def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
     """Version gardée moins les organisations publiées que les règles excluent désormais (`exclues` : identifiant ->
     (motif, apport lu dans le répertoire du jour)). Dépenses : celles de la ligne publiée (exact). Activités, cibles
-    et domaines : ceux du répertoire du jour, exacts si l'organisation n'y a rien ajouté depuis la publication, sinon
-    comptés dans `agregats_approches`. Renvoie (documents, comptes de l'index), None si rien à retirer."""
+    et domaines : ceux du répertoire du jour s'il dit encore ce que dit la ligne publiée ; sinon ce que dit la ligne
+    (`apport_publie`), et l'organisation est comptée dans `agregats_approches`. Renvoie (documents, comptes de
+    l'index), None si rien à retirer."""
     f_orgs, f_min = SORTIE / "lobbying" / "organisations.json", SORTIE / "lobbying" / "ministeres.json"
     orgs = json.loads(f_orgs.read_text(encoding="utf-8"))
     retirees = [o for o in orgs["organisations"] if o[0] in exclues]
@@ -1755,7 +1788,9 @@ def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
                     t["tranches_ouvertes"] -= 1
                 else:
                     t["depense_max_eur"] -= haut
-        approches += (apport["n_activites"], apport["n_actions"]) != (o[6], o[7])
+        if ((apport["n_activites"], apport["n_actions"], dict(apport["domaines"].most_common(5)),
+             dict(apport["noms_cibles"].most_common(5))) != (o[6], o[7], dict(o[8]), dict(o[9]))):
+            apport, approches = apport_publie(o, apport, cibles), approches + 1
         for an, n in apport["activites_par_annee"].items():
             if str(an) in totaux:
                 totaux[str(an)]["activites"] = max(0, totaux[str(an)]["activites"] - n)
@@ -1879,8 +1914,8 @@ def produire_influence(pubs: list[dict]) -> dict:
                         t["depense_max_eur"] += tr[1]
         if motif:
             if ident in deja and ident not in non_verifiees:
-                exclues[ident] = (motif, {**apport, "domaines": domaines, "n_activites": n_activites,
-                                          "n_actions": n_act})
+                exclues[ident] = (motif, {**apport, "domaines": domaines, "noms_cibles": cibles,
+                                          "n_activites": n_activites, "n_actions": n_act})
             exclus["organisations"] += 1; exclus["motifs"][motif] += 1; exclus["actions"] += n_act
             continue
         for d in domaines:
