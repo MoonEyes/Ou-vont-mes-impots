@@ -31,11 +31,17 @@ répertoire ou que sa catégorie juridique n'est plus vérifiable. Les organisat
 désormais exclues (indépendant, civilité, nom de personne) sortent alors de la version gardée, totaux et
 ministeres.json compris. Sans répertoire lisible, la version gardée n'est pas réexaminée.
 
+Apports (lobbying/apports/0.json à 3.json) : à chaque production réussie, la part de chaque organisation publiée dans
+ministeres.json et dans les activités par année, sans aucune coupe (une chaîne par organisation). Leur somme doit
+redonner les totaux publiés, sinon rien du volet n'est écrit. Après une exclusion, l'entrée est retirée et les totaux
+sont la somme des apports restants (exacts). Version publiée sans apports : soustraction approchée, comptée dans
+`agregats_approches`. Apports qui ne redonnent pas la version publiée : même méthode, avec un avertissement.
+
 Retrait des organisations sorties du répertoire : il faut DEUX entrées `pertes` dans pipeline/pertes_autorisees.json,
 `site/data/controle/lobbying` (la décision) et `site/data/controle` (l'axe que juge la garde), chacune avec un
-`lignes_max` au moins égal aux lignes perdues par les deux fichiers du volet ; il n'est jamais admis tant qu'une
-catégorie juridique n'est pas vérifiée. Une exclusion retire aussi des lignes : si aucun gain ne les compense dans
-l'axe, la garde restaure toute l'étape (rapports et aides compris, organisation exclue encore publiée) tant qu'une
+`lignes_max` au moins égal aux lignes perdues par les fichiers du volet (apports compris) ; il n'est jamais admis tant
+qu'une catégorie juridique n'est pas vérifiée. Une exclusion retire aussi des lignes : si aucun gain ne les compense
+dans l'axe, la garde restaure toute l'étape (rapports et aides compris, organisation exclue encore publiée) tant qu'une
 entrée `site/data/controle` ne les admet pas.
 
 Sorties (site/data/controle/, chaque fichier < 5 Mo) :
@@ -49,6 +55,8 @@ Sorties (site/data/controle/, chaque fichier < 5 Mo) :
                                  thèmes, liens ccomptes.fr (métadonnées seulement)
   lobbying/organisations.json    organisations inscrites (personnes morales), dépenses déclarées, domaines, ministères
   lobbying/ministeres.json       actions déclarées par ministère ciblé et par domaine, missions LOLF rattachées
+  lobbying/apports/0.json à 3.json  part de chaque organisation publiée dans ces totaux (répartition par empreinte de
+                                 l'identifiant)
   aides_entreprises.json         estimations publiées (périmètre, année, type, source) et données du site reliées
 
 Commandes :
@@ -1695,7 +1703,9 @@ def organisations_retirees(orgs: list, au_repertoire: set, non_verifiees: set) -
 def lignes_perdues(documents: dict) -> int:
     """Lignes (au sens de pipeline/garde_lignes.py) que perdraient les fichiers publiés remplacés par `documents`."""
     import garde_lignes
-    avant = sum(garde_lignes.compter((SORTIE / c).read_bytes(), c) for c in documents if (SORTIE / c).exists())
+    # Un fichier encore jamais publié (apports au premier passage) n'est pas un gain qui cacherait une perte.
+    documents = {c: d for c, d in documents.items() if (SORTIE / c).exists()}
+    avant = sum(garde_lignes.compter((SORTIE / c).read_bytes(), c) for c in documents)
     return avant - sum(garde_lignes.compter(json.dumps(d).encode("utf-8"), c) for c, d in documents.items())
 
 
@@ -1727,19 +1737,140 @@ def totaux_publies(totaux: dict) -> dict:
             for a, v in sorted(totaux.items()) if v["organisations_declarantes"]}
 
 
+# Apports par organisation : quatre fichiers toujours écrits (aucun ne disparaît d'un passage à l'autre), une chaîne
+# par organisation publiée (une ligne pour pipeline/garde_lignes.py), noms de cibles et de domaines en tables.
+APPORTS = tuple(f"lobbying/apports/{i}.json" for i in range(4))
+FORMAT_APPORTS = ("Chaîne JSON par organisation : [identifiant, [année, activités, ...], [domaine, activités, ...], "
+                  "[[cible, actions, [année, actions, ...], [domaine, actions, ...]], ...]] ; cible et domaine sont "
+                  "des clés de `cibles` (« fonction - cible ») et de `domaines`. Une activité ou une action sans année "
+                  "ne figure pas dans les couples par année.")
+
+
+def chaine_apport(ident, apport: dict, i_cibles: dict, i_domaines: dict) -> str:
+    """Apport d'une organisation, sans aucune coupe, dans l'ordre des tables (indépendant de l'ordre du répertoire)."""
+    def annees(c):
+        return [x for a, n in sorted((a, n) for a, n in c.items() if a and n) for x in (a, n)]
+
+    def domaines(c):
+        return [x for i, n in sorted((i_domaines[d], n) for d, n in c.items()) for x in (i, n)]
+    cibles = sorted([i_cibles[k], v["actions"], annees(v["annees"]), domaines(v["domaines"])]
+                    for k, v in apport["cibles"].items())
+    return json.dumps([ident, annees(apport["activites_par_annee"]), domaines(apport["domaines"]), cibles],
+                      ensure_ascii=False, separators=(",", ":"))
+
+
+def documents_apports(apports: dict, entete: dict) -> dict:
+    """Les quatre fichiers ; la place d'une organisation vient de l'empreinte de son identifiant."""
+    i_cibles = {k: i for i, k in enumerate(sorted({k for a in apports.values() for k in a["cibles"]}))}
+    i_domaines = {d: i for i, d in enumerate(sorted({d for a in apports.values() for d in a["domaines"]}))}
+    docs = {c: {"millesime": entete["millesime"], "source": entete["source"], "format": FORMAT_APPORTS,
+                "cibles": {str(i): f"{f} - {n}" for (f, n), i in i_cibles.items()},
+                "domaines": {str(i): d for d, i in i_domaines.items()}, "apports": []} for c in APPORTS}
+    for ident in sorted(apports, key=str):
+        docs[APPORTS[id_stable(str(ident)) % len(APPORTS)]]["apports"].append(
+            chaine_apport(ident, apports[ident], i_cibles, i_domaines))
+    return docs
+
+
+def lire_apports(documents: dict) -> tuple[dict, bool]:
+    """Apports lisibles des documents (None : fichier absent ou illisible) ; False si quelque chose manque."""
+    apports, complet = {}, True
+    for doc in documents.values():
+        try:
+            chaines, t_cibles, t_domaines = list(doc["apports"]), doc["cibles"], doc["domaines"]
+        except (KeyError, TypeError):
+            complet = False
+            continue
+        for chaine in chaines:
+            try:
+                ident, activites, domaines, cibles = json.loads(chaine)
+
+                def paires(x, nom=int):
+                    return Counter({nom(k): n for k, n in zip(x[::2], x[1::2], strict=True)})
+
+                def domaine(i):
+                    return t_domaines[str(i)]
+
+                def cible(i):
+                    fonction, nom = t_cibles[str(i)].split(" - ", 1)
+                    return fonction, nom
+                apports[ident] = {
+                    "activites_par_annee": paires(activites), "domaines": paires(domaines, domaine),
+                    "cibles": {cible(i): {
+                        "actions": n, "annees": paires(an), "domaines": paires(dom, domaine)}
+                        for i, n, an, dom in cibles}}
+            except (ValueError, KeyError, TypeError, AttributeError):
+                complet = False
+    return apports, complet
+
+
+def classer(par_cible: dict, par_domaine: dict) -> tuple[list, list]:
+    """`cibles` et `domaines` de ministeres.json ; les ex aequo sont départagés par le nom."""
+    cibles = []
+    for (f, c), k in sorted(par_cible.items(), key=lambda x: (-x[1]["actions"], x[0])):
+        cibles.append({"fonction": f, "cible": c if c != f else None, "actions": k["actions"],
+                       "organisations": len(k["orgs"]),
+                       "par_annee": {str(a): n for a, n in sorted((a, n) for a, n in k["annees"].items() if a)},
+                       "domaines": [[d, n] for d, n in sorted(k["domaines"].items(),
+                                                              key=lambda x: (-x[1], x[0]))[:10]],
+                       "missions_lolf": MINISTERE_MISSIONS.get(c, []) if f == FONCTION_GOUV else []})
+    return cibles, sorted(({"domaine": d, "activites": v["activites"], "organisations": len(v["orgs"])}
+                           for d, v in par_domaine.items()), key=lambda x: (-x["activites"], x["domaine"]))
+
+
+def cumuler(apports: dict) -> tuple[list, list, Counter]:
+    """Somme des apports : `cibles` et `domaines` de ministeres.json, activités par année."""
+    par_cible = defaultdict(lambda: {"actions": 0, "orgs": set(), "domaines": Counter(), "annees": Counter()})
+    par_domaine = defaultdict(lambda: {"activites": 0, "orgs": set()})
+    activites = Counter()
+    for ident, a in apports.items():
+        activites.update(a["activites_par_annee"])
+        for d, n in a["domaines"].items():
+            par_domaine[d]["activites"] += n; par_domaine[d]["orgs"].add(ident)
+        for cle, v in a["cibles"].items():
+            k = par_cible[cle]
+            k["actions"] += v["actions"]; k["orgs"].add(ident)
+            k["annees"].update(v["annees"]); k["domaines"].update(v["domaines"])
+    return (*classer(par_cible, par_domaine), activites)
+
+
+def somme_egale(apports: dict, orgs: dict, mini: dict) -> bool:
+    """Les apports sont ceux des organisations publiées et redonnent exactement les totaux publiés."""
+    cibles, domaines, activites = cumuler(apports)
+    return (set(apports) == {o[0] for o in orgs["organisations"]}
+            and cibles == mini["cibles"] and domaines == mini["domaines"]
+            and all(t["activites"] == activites[int(a)] for a, t in orgs["totaux_par_annee"].items()))
+
+
 def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
     """Version gardée moins les organisations publiées que les règles excluent désormais (`exclues` : identifiant ->
     (motif, apport lu dans le répertoire du jour)). Dépenses : celles de la ligne publiée (exact). Activités, cibles
-    et domaines : ceux du répertoire du jour. Quand la ligne publiée ne permet pas de prouver que c'est ce qui avait
-    été publié, l'organisation est comptée dans `agregats_approches`. Renvoie (documents, comptes de l'index), None si
-    rien à retirer."""
+    et domaines : somme des apports publiés des organisations restantes, si les apports redonnent la version publiée.
+    Sinon (version sans apports, ou apports faux, avec un avertissement) : soustraction de ceux du répertoire du jour,
+    et l'organisation est comptée dans `agregats_approches` quand la ligne publiée ne permet pas de prouver que c'est
+    ce qui avait été publié. Les apports exclus sortent des fichiers dans les deux cas. Renvoie (documents, comptes de
+    l'index), None si rien à retirer."""
     f_orgs, f_min = SORTIE / "lobbying" / "organisations.json", SORTIE / "lobbying" / "ministeres.json"
     orgs = json.loads(f_orgs.read_text(encoding="utf-8"))
     retirees = [o for o in orgs["organisations"] if o[0] in exclues]
     if not retirees:
         return None
     mini = json.loads(f_min.read_text(encoding="utf-8"))
+    fichiers = {}
+    for c in APPORTS:
+        try:
+            fichiers[c] = json.loads((SORTIE / c).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            fichiers[c] = None
+    publies = any((SORTIE / c).exists() for c in APPORTS)
+    apports, complet = lire_apports(fichiers)
+    exacts = publies and complet and somme_egale(apports, orgs, mini)
+    if publies and not exacts:
+        print("AVERTISSEMENT : lobbying : les apports publiés ne redonnent pas la version publiée ; totaux après "
+              "exclusion calculés sans eux (approchés)", flush=True)
     orgs["organisations"] = [o for o in orgs["organisations"] if o[0] not in exclues]
+    restantes = {o[0] for o in orgs["organisations"]}   # des apports périmés peuvent en compter d'autres
+    apports = {i: a for i, a in apports.items() if i in restantes}
     totaux = {a: {**t, "depense_max_eur": t["depense_max_hors_tranches_ouvertes_eur"]}
               for a, t in orgs["totaux_par_annee"].items()}
     cibles = {(c["fonction"], c["cible"] or c["fonction"]): c for c in mini["cibles"]}
@@ -1790,11 +1921,16 @@ def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
         orgs["exclus"]["organisations"] += 1
         orgs["exclus"]["actions"] += o[7]
         orgs["exclus"]["motifs"][motif] = orgs["exclus"]["motifs"].get(motif, 0) + 1
-    orgs["totaux_par_annee"] = totaux_publies(totaux)
     mini["cibles"] = sorted((c for c in cibles.values() if c["actions"] > 0 and c["organisations"] > 0),
                             key=lambda c: -c["actions"])
     mini["domaines"] = sorted((d for d in domaines.values() if d["activites"] > 0 and d["organisations"] > 0),
                               key=lambda d: -d["activites"])
+    if exacts:
+        mini["cibles"], mini["domaines"], activites = cumuler(apports)
+        for a, t in totaux.items():
+            t["activites"] = activites[int(a)]
+        approches = 0
+    orgs["totaux_par_annee"] = totaux_publies(totaux)
     deja = orgs.get("retraits_depuis_publication") or {"organisations": 0, "agregats_approches": 0}
     trace = {"organisations": deja["organisations"] + len(retirees),
              "agregats_approches": deja["agregats_approches"] + approches}
@@ -1803,7 +1939,10 @@ def retirer_exclues(exclues: dict) -> tuple[dict, dict] | None:
     index.update(organisations_publiees=len(orgs["organisations"]), exclus=orgs["exclus"]["organisations"],
                  exclus_motifs=dict(orgs["exclus"]["motifs"]), cibles=len(mini["cibles"]),
                  **comptes_influence({int(a): t for a, t in orgs["totaux_par_annee"].items()}))
-    return {"lobbying/organisations.json": orgs, "lobbying/ministeres.json": mini}, index
+    documents = {"lobbying/organisations.json": orgs, "lobbying/ministeres.json": mini}
+    if publies:
+        documents.update(documents_apports(apports, orgs))
+    return documents, index
 
 
 def produire_influence(pubs: list[dict]) -> dict:
@@ -1816,6 +1955,7 @@ def produire_influence(pubs: list[dict]) -> dict:
     connus_bruts = labels_ministeres(pubs)
     simples = sorted({c for c in connus_bruts if "," not in c} | set(MINISTERE_MISSIONS), key=len, reverse=True)
     orgs, exclus = [], {"organisations": 0, "motifs": Counter(), "actions": 0}
+    apports = {}   # identifiant publié -> apport, sans aucune coupe
     par_cible = defaultdict(lambda: {"actions": 0, "orgs": set(), "domaines": Counter(), "annees": Counter(),
                                      "fonction": None})
     par_domaine = defaultdict(lambda: {"activites": 0, "orgs": set()})
@@ -1896,6 +2036,12 @@ def produire_influence(pubs: list[dict]) -> dict:
                                           "n_activites": n_activites, "n_actions": n_act})
             exclus["organisations"] += 1; exclus["motifs"][motif] += 1; exclus["actions"] += n_act
             continue
+        a_part = apports.setdefault(ident, {"cibles": {}, "activites_par_annee": Counter(), "domaines": Counter()})
+        a_part["activites_par_annee"].update(apport["activites_par_annee"])
+        a_part["domaines"].update(domaines)
+        for cle, v in apport["cibles"].items():
+            k = a_part["cibles"].setdefault(cle, {"actions": 0, "annees": Counter(), "domaines": Counter()})
+            k["actions"] += v["actions"]; k["annees"].update(v["annees"]); k["domaines"].update(v["domaines"])
         for d in domaines:
             par_domaine[d]["activites"] += domaines[d]; par_domaine[d]["orgs"].add(ident)
         missions = sorted({m for c in cibles for m in MINISTERE_MISSIONS.get(c, [])})
@@ -1923,25 +2069,23 @@ def produire_influence(pubs: list[dict]) -> dict:
         "totaux_par_annee": totaux_publies(totaux_annee),
         "exclus": {"organisations": exclus["organisations"], "actions": exclus["actions"],
                    "motifs": dict(exclus["motifs"])}}
-    cibles_out = []
-    for (f, c), k in sorted(par_cible.items(), key=lambda x: -x[1]["actions"]):
-        cibles_out.append({"fonction": f, "cible": c if c != f else None, "actions": k["actions"],
-                           "organisations": len(k["orgs"]),
-                           "par_annee": {str(a): n for a, n in sorted(k["annees"].items()) if a},
-                           "domaines": [[d, n] for d, n in k["domaines"].most_common(10)],
-                           "missions_lolf": MINISTERE_MISSIONS.get(c, []) if f == FONCTION_GOUV else []})
+    cibles_out, domaines_out = classer(par_cible, par_domaine)
     progs = programmes_ref()
     documents["lobbying/ministeres.json"] = {
         **entete, "unite": "nombre d'actions déclarées (une action peut viser plusieurs cibles)",
         "cibles": cibles_out,
-        "domaines": sorted(({"domaine": d, "activites": v["activites"], "organisations": len(v["orgs"])}
-                            for d, v in par_domaine.items()), key=lambda x: -x["activites"]),
+        "domaines": domaines_out,
         "correspondance_ministere_missions": {
             m: {"missions": ms, "programmes": sorted(p for p, x in progs.items() if x["mission"] in ms)}
             for m, ms in MINISTERE_MISSIONS.items()},
         "correspondance_note": "Correspondance conventionnelle établie par le projet entre les intitulés de ministère "
                                "du répertoire (nomenclature HATVP) et les missions du budget de l'État ; un intitulé "
                                "absent n'est rattaché à aucune mission."}
+    documents.update(documents_apports(apports, entete))
+    relus, complet = lire_apports({c: documents[c] for c in APPORTS})
+    if not (complet and somme_egale(relus, documents["lobbying/organisations.json"],
+                                    documents["lobbying/ministeres.json"])):
+        raise SystemExit("lobbying : la somme des apports ne redonne pas les totaux publiés, rien du volet écrit")
     retrait, inconnues = organisations_retirees(orgs, {p.get("identifiantNational") for p in pubs}, non_verifiees)
     if retrait and (inconnues or not retrait_autorise(lignes_perdues(documents))):
         gardee = retirer_exclues(exclues)
@@ -1955,7 +2099,9 @@ def produire_influence(pubs: list[dict]) -> dict:
         return {"garde": f"{retrait} ; {n} organisation(s) exclue(s) retirée(s), {perte} ligne(s) en moins "
                          "(entrée `site/data/controle` requise si l'axe baisse)", "index": {"influence": comptes},
                 "modifie": True}
-    fichiers = {c: dump(SORTIE / c, d) for c, d in documents.items()}
+    tailles = {c: dump(SORTIE / c, d) for c, d in documents.items()}
+    # Les apports ne sont pas listés dans l'index : un fichier perdu ne doit pas faire dire le volet jamais publié.
+    fichiers = {c: n for c, n in tailles.items() if c not in APPORTS}
     totaux = {int(a): t for a, t in documents["lobbying/organisations.json"]["totaux_par_annee"].items()}
     return {"fichiers": fichiers, "comptes": {
         "inscrits": len(pubs), "organisations_publiees": len(orgs), "exclus": exclus["organisations"],

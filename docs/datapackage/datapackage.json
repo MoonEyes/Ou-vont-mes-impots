@@ -5,7 +5,7 @@
  "title": "Le billet découpé : données publiques retraitées sur les dépenses et recettes publiques",
  "description": "Budget de l'État, Sécurité sociale, collectivités, prélèvements, dette, bénéficiaires nommés (personnes morales), décisions et contrôle, retraités à partir de jeux publics ouverts (data.economie.gouv.fr, data.gouv.fr, Eurostat, Insee, DGFiP, OFGL, Assemblée nationale, Sénat, DILA, CNCCFP, HATVP, Cour des comptes). Site citoyen, non officiel. Chaque fichier JSON porte son millésime et sa source ; un montant écarté est publié avec sa raison. Précautions de lecture et exemples : docs/REUTILISER.md.",
  "homepage": "https://mooneyes.github.io/Ou-vont-mes-impots/",
- "version": "1.6.0",
+ "version": "1.7.0",
  "created": "2026-11-18T17:44:21Z",
  "keywords": [
   "budget de l'État",
