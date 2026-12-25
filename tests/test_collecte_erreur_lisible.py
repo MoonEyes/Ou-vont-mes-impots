@@ -74,6 +74,26 @@ def test_panne_passagere_garde_l_ancienne_copie_et_le_dit(tmp_path, panne, cause
     assert len(r["sources_inaccessibles"]) == 1 and cause in r["sources_inaccessibles"][0]["constat"]
 
 
-def test_404_reste_un_echec_visible(tmp_path):
+def test_404_reste_un_echec_visible(tmp_path, capsys):
     r = lancer(tmp_path, "404")
-    assert r["statut"] == "echec" and "HTTP 404" in r["motif"] and not r["sources_inaccessibles"]
+    assert r["statut"] == "echec" and not r["sources_inaccessibles"] and "HTTP 404 sur" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("panne, cause", [(503, "HTTP 503"), (None, "ConnectionError")])
+def test_ted_dit_la_cause(tmp_path, monkeypatch, panne, cause):
+    import requests
+    sys.path.insert(0, str(ROOT / "collecte"))
+    import collecte as C
+
+    class Session:
+        headers = {}
+
+        def post(self, *a, **kw):
+            if panne is None:
+                raise requests.ConnectionError("x")
+            return type("R", (), {"status_code": panne})()
+
+    monkeypatch.setattr(C.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError) as e:
+        C.telecharger_ted(C.Client(pause=0, session=Session()), {"requete": "q", "champs": []}, tmp_path / "t")
+    assert str(e.value).startswith(cause) and tout.RESEAU.search(str(e.value))

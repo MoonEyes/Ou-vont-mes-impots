@@ -195,9 +195,10 @@ class Client:
                 r.close()
             if tentative < essais:
                 if deadline and time.time() + attente > deadline:
-                    raise DelaiDepasse(f"budget de temps epuise sur {url} ({erreur})")
+                    raise DelaiDepasse(f"budget de temps epuise ({erreur}) sur {url}")
                 time.sleep(attente)
-        raise RuntimeError(f"{url} injoignable apres {essais} tentatives : {erreur}")
+        # la cause d'abord : la ligne affichee est coupee, une adresse longue ne doit pas la masquer
+        raise RuntimeError(f"{erreur} ; injoignable apres {essais} tentatives : {url}")
 
     def json(self, url: str, **kw):
         return self.get(url, **kw).json()
@@ -310,7 +311,8 @@ def telecharger(client: Client, url: str, cible: Path, *, deadline: float | None
                 requests.exceptions.Timeout) as exc:
             motif = exc
             if tentative == essais_flux:
-                raise RuntimeError(f"transfert interrompu {essais_flux} fois, version precedente conservee : {exc}") from exc
+                raise RuntimeError(f"{type(exc).__name__} : transfert interrompu {essais_flux} fois, "
+                                   f"version precedente conservee : {exc}") from exc
             if deadline and time.time() + 5 * tentative > deadline:
                 raise DelaiDepasse("budget de temps epuise apres coupure") from exc
             time.sleep(5 * tentative)
@@ -337,19 +339,21 @@ def telecharger_ted(client: Client, src: dict, cible: Path, deadline=None, par_p
                 client._attendre_tour()
                 try:
                     r = client.s.post("https://api.ted.europa.eu/v3/notices/search", json=corps, timeout=client.timeouts)
-                except (requests.ConnectionError, requests.Timeout):
+                except (requests.ConnectionError, requests.Timeout) as exc:
+                    cause = type(exc).__name__
                     time.sleep(min(2 ** essai, 30))
                     continue
                 if r.status_code in (401, 403):
                     raise RuntimeError(f"acces refuse HTTP {r.status_code} (TED)")
                 if r.status_code == 429 or r.status_code >= 500:
+                    cause = f"HTTP {r.status_code}"
                     time.sleep(min(2 ** essai, 60))
                     continue
                 if r.status_code >= 400:
                     raise RuntimeError(f"HTTP {r.status_code} TED : {r.text[:200]}")
                 break
             else:
-                raise RuntimeError("TED injoignable apres 6 tentatives")
+                raise RuntimeError(f"{cause} ; TED injoignable apres 6 tentatives")
             d = r.json()
             for avis in d.get("notices", []):
                 avis.pop("links", None)
