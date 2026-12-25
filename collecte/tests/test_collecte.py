@@ -193,6 +193,41 @@ def test_ressource_en_echec_donne_statut_partiel(lac):
     assert "acces refuse" in e["erreurs_fichiers"][0]["erreur"]
 
 
+
+@pytest.mark.parametrize("statut", [403, 404, 429])
+def test_toutes_ressources_en_echec_avec_cache_ne_sont_pas_une_collecte(lac, statut, monkeypatch):
+    monkeypatch.setattr(C.time, "sleep", lambda _s: None)  # refus 429 simulés, aucune attente réelle
+    src = {"id": "m", "type": "urls", "domaine": "etat", "titre": "T",
+           "urls": [{"url": "https://x/a.csv", "nom": "a.csv"}, {"url": "https://x/b.csv", "nom": "b.csv"}]}
+    premier = C.collecter(client({"https://x/a.csv": FauxResp(200, b"a\n1\n"),
+                                 "https://x/b.csv": FauxResp(200, b"b\n2\n")}), src, {}, {}, timeout_s=60)
+    assert premier["statut"] == "ok"
+    corps = {f["chemin"]: (C.ROOT / f["chemin"]).read_bytes() for f in premier["fichiers"]}
+    e = C.collecter(client({u["url"]: FauxResp(statut) for u in src["urls"]}), src, premier, {}, timeout_s=60)
+    assert e["statut"] == "erreur" and "toutes les ressources en echec" in e["erreur"]
+    assert len(e["erreurs_fichiers"]) == 2 and len(e["fichiers"]) == 2
+    assert all(f["donnees_anterieures"] and not f["change"] for f in e["fichiers"])
+    assert [f["sha256"] for f in e["fichiers"]] == [f["sha256"] for f in premier["fichiers"]]
+    assert all((C.ROOT / chemin).read_bytes() == contenu for chemin, contenu in corps.items())
+
+
+@pytest.mark.parametrize("second_statut, attendu", [(403, "partiel"), (304, "ok")])
+def test_verification_http_304_compte_meme_sans_changement(lac, second_statut, attendu):
+    src = {"id": "m", "type": "urls", "domaine": "etat", "titre": "T",
+           "urls": [{"url": "https://x/a.csv", "nom": "a.csv"}, {"url": "https://x/b.csv", "nom": "b.csv"}]}
+    premier = C.collecter(client({"https://x/a.csv": FauxResp(200, b"a\n1\n", {"ETag": '"a"'}),
+                                 "https://x/b.csv": FauxResp(200, b"b\n2\n", {"ETag": '"b"'})}),
+                          src, {}, {}, timeout_s=60)
+    assert premier["statut"] == "ok"
+    c = client({"https://x/a.csv": FauxResp(304), "https://x/b.csv": FauxResp(second_statut)})
+    e = C.collecter(c, src, premier, {}, timeout_s=60)
+    assert e["statut"] == attendu
+    assert len(e["fichiers"]) == 2 and e["inchange"] is (second_statut == 304)
+    assert not e["fichiers"][0].get("donnees_anterieures") and "verifie_le" in e["fichiers"][0]
+    assert (e["fichiers"][1].get("donnees_anterieures") is True) is (second_statut == 403)
+    assert all(not f["change"] for f in e["fichiers"])
+
+
 def test_jeu_sans_ressource_neutre_et_lourd_differe(lac):
     url = f"{C.DATAGOUV_API}/datasets/v/"
     src = {"id": "v", "type": "datagouv", "dataset": "v", "domaine": "etat", "titre": "T", "toutes": True}
