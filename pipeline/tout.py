@@ -264,6 +264,9 @@ RESEAU = re.compile(
     r"|Connect(?:ion)?Timeout|ReadTimeout|timed out|Max retries exceeded|Temporary failure in name resolution"
     r"|Name or service not known|Connection (?:reset|refused|aborted)|RemoteDisconnected|ChunkedEncodingError"
     r"|IncompleteRead|SSLError|ProxyError", re.I)
+# Source de collecte/collecte.py refusée pour une autre raison qu'une panne (lien mort...) : la panne d'une autre source
+# de la même commande ne doit pas la masquer.
+ERREUR_DURE = re.compile(r"^ERREUR\s+\S+\s+(?:toutes les ressources en echec, ex\. )?HTTP (?!401|403|408|425|429|451)4\d\d\b")
 # Entrée absente de l'entrepôt (runner sans data/lake ou source non collectée).
 ENTREE_ABSENTE = re.compile(r"FileNotFoundError|No such file or directory|sources? absentes? de data/lake"
                             r"|aucun jaune dans data/lake|No files found that match|data/lake/\S+ (?:absent|introuvable)"
@@ -402,6 +405,7 @@ class Resultat:
     entree_absente: list[str] = field(default_factory=list)
     fin: list[str] = field(default_factory=list)
     gardes: list[str] = field(default_factory=list)
+    erreur_dure: bool = False
 
 
 def executer(cmd: tuple[str, ...], duree_max_s: float, prefixe: str, trace: Path | None = None) -> Resultat:
@@ -410,6 +414,7 @@ def executer(cmd: tuple[str, ...], duree_max_s: float, prefixe: str, trace: Path
         argv = ["strace", "-f", "-qq", "-e", "trace=open,openat,execve", "-o", str(trace), *argv]
     debut = time.monotonic()
     fin, reseau, absente, gardes = deque(maxlen=40), [], [], []
+    erreur_dure = False
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     with subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           encoding="utf-8", errors="replace", env=env) as p:
@@ -422,6 +427,7 @@ def executer(cmd: tuple[str, ...], duree_max_s: float, prefixe: str, trace: Path
                 ligne = ligne.rstrip("\n")
                 print(f"{prefixe} {ligne}", flush=True)
                 fin.append(ligne)
+                erreur_dure = erreur_dure or bool(ERREUR_DURE.match(ligne))
                 if RESEAU.search(ligne) and len(reseau) < 20:
                     reseau.append(ligne.strip()[:300])
                 if ligne.startswith(GARDE) and len(gardes) < 50:
@@ -434,7 +440,7 @@ def executer(cmd: tuple[str, ...], duree_max_s: float, prefixe: str, trace: Path
     duree = time.monotonic() - debut
     if code < 0 or duree >= duree_max_s:
         reseau.append(f"commande arrêtée après {int(duree)} s (délai maximal {int(duree_max_s)} s)")
-    return Resultat(code, round(duree, 1), reseau, absente, list(fin), gardes)
+    return Resultat(code, round(duree, 1), reseau, absente, list(fin), gardes, erreur_dure)
 
 
 # --- Une étape ---------------------------------------------------------------------------------------------------
@@ -461,7 +467,7 @@ def lancer_etape(e: Etape, a: argparse.Namespace, fin_budget: float, trace_dir: 
                         if re.search(r"refus|403|429|inaccessible|non contourn", l, re.I):
                             r["sources_inaccessibles"].append({"commande": " ".join(cmd), "constat": l})
                     continue
-                if res.reseau or res.code < 0:
+                if res.code < 0 or (res.reseau and not res.erreur_dure):
                     constat = (res.reseau or res.fin[-1:] or ["?"])[-1]
                     r["sources_inaccessibles"].append({"commande": " ".join(cmd), "constat": constat})
                     continue
