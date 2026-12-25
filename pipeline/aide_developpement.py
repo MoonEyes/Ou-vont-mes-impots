@@ -594,6 +594,8 @@ def produire_afd(activites, meta, secteurs, noms, collecte) -> tuple[dict, dict]
         cles = sorted({c[:n] for c in cumul.v}, key=lambda c: (c[0], tri_pays.get(c[1], nom_tri(str(c[1]))), c[1:]))
         return [list(c) + [_eur(cumul.get(c + m)) for m in mes] for c in cles]
 
+    # une année n'est complète que si des versements d'une année suivante sont publiés
+    dernier_versement = max((c[0] for c in par_annee.v if c[3] == "versements"), default=annees[-1])
     doc = {
         "millesime": f"Engagements et versements {annees[0]} à {annees[-1]} (publication du {meta['genere_le']})",
         "source": f"{SOURCES['apd_afd_iati']['nom']} ({SOURCES['apd_afd_iati']['url']})",
@@ -612,7 +614,8 @@ def produire_afd(activites, meta, secteurs, noms, collecte) -> tuple[dict, dict]
             "versements": "montants versés, publiés par année civile",
         },
         "annees": annees,
-        "annees_partielles": [a for a in annees if a == ANNEE_MIN_AFD or str(a) == str(meta["genere_le"])[:4]],
+        "annees_partielles": [a for a in annees if a == ANNEE_MIN_AFD or a >= dernier_versement
+                              or str(a) == str(meta["genere_le"])[:4]],
         "colonnes_montants": ["dons_engages_eur", "prets_engages_eur", "dons_verses_eur", "prets_verses_eur"],
         "ordre": {"cles": ["annee", "nom_tri", "flux"],
                   "regle": "Lignes par année, puis par ordre alphabétique du pays ou du secteur, puis par type de "

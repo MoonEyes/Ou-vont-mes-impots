@@ -12,7 +12,7 @@ Sorties (site/data/decisions/, chaque fichier < 5 Mo) :
   amendements_resume.json par programme et par année : déposés, adoptés, montant net adopté (AN, Sénat)
   scrutins.json           scrutins publics de l'Assemblée sur les lois de finances (ensemble, parties, articles,
                           crédits, amendements de crédits)
-  mouvements_<annee>.json décrets et arrêtés de mouvements de crédits publiés au JO (2021 à 2026), lignes par programme
+  mouvements_<annee>.json décrets et arrêtés de mouvements de crédits publiés au JO (depuis 2021), lignes par programme
   coherence_plrg.json     somme des mouvements publiés au JO comparée aux colonnes du PLRG (écart publié)
   index.json              programmes, fichiers, sources, comptes, tolérance, limites
 
@@ -79,7 +79,7 @@ SRC_AMDT = f"{SRC_AN} ; {SRC_SENAT}"
 SRC_JORF = "DILA, archive JORF (echanges.dila.gouv.fr, Freemium_jorf_global et incréments)"
 SRC_PLRG = "data.economie.gouv.fr, PLRG {a} (annexe 1 « état CP » : LFI, LFR, reports, mouvements réglementaires, dépenses)"
 
-ANNEES_MOUVEMENTS = range(2021, 2027)
+ANNEE_MIN_MOUVEMENTS = 2021  # première gestion publiée ; aucune borne haute : une gestion nouvelle est gardée
 TOLERANCE_PCT = 1.0  # écart toléré entre JO et PLRG, en % de la somme des valeurs absolues des mouvements de l'année
 TOLERANCE_EUR = 1_000.0  # par programme : écart d'arrondi accepté
 
@@ -924,7 +924,7 @@ def _xml_champ(xml: str, balise: str) -> str | None:
 
 
 def mouvements_jorf(nomen: dict) -> tuple[list[dict], dict]:
-    """Textes de mouvements de crédits 2021-2026 avec leurs lignes par programme (montants signés)."""
+    """Textes de mouvements de crédits depuis 2021 avec leurs lignes par programme (montants signés)."""
     textes = {}
     for f in sorted((CACHE_JORF / "textes").glob("*.xml")):
         x = f.read_text(encoding="utf-8")
@@ -956,7 +956,7 @@ def mouvements_jorf(nomen: dict) -> tuple[list[dict], dict]:
         lignes, perdues = lignes_tableaux_jorf(contenu.group(1), t["type"], nomen)
         t["lignes"].extend(lignes)
         t["lignes_perdues"] += perdues
-    out = [t for t in textes.values() if t["annee_gestion"] in ANNEES_MOUVEMENTS]
+    out = [t for t in textes.values() if t["annee_gestion"] >= ANNEE_MIN_MOUVEMENTS]
     stats = {"textes": len(out), "textes_avec_lignes": sum(1 for t in out if t["lignes"]),
              "lignes": sum(len(t["lignes"]) for t in out)}
     return sorted(out, key=lambda t: (t["date"] or "", t["id"])), stats
@@ -1234,7 +1234,7 @@ def produire() -> None:
         meta = next((plrg[a][p] for a in sorted(plrg, reverse=True) if p in plrg[a]), None)
         annees = {}
         chrono = []
-        for a in sorted({*range(2021, 2028)}):
+        for a in sorted({*range(2021, 2028), *(x["annee"] for x in lignes_prog.get(p, []))}):
             e = {}
             if a in plrg and p in plrg[a]:
                 x = plrg[a][p]
@@ -1262,7 +1262,7 @@ def produire() -> None:
         chrono.sort(key=lambda c: (c["date"] or "", c["etape"]))
         nom = f"programme_{p}.json"
         dump(SORTIE / nom, {
-            "millesime": "2021 à 2027 (selon les sources disponibles par année)",
+            "millesime": f"2021 à {max(2027, *map(int, annees))} (selon les sources disponibles par année)",
             "source": f"{SRC_AMDT} ; {SRC_JORF} ; " + SRC_PLRG.format(a="2023-2025"), "genere_le": genere,
             "programme": p, "libelle": (meta or {}).get("libelle") or nomen["libelles"].get(p),
             "mission": (meta or {}).get("mission"), "dans_arbre_2024": p in arbre_progs, "unite": "euros",
@@ -1271,7 +1271,8 @@ def produire() -> None:
 
     adoptes = [a for a in amdts if a["sort"] == ADOPTE]
     dump(SORTIE / "index.json", {
-        "millesime": "17e législature (juillet 2024 à novembre 2026) ; mouvements en gestion 2021 à 2026",
+        "millesime": "17e législature (juillet 2024 à novembre 2026) ; mouvements en gestion 2021 à "
+                     f"{max([2026, *par_annee])}",
         "source": f"{SRC_AMDT} ; {SRC_JORF} ; " + SRC_PLRG.format(a="2023-2025"), "genere_le": genere,
         "programmes": [f.split("_")[-1][:-5] for f in fichiers], "fichiers": fichiers + [
             "decisions/amendements_resume.json", "decisions/scrutins.json", "decisions/coherence_plrg.json"] + [
