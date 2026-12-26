@@ -218,7 +218,14 @@ _LIAISON_NUM = (r"(?i:(?:et|ou)\s+" + _PREFIXE_NUM + r"\d|au\s+sens\b|"
                 r"(?:de\s+(?:la\s+|l['’]\s*|ce\s+)?|du\s+)"
                 r"(?:loi|ordonnance|décret|règlement|directive|présente?|code|traité|livre|"
                 r"même\s+code|présent\s+code|dit\s+code)\b)")
-NUM = (_PREFIXE_NUM + r"\d+(?:-\d+)*(?![\w-])(?:\s(?:(?!" + _LIAISON_NUM + r")[A-Za-z]{1,2}|" + SUFFIXES + r")(?![\w-]))*")
+# Une lettre ou paire de lettres doit être suivie d'une fin de référence reconnaissable :
+# suffixe latin, autre numéro, code, ponctuation ou instruction. Sans cette preuve,
+# un mot courant ("en vigueur", "au titre", "en ce qui") ne devient pas un suffixe.
+_FIN_ALPHA = (r"(?=\s*(?:$|[,:;.\)»])|\s+(?:" + SUFFIXES + r")\b|\s+(?:"
+              r"(?:et|ou|à)\s+" + _PREFIXE_NUM + r"\d|(?:du|de\s+la|de\s+l['’]|de\s+ce)\s+|"
+              r"est\b|sont\b|ainsi\b))")
+NUM = (_PREFIXE_NUM + r"\d+(?:-\d+)*(?![\w-])(?:\s(?:(?!" + _LIAISON_NUM + r")[A-Za-z]{1,2}" +
+       _FIN_ALPHA + "|" + SUFFIXES + r")(?![\w-]))*")
 LISTE = NUM + r"(?:\s*(?:,|et|à|ou)\s*" + NUM + r")*"
 CODE_RE = (r"(code g[ée]n[ée]ral des imp[ôo]ts|code de la s[ée]curit[ée] sociale|code des impositions sur les biens et "
            r"services|ordonnance n°\s?96-50)")
