@@ -108,3 +108,31 @@ def test_suffixe_court_exige_une_fin_de_reference(texte, classement_attendu):
 ])
 def test_suffixe_alpha_garde_sa_signification(texte, attendu):
     assert Q.citations([CONTEXTE_CGI, texte]) == attendu
+
+
+@pytest.mark.parametrize("texte,suffixe", [
+    ("L'article 204 A dans sa rédaction en vigueur est modifié.", "A"),
+    ("L'article 204 A (dans sa rédaction en vigueur) est modifié.", "A"),
+    ("L'article 204 A mentionné au premier alinéa est modifié.", "A"),
+    ("L'article 204 A est modifié.", "A"),
+    ("L'article 204 AB dans sa rédaction en vigueur est modifié.", "AB"),
+    ("L'article 204 AB (dans sa rédaction en vigueur) est modifié.", "AB"),
+])
+def test_suffixe_majuscule_et_prose_preservent_impot_revenu(texte, suffixe):
+    alineas = [CONTEXTE_CGI, texte]
+    assert Q.citations(alineas) == [("CGI", "204 " + suffixe)]
+    assert set(Q.impots_cites(Q.citations(alineas))) == {"impot_revenu"}
+    assert Q.objet_de_l_impot("impot_revenu", alineas)[0]
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("L'article 204 A du code général des impôts est modifié.", [("CGI", "204 A")]),
+    ("L'article 204 A ne s'applique plus.", [("CGI", "204 A")]),
+    ("L'article 204 A du même code est modifié.", [("CGI", "204 A")]),
+    ("L'ARTICLE 204 A DANS SA RÉDACTION EN VIGUEUR EST MODIFIÉ.", [("CGI", "204 A")]),
+    ("L'ARTICLE 1518 BIS EN VIGUEUR EST MODIFIÉ.", [("CGI", "1518 bis")]),
+    ("L'article 1518 bis en vigueur est modifié.", [("CGI", "1518 bis")]),
+    ("L'article 204 a été modifié.", [("CGI", "204")]),
+])
+def test_suffixe_et_prose_selon_casse(texte, attendu):
+    assert Q.citations([CONTEXTE_CGI, texte]) == attendu
