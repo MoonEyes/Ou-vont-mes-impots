@@ -211,8 +211,14 @@ POSITIONS = {"pours": "pour", "contres": "contre", "abstentions": "abstention", 
 
 # --- Citations d'articles de code -------------------------------------------------------------------------------------
 
-# Les suffixes alphabétiques du code sont majuscules ; les mots de liaison ne sont pas des suffixes.
-NUM = (r"(?:L\.\s?|L\s|LO\s|R\.\s?)?\d+(?:-\d+)*(?![\w-])(?:\s(?:(?-i:[A-Z]{1,2})|" + SUFFIXES + r")(?![\w-]))*")
+# Les mots de liaison ne sont pas des suffixes quand leur contexte les identifie.
+# Un suffixe alphabétique isolé reste valable en minuscules comme en majuscules.
+_PREFIXE_NUM = r"(?:L\.\s?|L\s|LO\s|R\.\s?)?"
+_LIAISON_NUM = (r"(?i:(?:et|ou)\s+" + _PREFIXE_NUM + r"\d|au\s+sens\b|"
+                r"(?:de\s+(?:la\s+|l['’]\s*|ce\s+)?|du\s+)"
+                r"(?:loi|ordonnance|décret|règlement|directive|présente?|code|traité|livre|"
+                r"même\s+code|présent\s+code|dit\s+code)\b)")
+NUM = (_PREFIXE_NUM + r"\d+(?:-\d+)*(?![\w-])(?:\s(?:(?!" + _LIAISON_NUM + r")[A-Za-z]{1,2}|" + SUFFIXES + r")(?![\w-]))*")
 LISTE = NUM + r"(?:\s*(?:,|et|à|ou)\s*" + NUM + r")*"
 CODE_RE = (r"(code g[ée]n[ée]ral des imp[ôo]ts|code de la s[ée]curit[ée] sociale|code des impositions sur les biens et "
            r"services|ordonnance n°\s?96-50)")
@@ -249,8 +255,10 @@ def norm_article(a: str) -> str:
     """« L.136‑8 », « 278‑0 bis », « 1391 B ter » -> « L. 136-8 », « 278-0 bis », « 1391 B ter »."""
     a = re.sub(r"[‐-–‑]", "-", a)
     a = re.sub(r"\s+", " ", a.replace(" ", " ")).strip()
-    a = re.sub(r"^(L|R|LO)\.?\s?", lambda m: f"{m.group(1)}. ", a) if re.match(r"^(?:L|R|LO)[.\s]", a) else a
-    return a.replace("LO. ", "LO ")
+    a = re.sub(r"^(L|R|LO)\.?\s?", lambda m: f"{m.group(1).upper()}. ", a, flags=re.I) if re.match(r"^(?:L|R|LO)[.\s]", a, re.I) else a
+    a = a.replace("LO. ", "LO ")
+    a = re.sub(r"(?<=\s)(?:[A-Za-z]{1,2})(?=\s|$)", lambda m: m.group(0).upper(), a)
+    return re.sub(r"(?i)(?<=\s)(?:" + SUFFIXES + r")(?=\s|$)", lambda m: m.group(0).lower(), a)
 
 
 def base(a: str) -> int:
@@ -265,7 +273,7 @@ def _rang(a: str, i: int) -> int:
 
 def _articles(liste: str) -> list[str]:
     out = []
-    for m in re.finditer(NUM, liste):
+    for m in re.finditer(NUM, liste, re.I):
         out.append(norm_article(m.group(0)))
     return out
 
