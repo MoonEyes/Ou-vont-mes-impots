@@ -101,13 +101,25 @@ def normaliser_licence(brut: str | None) -> str:
         return "ue-2011-833"
     if "cc0" in t or "other-pd" in t or "domaine public" in t:
         return "CC0-1.0"
-    # Le catalogue porte aussi la forme sans « v » : « Licence Ouverte 1.0 ».
-    # Lier le numéro de version au libellé, plutôt qu'à n'importe quel autre nombre de la notice.
-    if (re.search(r"\b(?:licence\s+ouverte|open\s+licen[cs]e|fr-lo|etalab)"
-                  r"(?:\s*\(etalab\))?\s*[-:]?\s*v?1\.0\b", t)
-            or ("v1.0" in t and ("ouverte" in t or "open license" in t))):
-        return "etalab-1.0"
+    # Une version explicite est prioritaire sur les nombres ailleurs dans la notice.
+    # Capturer le jeton entier : 1.0.1 ou 1.0-beta ne désignent pas la licence 1.0.
+    versions = re.findall(r"\b(?:licence\s+ouverte|open\s+licen[cs]e|fr-lo|etalab)"
+                          r"(?:\s*\(etalab\))?\s*[-:]?\s*v?\s*(\d[\w.+-]*"
+                          r"(?:\s+(?:alpha|beta|rc|dev|preview)\w*)?"
+                          r"(?:\s*/\s*v?\d[\w.+-]*)?)", t)
+    if versions:
+        # Deux versions explicites contradictoires, ou une version inconnue, ne sont
+        # pas une preuve de l'une des versions connues (le libellé brut est conservé).
+        uniques = set(versions)
+        if uniques == {"1.0"}:
+            return "etalab-1.0"
+        if uniques == {"2.0"}:
+            return "etalab-2.0"
+        return "non-precisee"
     if any(k in t for k in ("ouverte", "fr-lo", "lov2", "open license", "etalab")):
+        # Une version mentionnée hors du libellé ne permet pas de trancher.
+        if re.search(r"\bv\s*\d", t):
+            return "non-precisee"
         return "etalab-2.0"
     if "document" in t and "administratif" in t:
         return "document-administratif"
