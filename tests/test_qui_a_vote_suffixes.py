@@ -80,3 +80,31 @@ def test_citations_avec_casse_et_contexte(alineas, attendu):
 ])
 def test_suffixe_canonique_conserve_le_rattachement(texte, impot):
     assert set(Q.impots_cites(Q.citations([texte]))) == {impot}
+
+
+@pytest.mark.parametrize("texte,classement_attendu", [
+    ("L'article 1518 bis en vigueur est modifié.", True),
+    ("L'article 1518 bis au titre de la loi est modifié.", True),
+    ("L'article 1518 bis en application du décret est modifié.", True),
+    ("L'article 1518 bis en ce qui concerne les immeubles est modifié.", True),
+    ("L'ARTICLE 1518 BIS EN VIGUEUR EST MODIFIÉ.", None),
+    ("L'article 1518 bis ne peut être modifié.", None),
+])
+def test_suffixe_court_exige_une_fin_de_reference(texte, classement_attendu):
+    alineas = [CONTEXTE_CGI, texte]
+    assert Q.citations(alineas) == [("CGI", "1518 bis")]
+    # CHANGE_LE_CODE n'est pas insensible à la casse ; la grammaire, elle, l'est.
+    if classement_attendu is not None:
+        assert Q.objet_de_l_impot("taxe_fonciere", alineas)[0] == classement_attendu
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("L'article 12 A est modifié.", [("CGI", "12 A")]),
+    ("L'article 12 a est modifié.", [("CGI", "12 A")]),
+    ("Les articles 12 A et 13 B sont modifiés.", [("CGI", "12 A"), ("CGI", "13 B")]),
+    ("Il est inséré un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
+    ("L'article 12 a été modifié.", [("CGI", "12")]),
+    ("L'article 12 DE est modifié.", [("CGI", "12 DE")]),
+])
+def test_suffixe_alpha_garde_sa_signification(texte, attendu):
+    assert Q.citations([CONTEXTE_CGI, texte]) == attendu
