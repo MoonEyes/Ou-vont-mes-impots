@@ -791,8 +791,16 @@ def collecte(E: Entrees, s: dict, pages: dict) -> dict:
         st = m.get("statut")
         r["statut_collecte"] = st
         if st in ("ok", "partiel"):
+            echecs = [str(f.get("erreur") or "") for f in m.get("erreurs_fichiers") or [] if isinstance(f, dict)]
+            fichiers = m.get("fichiers") or []
+            if fichiers and all(isinstance(f, dict) and f.get("donnees_anterieures") is True for f in fichiers):
+                # Garder le statut de collecte (et donc le code de sortie), sans dater un échec comme un succès.
+                r.update(partiel=True, aucune_verification=True,
+                         constat="aucune ressource vérifiée ; copies antérieures conservées")
+                if any(ACCES.search(x) for x in echecs):
+                    r["acces"] = "refus"
+                return r
             r["derniere_collecte"] = r["derniere_verification"]
-            echecs = [f.get("erreur", "") for f in m.get("erreurs_fichiers") or [] if isinstance(f, dict)]
             if st == "partiel":
                 r["partiel"] = True
                 n_refus = sum(1 for x in echecs if ACCES.search(x))
@@ -851,6 +859,11 @@ def _statut_source(c: dict, prochaine: dict | None, date_ref: str) -> tuple[str,
         return "en_retard", (f"Édition « {prochaine['edition']} » attendue au plus tard le "
                              f"{date_longue(prochaine['date'])} selon le calendrier officiel : elle ne figure pas dans "
                              f"les données collectées au {date_longue(date_ref)}.")
+    if c.get("aucune_verification"):
+        texte = f"Dernière tentative de collecte le {quand} : {c['constat']}."
+        if c["derniere_collecte"]:
+            texte += f" Dernière collecte réussie le {date_longue(c['derniere_collecte'])}."
+        return "non_verifiee", texte
     if c["derniere_collecte"]:
         texte = f"Dernière collecte réussie le {date_longue(c['derniere_collecte'])}"
         if c["origine"] == "verification":

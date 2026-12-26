@@ -195,7 +195,7 @@ def test_ressource_en_echec_donne_statut_partiel(lac):
 
 
 @pytest.mark.parametrize("statut", [403, 404, 429])
-def test_toutes_ressources_en_echec_avec_cache_ne_sont_pas_une_collecte(lac, statut, monkeypatch):
+def test_toutes_ressources_en_echec_avec_cache_restent_partielles(lac, statut, monkeypatch):
     monkeypatch.setattr(C.time, "sleep", lambda _s: None)  # refus 429 simulés, aucune attente réelle
     src = {"id": "m", "type": "urls", "domaine": "etat", "titre": "T",
            "urls": [{"url": "https://x/a.csv", "nom": "a.csv"}, {"url": "https://x/b.csv", "nom": "b.csv"}]}
@@ -204,7 +204,7 @@ def test_toutes_ressources_en_echec_avec_cache_ne_sont_pas_une_collecte(lac, sta
     assert premier["statut"] == "ok"
     corps = {f["chemin"]: (C.ROOT / f["chemin"]).read_bytes() for f in premier["fichiers"]}
     e = C.collecter(client({u["url"]: FauxResp(statut) for u in src["urls"]}), src, premier, {}, timeout_s=60)
-    assert e["statut"] == "erreur" and "toutes les ressources en echec" in e["erreur"]
+    assert e["statut"] == "partiel"  # protège le code de sortie et les producteurs existants
     assert len(e["erreurs_fichiers"]) == 2 and len(e["fichiers"]) == 2
     assert all(f["donnees_anterieures"] and not f["change"] for f in e["fichiers"])
     assert [f["sha256"] for f in e["fichiers"]] == [f["sha256"] for f in premier["fichiers"]]
@@ -236,7 +236,7 @@ def test_recuperation_apres_echec_total_304_efface_seulement_le_marqueur_ancien(
                                  "https://x/b.csv": FauxResp(200, b"b\n2\n", {"ETag": '"b"'})}),
                           src, {}, {}, timeout_s=60)
     ancien = C.collecter(client({u["url"]: FauxResp(403) for u in src["urls"]}), src, premier, {}, timeout_s=60)
-    assert ancien["statut"] == "erreur" and all(f["donnees_anterieures"] for f in ancien["fichiers"])
+    assert ancien["statut"] == "partiel" and all(f["donnees_anterieures"] for f in ancien["fichiers"])
     e = C.collecter(client({u["url"]: FauxResp(304) for u in src["urls"]}), src, ancien, {}, timeout_s=60)
     assert e["statut"] == "ok" and e["inchange"] is True
     assert all("donnees_anterieures" not in f and "verifie_le" in f for f in e["fichiers"])
@@ -354,3 +354,75 @@ def test_ted_pagination_par_jeton(lac):
     res = C.telecharger_ted(c, {"requete": "q", "champs": ["publication-number"]}, lac / "t.ndjson")
     assert res["lignes"] == 2 and corps[1]["iterationNextToken"] == "t1"
     assert "links" not in (lac / "t.ndjson").read_text()
+
+
+def test_cache_total_404_ne_bloque_pas_tout_py(lac, monkeypatch, capsys):
+    import time
+    from argparse import Namespace
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "pipeline"))
+    import tout
+
+    src = {"id": "m", "type": "urls", "domaine": "etat", "titre": "T",
+           "urls": [{"url": "https://x/a.csv", "nom": "a.csv"}, {"url": "https://x/b.csv", "nom": "b.csv"}]}
+    premier = C.collecter(client({u["url"]: FauxResp(200, b"a\n1\n") for u in src["urls"]}),
+                          src, {}, {}, timeout_s=60)
+    C.maj_manifeste("m", premier)
+    monkeypatch.setattr(C, "charger_catalogue", lambda: {"sources": [src]})
+    monkeypatch.setattr(C, "charger_portails", lambda _cat: {})
+    monkeypatch.setattr(C, "Client", lambda **_kw: client({u["url"]: FauxResp(404) for u in src["urls"]}))
+    monkeypatch.setattr(tout, "sauvegarder", lambda *_: None)
+    monkeypatch.setattr(tout, "restaurer", lambda *_: None)
+    monkeypatch.setattr(tout, "pertes", lambda *_: [])
+    production = []
+
+    def executer(cmd, *_args):
+        if cmd == ("collecte",):
+            code = C.main(["m", "--reserve-go", "0"])
+            lignes = capsys.readouterr().out.splitlines()
+            return tout.Resultat(code, 0, reseau=[l for l in lignes if tout.RESEAU.search(l)], fin=lignes)
+        production.append(cmd)
+        return tout.Resultat(0, 0)
+
+    monkeypatch.setattr(tout, "executer", executer)
+    e = tout.Etape("fixture", "Fixture", (), (), collecter=(("collecte",),), produire=(("produire",),))
+    res = tout.lancer_etape(e, Namespace(sans_reseau=False), time.monotonic() + 1200, None)
+    assert res["statut"] == "produit"
+    assert [x["code"] for x in res["commandes"]] == [0, 0]
+    assert production == [("produire",)]
+    assert C.lire_manifeste()["m"]["statut"] == "partiel"
+
+
+def test_repetition_echec_api_garde_traces(lac, monkeypatch):
+    src = {"id": "m", "type": "urls", "domaine": "etat", "titre": "T",
+           "urls": [{"url": "https://x/a.csv", "nom": "a.csv"}, {"url": "https://x/b.csv", "nom": "b.csv"}]}
+    premier = C.collecter(client({u["url"]: FauxResp(200, b"a\n1\n", {"ETag": '"etag"'}) for u in src["urls"]}),
+                          src, {}, {}, timeout_s=60)
+    partiel = C.collecter(client({u["url"]: FauxResp(404) for u in src["urls"]}),
+                         src, premier, {}, timeout_s=60)
+
+    def echec(*_args):
+        raise RuntimeError("HTTP 403")
+
+    monkeypatch.setattr(C, "plan_source", echec)
+    e = C.collecter(client({}), src, partiel, {}, timeout_s=60)
+    assert e["statut"] == "erreur"
+    assert len(e["fichiers"]) == 2
+    for ancien, garde in zip(premier["fichiers"], e["fichiers"]):
+        assert garde["sha256"] == ancien["sha256"]
+        assert garde.get("etag") == ancien.get("etag")
+        assert garde["donnees_anterieures"]
+
+
+def test_cache_partiel_avec_ressource_absente_reste_incomplet(lac, monkeypatch):
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "pipeline"))
+    import numerique_etat
+
+    src = {"id": "m", "type": "urls", "domaine": "etat", "titre": "T",
+           "urls": [{"url": "https://x/a.csv", "nom": "a.csv"}, {"url": "https://x/b.csv", "nom": "b.csv"}]}
+    premier = C.collecter(client({"https://x/a.csv": FauxResp(200, b"a\n1\n"),
+                                 "https://x/b.csv": FauxResp(404)}), src, {}, {}, timeout_s=60)
+    e = C.collecter(client({u["url"]: FauxResp(404) for u in src["urls"]}), src, premier, {}, timeout_s=60)
+    monkeypatch.setattr(numerique_etat, "manifeste", lambda: {"m": e})
+    assert numerique_etat.incomplete("m")
