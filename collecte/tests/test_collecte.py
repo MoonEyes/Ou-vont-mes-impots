@@ -531,3 +531,65 @@ def test_304_sur_reprise_range_ne_confirme_pas(lac):
     with pytest.raises(RuntimeError, match="HTTP 304"):
         C.telecharger(client({"u": route}), "u", cible, ancien=ancien)
     assert cible.read_bytes() == b"ancien"
+
+
+@pytest.mark.parametrize("cas,verification", [("sha_incorrect", False), ("sans_objets", False),
+                                              ("en_attente", False), ("valide", True)])
+def test_signature_avec_stockage_distant_exige_reference_valide(lac, monkeypatch, cas, verification):
+    api = f"{ODS}/api/explore/v2.1/catalog/datasets/ds"
+    src = {"id": "s", "type": "ods_export", "portail": "t", "dataset": "ds", "domaine": "etat",
+           "titre": "T", "format_export": "csv"}
+    premier = C.collecter(client({api: FauxResp(json_data=META), f"{api}/exports/csv": FauxResp(200, b"a\n1\n")}),
+                          src, {}, PORTAILS, timeout_s=60)
+    ancien = C.collecter(client({api: FauxResp(403)}), src, premier, PORTAILS, timeout_s=60)
+    f = ancien["fichiers"][0]
+    (C.ROOT / f["chemin"]).unlink()
+    f["stockage"] = {"sha256_brut": f["sha256"], "objets": [{"url":"fictif"}]}
+    if cas == "sha_incorrect":
+        f["stockage"]["sha256_brut"] = "autre"
+    if cas == "sans_objets":
+        f["stockage"]["objets"] = []
+    if cas == "en_attente":
+        f["envoi_en_attente"] = True
+    monkeypatch.setattr(C, "STOCKE_A_DISTANCE", True)
+    transport = client({api: FauxResp(json_data=META), f"{api}/exports/csv": FauxResp(403)})
+    e = C.collecter(transport, src, ancien, PORTAILS, timeout_s=60)
+    assert e["statut"] == ("ok" if verification else "erreur")
+    assert [u for u, _, _ in transport.s.appels] == ([api] if verification else [api, f"{api}/exports/csv"])
+    if verification:
+        assert not e["fichiers"][0].get("donnees_anterieures")
+    else:
+        assert not any("verifie_le" in fichier and not fichier.get("donnees_anterieures") for fichier in e["fichiers"])
+
+
+def test_signature_ne_confirme_pas_le_chemin_d_une_autre_ressource(lac):
+    lac.mkdir(parents=True, exist_ok=True)
+    a = lac / "a.csv"
+    b = lac / "b.csv"
+    a.write_bytes(b"ancien")
+    b.write_bytes(b"ancien")
+    ancien = {"chemin": str(a.relative_to(C.ROOT)), "sha256": hashlib.sha256(b"ancien").hexdigest(),
+              "octets": 6, "signature": "sig"}
+    assert C._fichier_reutilisable(ancien, "sig", a)
+    assert not C._fichier_reutilisable(ancien, "sig", b)
+    assert not C._fichier_reutilisable(ancien, "sig-differente", a)
+
+
+def test_echec_dur_apres_tout_nouveau_fichier_ne_prouve_pas_une_copie_complete(lac, monkeypatch):
+    # Limite inchangée : une trace nouvelle d'une collecte arrêtée en cours de route ne prouve pas une ancienne copie.
+    src = {"id": "m", "type": "urls", "domaine": "etat", "titre": "T",
+           "urls": [{"url": "https://x/a.csv", "nom": "a.csv"}, {"url": "https://x/b.csv", "nom": "b.csv"}]}
+    telecharger = C.telecharger
+    def echec_second(c, url, cible, **kw):
+        if url.endswith("/b.csv"):
+            raise C.DelaiDepasse("fixture")
+        return telecharger(c, url, cible, **kw)
+    monkeypatch.setattr(C, "telecharger", echec_second)
+    e = C.collecter(client({"https://x/a.csv": FauxResp(200, b"a\n1\n")}), src, {}, {}, timeout_s=60)
+    assert e["statut"] == "delai_depasse" and len(e["fichiers"]) == 1
+    assert "donnees_anterieures" not in e["fichiers"][0]
+    def echec_plan(*_args):
+        raise RuntimeError("HTTP 403")
+    monkeypatch.setattr(C, "plan_source", echec_plan)
+    suivi = C.collecter(client({}), src, e, {}, timeout_s=60)
+    assert suivi["statut"] == "erreur" and suivi["fichiers"] == []

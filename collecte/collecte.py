@@ -598,13 +598,17 @@ def lister_index_http(client: Client, url: str, motif: re.Pattern, profondeur: i
     return sortie
 
 
-def _fichier_reutilisable(ancien_f: dict | None, signature) -> bool:
+def _fichier_reutilisable(ancien_f: dict | None, signature, cible: Path) -> bool:
     if not ancien_f or signature is None or ancien_f.get("signature") != signature:
         return False
-    p = ROOT / ancien_f["chemin"]
-    if p.exists() and p.stat().st_size == ancien_f.get("octets"):
-        return True
-    return STOCKE_A_DISTANCE and bool(ancien_f.get("stockage")) and not ancien_f.get("envoi_en_attente")
+    try:
+        # La signature doit confirmer la copie de cette ressource, pas un autre chemin du manifeste.
+        if (ancien_f.get("chemin") != str(cible.relative_to(ROOT))
+                or not cible.resolve().is_relative_to(ROOT.resolve())):
+            return False
+    except (ValueError, OSError):
+        return False
+    return _copie_validee_disponible(ancien_f, cible)
 
 
 def collecter(client: Client, src: dict, ancien: dict, portails: dict, *, timeout_s: float,
@@ -633,7 +637,7 @@ def collecter(client: Client, src: dict, ancien: dict, portails: dict, *, timeou
             vieux = anciens.get(chemin)
             if vieux and spec.get("permalien"):
                 vieux = {**vieux, "permalien": spec["permalien"]}
-            if _fichier_reutilisable(vieux, spec.get("signature")):
+            if _fichier_reutilisable(vieux, spec.get("signature"), cible):
                 verifie = {**vieux, "change": False, "verifie_le": maintenant()}
                 verifie.pop("donnees_anterieures", None)  # la nouvelle verification a reussi
                 entree["fichiers"].append(verifie)
