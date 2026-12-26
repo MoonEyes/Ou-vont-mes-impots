@@ -88,7 +88,11 @@ PORTAILS_LIBELLE = {"economie": "data.economie.gouv.fr", "datagouv": "data.gouv.
 
 
 def normaliser_licence(brut: str | None) -> str:
-    t = (brut or "").lower()
+    t = (brut or "").strip().lower()
+    # Les identifiants normalisés doivent se relire sans changement de version.
+    canonique = next((code for code in LIBELLES_LICENCE if t == code.lower()), None)
+    if canonique is not None:
+        return canonique
     if "odbl" in t or "open database" in t:
         return "ODbL-1.0"
     if "eurostat" in t:
@@ -97,7 +101,11 @@ def normaliser_licence(brut: str | None) -> str:
         return "ue-2011-833"
     if "cc0" in t or "other-pd" in t or "domaine public" in t:
         return "CC0-1.0"
-    if "v1.0" in t and ("ouverte" in t or "open license" in t):
+    # Le catalogue porte aussi la forme sans « v » : « Licence Ouverte 1.0 ».
+    # Lier le numéro de version au libellé, plutôt qu'à n'importe quel autre nombre de la notice.
+    if (re.search(r"\b(?:licence\s+ouverte|open\s+licen[cs]e|fr-lo|etalab)"
+                  r"(?:\s*\(etalab\))?\s*[-:]?\s*v?1\.0\b", t)
+            or ("v1.0" in t and ("ouverte" in t or "open license" in t))):
         return "etalab-1.0"
     if any(k in t for k in ("ouverte", "fr-lo", "lov2", "open license", "etalab")):
         return "etalab-2.0"
