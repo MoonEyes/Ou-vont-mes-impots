@@ -84,9 +84,9 @@ STATUTS = {
     },
     "non_verifiee": {
         "libelle": "non vérifiée",
-        "definition": "Aucune collecte datée et réussie n'est enregistrée pour cette source (collecte faite par le "
-                      "module de la page sans trace datée, collecte en erreur ou jamais lancée) : le site ne peut pas "
-                      "dire si elle est à jour.",
+        "definition": "Aucune collecte datée et réussie n'est enregistrée, ou la dernière collecte est en erreur "
+                      "ou n'a vérifié aucune ressource, sans refus ou indisponibilité reconnu : le site ne peut pas "
+                      "dire si la source est à jour. La date d'une collecte réussie précédente peut être conservée.",
     },
 }
 ORDRE_STATUTS = list(STATUTS)
@@ -808,6 +808,8 @@ def collecte(E: Entrees, s: dict, pages: dict) -> dict:
                                 + (f", dont {n_refus} refusée(s) ou indisponible(s), non contournée(s)" if n_refus else ""))
             return r
         err = str(m.get("erreur") or "")
+        if st in ("erreur", "delai_depasse"):
+            r["aucune_verification"] = True
         if st == "delai_depasse" or ACCES.search(err):
             r["acces"] = "refus"
         r["constat"] = _constat_court(err) or st

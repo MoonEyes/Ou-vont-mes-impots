@@ -440,3 +440,17 @@ def test_partiel_avec_confirmation_304_date_la_verification(tmp_path):
     src = {x["id"]: x for x in F.construire(E)["sources"]}["src_ok"]
     assert src["statut"] == "a_jour"
     assert src["derniere_collecte"] == "2026-11-17"
+
+
+def test_erreur_404_avec_ancienne_date_ne_redevient_pas_a_jour(tmp_path):
+    E = entrees(tmp_path)
+    E.manifeste["src_ok"] = {"statut": "erreur", "collecte_le": "2026-11-17T10:00:00Z",
+                           "erreur": "HTTP 404", "fichiers": [{"chemin":"a", "donnees_anterieures": True}]}
+    _ecrire(E.site / "fraicheur" / "index.json", {"sources": [{
+        "id": "src_ok", "derniere_collecte": "2026-10-18", "derniere_verification": "2026-10-18",
+        "collecte_origine": "manifeste", "statut_collecte": "ok"}]})
+    src = {x["id"]: x for x in F.construire(E)["sources"]}["src_ok"]
+    assert src["statut"] == "non_verifiee" and src["statut_collecte"] == "erreur"
+    assert src["derniere_collecte"] == "2026-10-18"
+    assert src["derniere_verification"] == "2026-11-17"
+    assert "HTTP 404" in src["explication"] and "18 octobre 2026" in src["explication"]

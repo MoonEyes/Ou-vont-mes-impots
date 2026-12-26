@@ -226,6 +226,16 @@ def _total_content_range(r) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def _copie_validee_disponible(ancien: dict | None, cible: Path) -> bool:
+    if not ancien or not ancien.get("sha256"):
+        return False
+    if cible.is_file() and cible.stat().st_size == ancien.get("octets"):
+        return True
+    stockage = ancien.get("stockage") or {}
+    return (STOCKE_A_DISTANCE and not ancien.get("envoi_en_attente")
+            and stockage.get("sha256_brut") == ancien["sha256"] and bool(stockage.get("objets")))
+
+
 def telecharger(client: Client, url: str, cible: Path, *, deadline: float | None = None,
                 ancien: dict | None = None, essais_flux: int = 5, max_octets: int | None = None) -> dict:
     """Telecharge url vers cible (fichier .part, controle d'integrite, puis renommage atomique).
@@ -247,7 +257,7 @@ def telecharger(client: Client, url: str, cible: Path, *, deadline: float | None
     motif = None
     for tentative in range(1, essais_flux + 1):
         headers = {}
-        if ancien and (cible.exists() or STOCKE_A_DISTANCE) and not tmp.exists():
+        if _copie_validee_disponible(ancien, cible) and not tmp.exists():
             if ancien.get("etag"):
                 headers["If-None-Match"] = ancien["etag"]
             if ancien.get("last_modified"):
@@ -261,6 +271,9 @@ def telecharger(client: Client, url: str, cible: Path, *, deadline: float | None
         try:
             with client.get(url, stream=True, headers=headers, deadline=deadline) as r:
                 if r.status_code == 304:
+                    if not (("If-None-Match" in headers or "If-Modified-Since" in headers)
+                            and _copie_validee_disponible(ancien, cible)):
+                        raise RuntimeError("HTTP 304 sans requete conditionnelle et copie valide")
                     return {"inchange": True}
                 etag, lm = r.headers.get("ETag"), r.headers.get("Last-Modified")
                 validateur = etag if etag and not etag.startswith("W/") else lm
@@ -684,9 +697,18 @@ def collecter(client: Client, src: dict, ancien: dict, portails: dict, *, timeou
     except Exception as exc:
         entree["statut"] = "erreur"
         entree["erreur"] = str(exc)[:500]
-    if entree["statut"] not in ("ok", "partiel") and ancien.get("statut") in ("ok", "partiel") and not entree["fichiers"]:
-        # les fichiers d'une collecte precedente restent sur disque : on garde leur trace
-        entree["fichiers"] = [{**f, "donnees_anterieures": True} for f in ancien.get("fichiers", [])]
+    anciens_fichiers = ancien.get("fichiers") or []
+    ancien_statut = ancien.get("statut")
+    traces_precedentes = bool(anciens_fichiers) and all(f.get("donnees_anterieures") is True for f in anciens_fichiers)
+    if entree["statut"] not in ("ok", "partiel") and not entree["fichiers"] and (
+            ancien_statut in ("ok", "partiel") or traces_precedentes):
+        # Les traces déjà gardées survivent aux tentatives successives sans nouvelle vérification.
+        entree["fichiers"] = [{**f, "donnees_anterieures": True} for f in anciens_fichiers]
+        # Ne pas présenter comme complète une ancienne collecte partielle qui n'avait pas de copie pour tous ses échecs.
+        anciens_repris = sum(f.get("donnees_anterieures") is True for f in anciens_fichiers)
+        if ancien.get("copie_incomplete") is True or (ancien_statut == "partiel"
+                and len(ancien.get("erreurs_fichiers") or []) > anciens_repris):
+            entree["copie_incomplete"] = True
     entree["duree_s"] = round(time.time() - debut, 1)
     return entree
 
