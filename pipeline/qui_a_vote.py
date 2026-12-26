@@ -211,7 +211,8 @@ POSITIONS = {"pours": "pour", "contres": "contre", "abstentions": "abstention", 
 
 # --- Citations d'articles de code -------------------------------------------------------------------------------------
 
-NUM = (r"(?:L\.\s?|L\s|LO\s|R\.\s?)?\d+(?:-\d+)*(?:\s(?:[A-Z]{1,2}|" + SUFFIXES + r")(?![\w-]))*")
+# Les suffixes alphabétiques du code sont majuscules ; les mots de liaison ne sont pas des suffixes.
+NUM = (r"(?:L\.\s?|L\s|LO\s|R\.\s?)?\d+(?:-\d+)*(?![\w-])(?:\s(?:(?-i:[A-Z]{1,2})|" + SUFFIXES + r")(?![\w-]))*")
 LISTE = NUM + r"(?:\s*(?:,|et|à|ou)\s*" + NUM + r")*"
 CODE_RE = (r"(code g[ée]n[ée]ral des imp[ôo]ts|code de la s[ée]curit[ée] sociale|code des impositions sur les biens et "
            r"services|ordonnance n°\s?96-50)")
@@ -220,7 +221,7 @@ MEME_CODE = re.compile(r"\barticles?\s+(" + LISTE + r")\s+(?:du|de ce)\s+(?:mêm
                        + LISTE + r")\s+du\s+code\s+(?:précité|susmentionné)", re.I)
 # La liste est prise en entier (lecture avant puis reprise « \1 ») : sans cela, « l'article 21 de la loi » reviendrait en
 # arrière au milieu du numéro et donnerait l'article « 2 » du code.
-NU = re.compile(r"\b(?:l['’]|les\s+|aux?\s+|des?\s+|de\s+l['’])?articles?\s+(" + LISTE + r")(?!\s*(?:du|de la|de l['’]|"
+NU = re.compile(r"\b(?:l['’]|les\s+|aux?\s+|des?\s+|de\s+l['’])?articles?\s+(?=(" + LISTE + r"))\1(?!\s*(?:du|de la|de l['’]|"
                 r"de|des)\s+(?:loi|ordonnance|décret|règlement|directive|présente?|code|traité|livre))", re.I)
 CONTEXTE = re.compile(CODE_RE + r"[^.;:«]*?\b(?:est|sont) ainsi (?:modifi|compl[ée]t|r[ée]dig)", re.I)
 # Alinéa qui CRÉE un article : « le B du I de la section 2 du code général des impôts est complété par un article
