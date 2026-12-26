@@ -41,3 +41,42 @@ def test_numero_sans_mots_de_liaison(motif, texte, attendu):
     m = getattr(Q, motif).search(texte)
     resultat = next((v for v in m.groups() if v is not None), None) if m else None
     assert resultat == attendu
+
+
+# Contrôle du parseur complet, pas seulement des captures de la grammaire.
+# Les exemples sont inventés : aucun scrutin, aucun corpus réel.
+CONTEXTE_CGI = "I. – Le code général des impôts est ainsi modifié :"
+
+
+@pytest.mark.parametrize("alineas,attendu", [
+    ([CONTEXTE_CGI, "L'article 21 de la loi est modifié."], []),
+    ([CONTEXTE_CGI, "L'ARTICLE 21 DE LA LOI EST MODIFIÉ."], []),
+    ([CONTEXTE_CGI, "L'ARTICLE 20 DU CODE DU TRAVAIL EST MODIFIÉ."], []),
+    (["L'article 1391 b ter du code général des impôts est modifié."], [("CGI", "1391 B ter")]),
+    (["L'article 1391 B ter du code général des impôts est modifié."], [("CGI", "1391 B ter")]),
+    (["L'article 12 a du code général des impôts est modifié."], [("CGI", "12 A")]),
+    ([CONTEXTE_CGI, "LES ARTICLES 12 ET 13 SONT MODIFIÉS."], [("CGI", "12"), ("CGI", "13")]),
+    (["LES ARTICLES 12 ET 13 DU CODE GÉNÉRAL DES IMPÔTS SONT MODIFIÉS."], [("CGI", "12"), ("CGI", "13")]),
+    (["L'ARTICLE 200 BIS DU CODE GÉNÉRAL DES IMPÔTS EST MODIFIÉ."], [("CGI", "200 bis")]),
+    ([CONTEXTE_CGI, "Les articles 12 et 13 sont modifiés."], [("CGI", "12"), ("CGI", "13")]),
+    (["L'article 200 bis du code général des impôts est modifié."], [("CGI", "200 bis")]),
+    ([CONTEXTE_CGI, "L'article 1391 b ter du code de la sécurité sociale est modifié."], [("CSS", "1391 B ter")]),
+    ([CONTEXTE_CGI, "L'article 12 ter du décret est modifié."], []),
+    (["L'article L.136-8 du code de la sécurité sociale est modifié."], [("CSS", "L. 136-8")]),
+    (["L'ARTICLE 1518 BIS DU CODE GÉNÉRAL DES IMPÔTS EST MODIFIÉ."], [("CGI", "1518 bis")]),
+    # Suffixes alphabétiques synthétiques DE et ET : leur seul nom ne doit pas les exclure.
+    (["L'article 12 DE du code général des impôts est modifié."], [("CGI", "12 DE")]),
+    (["L'article 12 ET du code général des impôts est modifié."], [("CGI", "12 ET")]),
+    (["L'article 12 de du code général des impôts est modifié."], [("CGI", "12 DE")]),
+])
+def test_citations_avec_casse_et_contexte(alineas, attendu):
+    assert Q.citations(alineas) == attendu
+
+
+@pytest.mark.parametrize("texte,impot", [
+    ("L'ARTICLE 1518 BIS DU CODE GÉNÉRAL DES IMPÔTS EST MODIFIÉ.", "taxe_fonciere"),
+    ("L'article 278-0 BIS du code général des impôts est modifié.", "tva"),
+    ("L'article l.136-8 du code de la sécurité sociale est modifié.", "csg"),
+])
+def test_suffixe_canonique_conserve_le_rattachement(texte, impot):
+    assert set(Q.impots_cites(Q.citations([texte]))) == {impot}
