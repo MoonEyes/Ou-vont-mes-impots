@@ -88,63 +88,129 @@ PORTAILS_LIBELLE = {"economie": "data.economie.gouv.fr", "datagouv": "data.gouv.
                     "esr": "data.enseignementsup-recherche.gouv.fr", "eurostat": "Eurostat"}
 
 
-# La typographie n'est pas une version. Seules les suites de numéros et de liaisons partant
-# d'un vrai nom de licence donnent des versions ; aucun caractère du libellé ne devient un jeton interne.
+# Analyser le libellé en jetons typés : alias, date, notice documentaire, version.
+# Les séparateurs et le texte de liaison ne déterminent plus si une version existe.
 _LO = re.compile(r"(?<![^\W_])(?:licence[\s_-]+ouverte|open[\s_-]+licen[cs]e|fr[\s_-]+lo|[eé]talab|ouverte|lov2)(?![^\W_])")
-_LIAISONS_LO = re.compile(r"(?:\s|[()\[\]{}/,:;_\-]|\.(?!\d)|\b(?:et|ou|and|or)\b)*")
-_VERSION_LO = re.compile(r"(?:(v(?:ersion)?\.?\s*))?(\d+(?:\.\d+)*(?:[a-z][\w.+-]*|[-+_][\w][\w.+-]*)?)")
+_MOIS_LO = r"janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre"
+_DATE_LO = re.compile(
+    rf"(?<![^\W_])(?:\d{{4}}[-/](?:0?[1-9]|1[0-2])[-/](?:0?[1-9]|[12]\d|3[01])|"
+    rf"(?:0?[1-9]|[12]\d|3[01])([/.-])(?:0?[1-9]|1[0-2])\1\d{{4}}|(?:0?[1-9]|1[0-2])/\d{{4}}|\d{{4}}/(?:0?[1-9]|1[0-2])|"
+    rf"\d{{1,2}}(?:er|e|ème)?\s+(?:{_MOIS_LO})(?:\s+\d{{4}})?|"
+    rf"\d(?:er|e|ème)?\s+(?:trimestre|semestre)(?:\s+\d{{4}})?)(?![^\W_])"
+)
+# Une extension de document termine un nom de fichier ou un chemin, pas un numéro de version.
+# Aucun accès URL, ni liste d'hôtes. Ne pas tronquer p. ex. « 1.0.beta » ou « 2.0.pdf.local ».
+_EXTENSION_LO = re.compile(r"\.(?:pdf|html?|json|txt|docx?|odt|md|xml|rdf)(?=$|[\s?#)\]};,])")
+_ROLE_DOC_LO = r"(?:document|notice|fichier|file|[ée]dition)"
+_ROLE_HIST_LO = r"(?:ancienne|previous|old)"
+_NOTICE_LO = re.compile(rf"\(\s*(?:{_ROLE_HIST_LO}\b|(?:version\s+(?:du|de la)\s+)?{_ROLE_DOC_LO}\b)[^()]*\)")
+# Même rôle documentaire/historique à l'extérieur des parenthèses. Le rôle ne masque
+# que le jeton immédiatement lié, pas une déclaration de licence indépendante qui suit.
+_NOTICE_AVANT_LO = re.compile(rf"(?<![^\W_])(?:{_ROLE_HIST_LO}|{_ROLE_DOC_LO})(?![^\W_])[\s_:=(\[]*")
+_HIST_APRES_LO = re.compile(r"\s+(?:ancienne|pr[ée]c[ée]dente|previous|old)\b")
+# Un complément nominal explicite détermine l'objet dont on indique la version.
+# Tout autre objet qu'une licence est documentaire (jeu de données, source, archive, etc.).
+_RELATION_LO = r"(?:de\s+la|de\s+l['’]|du|des|d['’]|de|of(?:\s+the)?)"
+_NOM_LO = r"(?!(?:v(?:ersion)?)[.\s:=_]*[+-]?\d)(?!(?:v|version)(?![^\W_]))[^\W\d_]+(?:[’'\-][^\W\d_]+)*"
+_COMPLEMENT_LO = rf"{_RELATION_LO}\s*(?P<role>{_NOM_LO}(?:[\s_]+{_NOM_LO})*)"
+_TETE_LICENCE_LO = re.compile(r"^(?:licen[cs]e|[eé]talab|lo|lov2|fr[\s_-]+lo|open[\s_-]+licen[cs]e)(?![^\W_])")
+_ATTRIBUTION_AVANT_LO = re.compile(rf"(?<![^\W_])version\s+{_COMPLEMENT_LO}[\s:=]*(?=(?:v(?:ersion)?[.\s:=_]*[+-]?)?\d)")
+_ATTRIBUTION_APRES_LO = re.compile(rf"\s+{_COMPLEMENT_LO}")
+# Un localisateur URL ne déclare pas les versions de son hôte, requête ou fragment.
+_URL_LO = re.compile(r"https?://[^/\s?#)\]}]+(?P<chemin>/[^?#\s)\]}]*)?(?:[?#][^\s)\]}]*)?")
+_MARQUEUR_BRUT_LO = re.compile(r"\bv(?:ersion)?\s*\d")
+# Le numéro complet est indivisible. Les suffixes inconnus restent des versions inconnues.
+_JETON_LO = re.compile(r"(?<![^\W_])(?:(v(?:ersion)?[.\s:=_]*)([+-]?))?(\d+(?:[._]\d+)*(?:[a-z][\w.+-]*|[-+_][a-z0-9][\w.+-]*)?)")
 _QUALIFICATIF_VERSION = re.compile(r"\s+(?:alpha|beta|rc|dev|preview|pre(?:release)?)(?:[ -]?\d+)?\b")
 _MOT_SUIVANT = re.compile(r"\s+([^\W\d_]+)\b")
 
 
-def _versions_licence_ouverte(brut: str) -> set[str]:
-    """Versions déclarées dans une chaîne de licence, pas les nombres d'une notice qui la suit.
+def _masquer_lo(texte: str, motif: re.Pattern) -> str:
+    # Conservation des frontières/positions : une date ou une notice ne colle pas deux jetons.
+    return motif.sub(lambda m: " " * len(m.group(0)), texte)
 
-    Les parenthèses et les séparateurs ne coupent pas la chaîne, mais un mot de prose la coupe.
-    Les jetons complets inconnus restent inconnus : aucun préfixe 1.0/2.0 n'est récupéré.
+
+def _chemin_url_lo(m: re.Match) -> str:
+    chemin = m.group("chemin")
+    if not chemin:
+        return " " * len(m.group(0))
+    return (" " * (m.start("chemin") - m.start()) + chemin + " " * (m.end() - m.end("chemin")))
+
+
+def _versions_licence_ouverte(brut: str) -> tuple[set[str], bool]:
+    """Version(s) revendiquée(s), sans transformer dates ni mentions documentaires en versions.
+
+    La notation décimale, un marqueur explicite ou un entier directement rattaché à un
+    alias fournit une preuve. Toutes les preuves sont réunies, même après de la prose ;
+    une contradiction ou un jeton malformé reste indéterminé.
     """
     texte = unicodedata.normalize("NFKC", brut).casefold()
     texte = "".join("-" if unicodedata.category(c) == "Pd" or c == "−" else c for c in texte)
     texte = re.sub(r"(?<=\d),(?=\d)", ".", texte)
     texte = re.sub(r"\s+", " ", texte)
-    versions: set[str] = set()
-    for nom in _LO.finditer(texte):
-        if nom.group(0) == "lov2":
-            versions.add("2.0")
-        pos = nom.end()
-        while pos < len(texte):
-            pos = _LIAISONS_LO.match(texte, pos).end()
-            alias = _LO.match(texte, pos)
-            if alias:
-                if alias.group(0) == "lov2":
-                    versions.add("2.0")
-                pos = alias.end()
+    texte = _URL_LO.sub(_chemin_url_lo, texte)
+    texte = _masquer_lo(_masquer_lo(texte, _DATE_LO), _EXTENSION_LO)
+    # Conserver les marqueurs non attribués, y compris les notices anciennes ambiguës :
+    # le repli historique ne peut pas valoir preuve d'une version.
+    marqueurs = {m.start() for m in _MARQUEUR_BRUT_LO.finditer(texte)}
+    noms = list(_LO.finditer(texte))
+    if not noms:
+        return set(), bool(marqueurs)
+    notices = [m.span() for m in _NOTICE_LO.finditer(texte)]
+    attributions = {m.end(): bool(_TETE_LICENCE_LO.match(m.group("role"))) for m in _ATTRIBUTION_AVANT_LO.finditer(texte)}
+    versions: set[str] = {"2.0"} if any(n.group(0) == "lov2" for n in noms) else set()
+    indice_nom = -1
+    indice_notice = 0
+    positions_notice = {m.end() for m in _NOTICE_AVANT_LO.finditer(texte)}
+    # Une version avant tout alias n'est recevable que si son complément l'attribue explicitement à la licence.
+    for jeton in _JETON_LO.finditer(texte):
+        marqueur, signe, numero = jeton.groups()
+        if signe:
+            numero = signe + numero
+        debut, fin = jeton.span()
+        # Un complément nominal lié à la version a priorité sur la simple proximité.
+        avant = attributions.get(debut)
+        apres = _ATTRIBUTION_APRES_LO.match(texte, fin) if marqueur or avant is not None else None
+        apres_licence = bool(_TETE_LICENCE_LO.match(apres.group("role"))) if apres else None
+        # Une attribution contradictoire du même numéro ne prouve aucune version.
+        if avant is False or apres_licence is False:
+            if avant is True or apres_licence is True:
+                versions.add("attribution-contradictoire")
+            marqueurs.discard(debut)
+            continue
+        while indice_nom + 1 < len(noms) and noms[indice_nom + 1].start() <= debut:
+            indice_nom += 1
+        if indice_nom < 0 and not (avant is True or apres_licence is True):
+            continue
+        if indice_nom >= 0 and debut < noms[indice_nom].end():
+            continue
+        while indice_notice < len(notices) and notices[indice_notice][1] <= debut:
+            indice_notice += 1
+        dans_notice = indice_notice < len(notices) and notices[indice_notice][0] <= debut < notices[indice_notice][1]
+        # Le numéro d'un document ou d'une ancienne notice n'est pas une seconde version
+        # de licence. Une liaison non explicitement attribuée reste prudente.
+        if dans_notice or debut in positions_notice or (marqueur and _HIST_APRES_LO.match(texte, fin)):
+            continue
+        qual = _QUALIFICATIF_VERSION.match(texte, fin)
+        if qual:
+            numero += qual.group(0)
+            fin = qual.end()
+        if not marqueur and not any(c in numero for c in "._") and not (avant is True or apres_licence is True):
+            # Un entier nu est une version seulement s'il suit directement le nom :
+            # « Licence Ouverte 2 » oui, « - 2 jeux » ou « décret n° 2017-638 » non.
+            if indice_nom < 0 or not re.fullmatch(r"[\s()\[\]{}/,:;_\-]*", texte[noms[indice_nom].end():debut]):
                 continue
-            jeton = _VERSION_LO.match(texte, pos)
-            if not jeton:
-                break
-            marqueur, numero = jeton.groups()
-            fin = jeton.end()
-            qual = _QUALIFICATIF_VERSION.match(texte, fin)
-            if qual:
-                numero += qual.group(0)
-                fin = qual.end()
-            # Un entier nu suivi d'un mot ordinaire (« 2 jeux »), ou un millésime nu, n'est pas une version.
-            # Un marqueur v/version ou une notation pointée apporte au contraire une preuve de version.
             mot = _MOT_SUIVANT.match(texte, fin)
-            if not marqueur and numero.isdecimal() and (len(numero) >= 3 or (
-                    mot and mot.group(1) not in {"et", "ou", "and", "or", "v", "version"} and not _LO.match(texte, mot.start(1)))):
-                break
-            # Ne jamais accepter le préfixe d'un jeton malformé. Seul un point de ponctuation final,
-            # ou un tiret séparant deux éléments, n'appartient pas à la version (2.0. / 2.0- Etalab).
-            suite = texte[fin:]
-            if suite and (suite[0] in "+_" or (suite[0] == "." and len(suite) > 1 and (suite[1].isalnum() or suite[1] in ".+-_"))
-                          or (suite[0] == "-" and (len(suite) == 1 or not suite[1].isspace()))):
-                versions.add(numero + suite[0])
-                break
-            versions.add({"1": "1.0", "2": "2.0"}.get(numero, numero))
-            pos = fin
-    return versions
+            if len(re.match(r"\d+", numero).group(0)) >= 3 or (mot and mot.group(1) not in {"et", "ou", "and", "or", "v", "version"} and not _LO.match(texte, mot.start(1))):
+                continue
+        # Ne jamais récupérer le préfixe d'un jeton malformé (2.0_ / 1.0..1 / 1.0.beta).
+        suite = texte[fin:]
+        if suite and (suite[0] in "+_" or (suite[0] == "." and len(suite) > 1 and (suite[1].isalnum() or suite[1] in ".+-_"))
+                      or (suite[0] == "-" and (len(suite) == 1 or not suite[1].isspace()))):
+            numero += suite[0]
+        numero = numero.replace("_", ".") if re.fullmatch(r"\d+(?:_\d+)+", numero) else numero
+        versions.add({"1": "1.0", "2": "2.0"}.get(numero, numero))
+    return versions, bool(marqueurs)
 
 
 def normaliser_licence(brut: str | None) -> str:
@@ -161,7 +227,7 @@ def normaliser_licence(brut: str | None) -> str:
         return "ue-2011-833"
     if "cc0" in t or "other-pd" in t or "domaine public" in t:
         return "CC0-1.0"
-    versions = _versions_licence_ouverte(t)
+    versions, marqueur_non_attribue = _versions_licence_ouverte(t)
     if versions:
         if versions == {"1.0"}:
             return "etalab-1.0"
@@ -170,7 +236,7 @@ def normaliser_licence(brut: str | None) -> str:
         return "non-precisee"
     if any(k in t for k in ("ouverte", "fr-lo", "lov2", "open license", "etalab")):
         # Un marqueur dans une autre partie du libellé ne déclare pas la version de cette licence.
-        if re.search(r"\bv(?:ersion)?\s*\d", t):
+        if marqueur_non_attribue:
             return "non-precisee"
         # Version non déclarée : conserver le comportement historique, sans en déduire une vérité juridique.
         return "etalab-2.0"

@@ -185,3 +185,169 @@ def test_un_symbole_original_n_est_pas_un_nom_de_licence(brut):
 @pytest.mark.parametrize("version", ["v1.0+", "v1.0..1", "2.0_foo", "1.0_", "1.0.beta", "2.0+", "1.0-", "1.0-beta"])
 def test_jeton_version_mal_forme_ne_devient_pas_un_prefixe(version):
     assert D.normaliser_licence("Licence Ouverte " + version) == "non-precisee"
+
+
+# Le lexer distingue les versions des dates, des noms de fichiers et des notices documentaires.
+# Les versions contradictoires sont recherchées dans tout le libellé, pas uniquement après une liaison connue.
+@pytest.mark.parametrize("brut,attendu", [
+    ("https://www.etalab.gouv.fr/wp-content/uploads/2017/04/ETALAB-Licence-Ouverte-v2.0.pdf", "etalab-2.0"),
+    ("https://spdx.org/licenses/etalab-2.0.html", "etalab-2.0"),
+    ("Licence Ouverte 2.0 1er janvier 2019", "etalab-2.0"),
+    ("Licence Ouverte 1er janvier 2019", "etalab-2.0"),
+    ("Licence Ouverte 18/10/2011", "etalab-2.0"),
+    ("licence_ouverte_2_0", "etalab-2.0"),
+    ("Licence-Ouverte-v2.0.pdf", "etalab-2.0"),
+    ("Licence Ouverte 2.0.pdf", "etalab-2.0"),
+    ("https://spdx.org/licenses/etalab-2.0.json", "etalab-2.0"),
+    ("etalab_2_0", "etalab-2.0"),
+    ("Licence Ouverte (Etalab) 1er trimestre 2024", "etalab-2.0"),
+    ("Licence Ouverte 1.0 (10/2011)", "etalab-1.0"),
+    ("Licence_Ouverte_1_0", "etalab-1.0"),
+    ("https://www.data.gouv.fr/Licence-Ouverte-1.0.pdf", "etalab-1.0"),
+    ("Licence Ouverte 1.0 puis 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 & 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 + 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 | 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 (puis 2.0)", "non-precisee"),
+    ("Licence Ouverte 1.0 à 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 ou la 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 remplacée par la version 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 mise à jour en 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 (2024-12-31)", "etalab-1.0"),
+    ("Licence Ouverte 25.12.2018, version 1.0", "etalab-1.0"),
+    ("Licence Ouverte 31/01/2022, version 1,0", "etalab-1.0"),
+    ("Licence Ouverte 2e semestre 2021, 1_0", "etalab-1.0"),
+    ("Licence Ouverte v1.0 en date du 5 février 2015", "etalab-1.0"),
+    ("https://example.invalid/2014/10/Etalab-1.0.html?lang=fr", "etalab-1.0"),
+    ("https://example.invalid/2020-05-04/licence_ouverte_1_0.json", "etalab-1.0"),
+    ("Licence Ouverte 1.0.pdf (2011/10)", "etalab-1.0"),
+    ("Licence Ouverte 1.0 (document v2.0)", "etalab-1.0"),
+    ("Licence Ouverte 1.0 (ancienne v2.0)", "etalab-1.0"),
+    ("Licence Ouverte 1.0 ; Etalab 1_0", "etalab-1.0"),
+    ("Licence Ouverte 2.0 au 2e trimestre 2018", "etalab-2.0"),
+    ("Licence Ouverte 01.01.2019", "etalab-2.0"),
+    ("Licence Ouverte 2019-12-31", "etalab-2.0"),
+    ("Licence Ouverte 2.0 (version du document 1.0)", "etalab-2.0"),
+    ("Licence Ouverte - 1 jeu", "etalab-2.0"),
+    ("Licence Ouverte 2.0 avec 3 documents", "etalab-2.0"),
+    ("Licence Ouverte 31/01/2018", "etalab-2.0"),
+    ("Licence Ouverte (date 2026)", "etalab-2.0"),
+    ("Licence Ouverte 1_0 ;; 2_0", "non-precisee"),
+    ("Licence Ouverte v1.0, remplacée ensuite par une version 3.0", "non-precisee"),
+    ("Licence Ouverte 2.0 (puis v1.0)", "non-precisee"),
+    ("Licence Ouverte 2.0 → 1.0", "non-precisee"),
+    ("Licence Ouverte 1.0 + 3.0", "non-precisee"),
+    ("Licence Ouverte 2.0.pdf.local", "non-precisee"),
+    ("Licence Ouverte 1_0_1", "non-precisee"),
+    ("Licence Ouverte v1.0_", "non-precisee"),
+    ("Licence Ouverte 2.0-beta", "non-precisee"),
+    ("Licence Ouverte 1.0+build", "non-precisee"),
+    ("Licence Ouverte (document version 1.0)", "non-precisee"),
+    ("Licence Ouverte v1.0 (puis Etalab v3.0)", "non-precisee"),
+    ("Licence Ouverte 1.0 puis 1.1 en décembre 2020", "non-precisee"),
+])
+def test_lexer_version_date_document_et_contradiction(brut, attendu):
+    assert D.normaliser_licence(brut) == attendu
+
+
+def test_licences_versionnees_csv_et_codes_normalises():
+    """Contrôler aussi les licences d'origine des CSV et les codes déjà normalisés, sans nouvelle collecte."""
+    racine = Path(__file__).resolve().parents[1]
+    chemins = subprocess.run(["git", "ls-files", "-z", "*.csv"], cwd=racine, check=True, capture_output=True)
+    libelles, codes = set(), set()
+    for nom in filter(None, chemins.stdout.decode().split("\0")):
+        with (racine / nom).open(encoding="utf-8-sig", newline="") as fichier:
+            lecteur = csv.DictReader(fichier)
+            if not {"licence_source", "licence_normalisee"} & set(lecteur.fieldnames or []):
+                continue
+            for ligne in lecteur:
+                if "licence_source" in ligne:
+                    libelles.add(ligne["licence_source"] or "")
+                if "licence_normalisee" in ligne:
+                    codes.add(ligne["licence_normalisee"])
+    assert "Licence Ouverte 1.0" in libelles
+    assert {(s, _main(s), D.normaliser_licence(s)) for s in libelles if _main(s) != D.normaliser_licence(s)} == {
+        ("Licence Ouverte 1.0", "etalab-2.0", "etalab-1.0")
+    }
+    # Les codes historiques restent idempotents, y compris les codes présents sur disque.
+    assert codes
+    assert all(code in D.LIBELLES_LICENCE and D.normaliser_licence(code) == code for code in codes)
+
+
+# Le rôle documentaire/historique n'est pas limité aux parenthèses :
+# seule une déclaration de version de licence peut provoquer un conflit.
+@pytest.mark.parametrize("brut,attendu", [
+    ("Licence Ouverte document version 1.0", "non-precisee"),
+    ("Licence Ouverte, version du document 1.0", "etalab-2.0"),
+    ("Licence Ouverte ancienne v1.0", "non-precisee"),
+    ("Licence Ouverte 2.0, document version 1.0", "etalab-2.0"),
+    ("Licence Ouverte 2.0, ancienne v1.0", "etalab-2.0"),
+    ("Licence Ouverte 1.0 remplacée par la version 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0, version du document 2.0", "etalab-1.0"),
+    ("Licence Ouverte 1.0, document v2.0", "etalab-1.0"),
+    ("Licence Ouverte 2.0, notice version : 1.0", "etalab-2.0"),
+    ("Licence Ouverte 1.0, précédente notice v2.0", "etalab-1.0"),
+    # Complément explicite du document : aucune version de licence déclarée, repli historique.
+    ("Licence Ouverte version 1.0 du document", "etalab-2.0"),
+    ("Licence Ouverte 2.0 ; version 1.0 de la notice", "etalab-2.0"),
+    ("Licence Ouverte 1.0 ; version 2.0 du fichier", "etalab-1.0"),
+    ("Licence Ouverte, version : 1.0", "etalab-1.0"),
+    ("Licence Ouverte, v=1.0", "etalab-1.0"),
+    ("Licence Ouverte version_1_0", "etalab-1.0"),
+    ("Licence Ouverte 1.0; document version 2.0; Licence Ouverte 2.0", "non-precisee"),
+    ("Licence Ouverte ancienne version 1.0, Licence Ouverte 2.0", "etalab-2.0"),
+    ("Licence Ouverte 2.0 (document v1.0), version 1.0 de la notice", "etalab-2.0"),
+    ("Licence Ouverte version 1.0 de la licence, version 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0, ancienne édition v2.0", "etalab-1.0"),
+    ("Licence Ouverte 1.0 ; version 2.0 (document)", "non-precisee"),
+    ("Licence Ouverte version 1.0 de la licence", "etalab-1.0"),
+    ("Licence Ouverte 2.0, notice 2024-12-19", "etalab-2.0"),
+    ("Licence Ouverte v-1.0", "non-precisee"),
+    ("Licence Ouverte v+2.0", "non-precisee"),
+    ("Licence Ouverte version_3_0", "non-precisee"),
+    ("Licence Ouverte version : 1.0 puis version : 2.0", "non-precisee"),
+])
+def test_lexer_role_documentaire_hors_parentheses(brut, attendu):
+    assert D.normaliser_licence(brut) == attendu
+
+
+# Le complément nominal explicite indique l'objet dont on numérote la version.
+# Les composantes techniques d'une URL sont de simples métadonnées de localisation.
+@pytest.mark.parametrize("brut,attendu", [
+    ("Licence Ouverte 1.0 ; version du jeu de données : 2.0", "etalab-1.0"),
+    ("Licence Ouverte, version du jeu de données : 3.0", "etalab-2.0"),
+    ("Licence Ouverte 2.0 ; version de la source 1.0", "etalab-2.0"),
+    ("Etalab 2.0 — version de l'archive : 1.0", "etalab-2.0"),
+    ("Licence Ouverte 1.0 ; version du catalogue 2.0", "etalab-1.0"),
+    ("Licence Ouverte 1.0, version de l'annexe 2.0", "etalab-1.0"),
+    ("Licence Ouverte, version 1.0 des données", "etalab-2.0"),
+    ("Licence Ouverte, version 1.0 du jeu de données", "etalab-2.0"),
+    ("Licence Ouverte 2.0 ; version 1.0 de la source", "etalab-2.0"),
+    ("Licence Ouverte 2.0, version de la source 1.0, version de la licence 2.0", "etalab-2.0"),
+    ("https://example.invalid/licence-ouverte-1.0.pdf?dataset_version=2.0&download=1", "etalab-1.0"),
+    ("Licence Ouverte — ancienne version 1.0", "non-precisee"),
+    ("Licence Ouverte 2.0, version 1.0 précédente", "etalab-2.0"),
+    ("Licence Ouverte 2.0, version du référentiel : 1.0, version de la licence 2.0", "etalab-2.0"),
+    ("Licence Ouverte 1.0, version de l'inventaire communal : 2.0", "etalab-1.0"),
+    ("Licence Ouverte 1.0, version de la licence 2.0", "non-precisee"),
+    ("Licence Ouverte, version 1.0 de la licence", "etalab-1.0"),
+    ("Version 1.0 de la Licence Ouverte", "etalab-1.0"),
+    ("Version de la Licence Ouverte 1.0", "etalab-1.0"),
+    ("Licence Ouverte version de la licence 1", "etalab-1.0"),
+    ("Licence Ouverte 1.0, version du référentiel 2.0, Etalab 2.0", "non-precisee"),
+    ("https://etalab.gouv.fr/2017/04/Etalab-1.0.pdf#dataset-version-2.0", "etalab-1.0"),
+    ("https://example.invalid/2017/04/Licence-Ouverte-2.0.html?version=1.0", "etalab-2.0"),
+    ("https://example.invalid/documents/2024/03/licence-ouverte-v1.0.pdf?download=1", "etalab-1.0"),
+    ("Licence Ouverte (version 1.0 des données)", "etalab-2.0"),
+    ("Licence Ouverte 2.0 ; version de l'édition 1.0 de la licence", "non-precisee"),
+    ("Licence Ouverte 2.0, version de la licence 1.0 de la source", "non-precisee"),
+    ("Licence Ouverte version de la licence 2.0 ; version de la source 1.0", "etalab-2.0"),
+    ("Licence Ouverte 1.0 remplacée par version de la licence 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0, version du document : 2.0; version 2.0 de la licence", "non-precisee"),
+    ("Licence Ouverte 2.0, version du jeu de données v1.0", "etalab-2.0"),
+    ("Licence Ouverte 1.0, version du jeu-de-données v2.0", "etalab-1.0"),
+    ("Licence Ouverte 2.0, version de la source version 1.0", "etalab-2.0"),
+    ("Licence Ouverte version de la licence v1.0", "etalab-1.0"),
+])
+def test_lexer_attribution_nominale_version_et_url(brut, attendu):
+    assert D.normaliser_licence(brut) == attendu
