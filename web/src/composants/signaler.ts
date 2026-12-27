@@ -88,12 +88,67 @@ export async function fichiersAffiches(): Promise<FichierAffiche[]> {
   return out
 }
 
+interface EtatReference {
+  cible: HTMLElement
+  page: PageSignalee
+  revision: number
+  /** Dernière valeur automatique : une valeur ajoutée à la main ne doit pas être écrasée. */
+  texteRendu: string
+}
+const references = new WeakMap<HTMLTextAreaElement, EtatReference>()
+
+/** La référence appartient au rendu courant, pas seulement au conteneur partagé par toutes les pages. */
+const estCourante = (ref: HTMLTextAreaElement, etat: EtatReference) =>
+  etat.cible.querySelector('.signaler-reference') === ref
+
+async function rafraichir(ref: HTMLTextAreaElement, etat: EtatReference): Promise<void> {
+  if (!estCourante(ref, etat)) return
+  const revision = ++etat.revision
+  const page = etat.page
+  const fichiers = await fichiersAffiches()
+  // Une navigation ou une ouverture plus récente peut avoir abouti pendant la lecture du cache.
+  if (!estCourante(ref, etat) || revision !== etat.revision || ref.value !== etat.texteRendu) return
+  const texte = texteReference({ ...page, fichiers })
+  if (texte === ref.value) return
+  // Ne pas recréer le champ, ni faire perdre une sélection déjà faite dans la référence.
+  const selection = document.activeElement === ref
+    ? { debut: ref.selectionStart, fin: ref.selectionEnd, sens: ref.selectionDirection, tout: ref.selectionStart === 0 && ref.selectionEnd === ref.value.length }
+    : null
+  ref.value = texte
+  etat.texteRendu = texte
+  if (selection) ref.setSelectionRange(
+    selection.tout ? 0 : Math.min(selection.debut, texte.length),
+    selection.tout ? texte.length : Math.min(selection.fin, texte.length),
+    selection.sens ?? undefined,
+  )
+}
+
+/** Branche une seule écoute par référence, dès l'affichage, même si une suite de chargement tourne encore. */
+export function brancherSignaler(cible: HTMLElement, p: PageSignalee): HTMLTextAreaElement | null {
+  if (enPrerendu()) return null
+  if (!cible.querySelector('.signaler-reference')) (cible.querySelector('.ecran') ?? cible).insertAdjacentHTML('beforeend', blocSignaler(p))
+  const ref = cible.querySelector<HTMLTextAreaElement>('.signaler-reference')
+  if (!ref) return null
+  const existant = references.get(ref)
+  if (existant) {
+    if (existant.page.adresse !== p.adresse || existant.page.titre !== p.titre) existant.revision++
+    existant.page = p
+    existant.cible = cible
+    return ref
+  }
+  const etat: EtatReference = { cible, page: p, revision: 0, texteRendu: ref.value }
+  references.set(ref, etat)
+  const details = ref.closest('details')
+  // Les tableaux dépliés après le rendu lisent d'autres fichiers. À chaque ouverture du signalement,
+  // relire le journal de la page et le cache (aucune nouvelle requête).
+  details?.addEventListener('toggle', () => {
+    if (details.open) void rafraichir(ref, etat).catch((e) => console.error(e))
+  })
+  return ref
+}
+
 /** Met à jour la référence de la page affichée une fois tout chargé (le bloc est ajouté s'il manque). */
 export async function majSignaler(cible: HTMLElement, p: PageSignalee): Promise<void> {
-  if (enPrerendu()) return
-  const fichiers = await fichiersAffiches()
-  if (!cible.querySelector('.signaler-reference')) (cible.querySelector('.ecran') ?? cible).insertAdjacentHTML('beforeend', blocSignaler(p))
-  // Valeur du champ seulement : adresse et fichiers restent hors du texte de la page (sigles, noms de fichiers).
-  const ref = cible.querySelector<HTMLTextAreaElement>('.signaler-reference')
-  if (ref) ref.value = texteReference({ ...p, fichiers })
+  const ref = brancherSignaler(cible, p)
+  if (ref) await rafraichir(ref, references.get(ref)!)
 }

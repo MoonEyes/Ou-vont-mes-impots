@@ -7,7 +7,7 @@ import { picto } from './composants/pictos'
 import { marquerSigles } from './composants/sigles'
 import { brancherExports } from './composants/exporter'
 import { annoncer, appliquerLargeurs, h, enPrerendu } from './util'
-import { blocSignaler, majSignaler, PAGES_SANS_SIGNALER } from './composants/signaler'
+import { blocSignaler, brancherSignaler, majSignaler, PAGES_SANS_SIGNALER } from './composants/signaler'
 import { oublierLectures } from './donnees'
 import { session } from './etat'
 import { META_PAGES, NOM_SITE, TITRE_ACCUEIL, titreSite } from './metadonnees'
@@ -284,6 +284,9 @@ export async function afficher(routes: Route[], cible: HTMLElement, fragment = a
     window.scrollTo?.(0, 0)
     annoncer(route.titre)
   }
+  // Le bloc est déjà visible : une personne peut l'ouvrir avant la fin de la suite initiale.
+  const pageSignalee = { titre: propre.titre ?? route.titre, adresse: fragment }
+  if (moi === jeton && !PAGES_SANS_SIGNALER.has(route.chemin)) brancherSignaler(cible, pageSignalee)
   if (suite) {
     try {
       await suite
@@ -291,6 +294,6 @@ export async function afficher(routes: Route[], cible: HTMLElement, fragment = a
       console.error(e)
     }
   }
-  if (moi === jeton && !PAGES_SANS_SIGNALER.has(route.chemin)) await majSignaler(cible, { titre: propre.titre ?? route.titre, adresse: fragment }).catch((e) => console.error(e))
+  if (moi === jeton && !PAGES_SANS_SIGNALER.has(route.chemin)) await majSignaler(cible, pageSignalee).catch((e) => console.error(e))
   return page
 }
