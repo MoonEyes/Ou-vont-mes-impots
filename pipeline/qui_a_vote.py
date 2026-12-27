@@ -214,14 +214,20 @@ POSITIONS = {"pours": "pour", "contres": "contre", "abstentions": "abstention", 
 # Les mots de liaison ne sont pas des suffixes quand leur contexte les identifie.
 # Un suffixe alphabétique isolé reste valable en minuscules comme en majuscules.
 _PREFIXE_NUM = r"(?:L\.\s?|L\s|LO\s|R\.\s?)?"
-_LIAISON_NUM = (r"(?i:(?:et|ou)\s+" + _PREFIXE_NUM + r"\d|au\s+sens\b|"
+# Après « et / ou », un sous-élément d’article (II, 2°, premier alinéa, dernière phrase...) est une liaison.
+_SOUS_ELEMENT = (r"(?:[IVXL]+\b|\d+°|(?:la\s+|le\s+|les\s+|l[’'])?"
+                 r"(?:(?:premi(?:er|ère)s?|derni(?:er|ère)s?|seconde?s?|\w+ièmes?)\s+)?"
+                 r"(?:alinéas?|phrases?|paragraphes?|colonnes?|tableaux?|lignes?|loi|articles?)\b)")
+_LIAISON_NUM = (r"(?i:(?:et|ou)\s+" + _PREFIXE_NUM + r"\d|(?:et|ou)\s+(?:du|de|des)\s+" + _SOUS_ELEMENT + r"|"
+                r"(?-i:a)(?:\s*,[^,.;:]{1,60},|\s+(?:ainsi|déjà|également|notamment|depuis|toujours))?\s+(?:été|fait)\b|"
+                r"en\s+(?:est|sont|sera|seront|a|ont)\b|au\s+sens\b|"
                 r"(?:de\s+(?:la\s+|l['’]\s*|ce\s+)?|du\s+)"
                 r"(?:loi|ordonnance|décret|règlement|directive|présente?|code|traité|livre|"
                 r"même\s+code|présent\s+code|dit\s+code)\b)")
 # Une lettre ou paire de lettres doit être suivie d'une fin de référence reconnaissable :
 # suffixe latin, autre numéro, code, ponctuation ou instruction. Sans cette preuve,
 # un mot courant ("en vigueur", "au titre", "en ce qui") ne devient pas un suffixe.
-_FIN_ALPHA = (r"(?=\s*(?:$|[,:;.\)»])|\s+(?:" + SUFFIXES + r")\b|\s+(?:"
+_FIN_ALPHA = (r"(?=\s*(?:$|[,:;.\)»–—-]|\((?:nouveau|\d+)\)|\[\d+\]|\d+°)|\s+(?:" + SUFFIXES + r")\b|\s+(?:"
               r"(?:et|ou|à)\s+" + _PREFIXE_NUM + r"\d|(?:du|de\s+la|de\s+l['’]|de\s+ce)\s+|"
               r"est\b|sont\b|ainsi\b))")
 # Une lettre majuscule détachée est la notation juridique historique et suffit.
@@ -231,14 +237,17 @@ _FIN_ALPHA = (r"(?=\s*(?:$|[,:;.\)»])|\s+(?:" + SUFFIXES + r")\b|\s+(?:"
 _ALPHA = (r"(?-i:[A-Z])(?![\w-])|"
           r"(?-i:[A-Z]{2})(?=\s+\(?\s*(?-i:[a-zà-öø-ÿ]))|"
           r"[A-Za-z]{1,2}" + _FIN_ALPHA)
-NUM = (_PREFIXE_NUM + r"\d+(?:-\d+)*(?![\w-])(?:\s(?:(?!" + _LIAISON_NUM + r")(?:" +
+# Certaines écritures anciennes donnent seulement la base numérique (278-0-bis, 197-I-3, 197¹).
+# Consommer leur appendice entier conserve ce résultat sans masquer un éventuel « de la loi » ou code étranger.
+_APPENDICE = r"(?i:-(?:" + SUFFIXES + r"|[IVXLCDM]+)(?:-\d+)*|[⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
+NUM = (_PREFIXE_NUM + r"\d+(?:-\d+)*" + _APPENDICE + r"?(?![\w-])(?:\s(?:(?!" + _LIAISON_NUM + r")(?:" +
        _ALPHA + ")|" + SUFFIXES + r")(?![\w-]))*")
 LISTE = NUM + r"(?:\s*(?:,|et|à|ou)\s*" + NUM + r")*"
-CODE_RE = (r"(code g[ée]n[ée]ral des imp[ôo]ts|code de la s[ée]curit[ée] sociale|code des impositions sur les biens et "
+CODE_RE = (r"(code g[ée]n[ée]ral des imp[ôo]ts|code de (?:la )?s[ée]curit[ée] sociale|code des impositions sur les biens et "
            r"services|ordonnance n°\s?96-50)")
 EXPLICITE = re.compile(r"\barticles?\s+(" + LISTE + r")\s+(?:du|de la|de l['’])\s+" + CODE_RE, re.I)
 MEME_CODE = re.compile(r"\barticles?\s+(" + LISTE + r")\s+(?:du|de ce)\s+(?:même|présent|dit)\s+code|\barticles?\s+("
-                       + LISTE + r")\s+du\s+code\s+(?:précité|susmentionné)", re.I)
+                       + LISTE + r")\s+du\s+code\s+(?:précité|susmentionné|susvisé)", re.I)
 # La liste est prise en entier (lecture avant puis reprise « \1 ») : sans cela, « l'article 21 de la loi » reviendrait en
 # arrière au milieu du numéro et donnerait l'article « 2 » du code.
 NU = re.compile(r"\b(?:l['’]|les\s+|aux?\s+|des?\s+|de\s+l['’])?articles?\s+(?=(" + LISTE + r"))\1(?!\s*(?:du|de la|de l['’]|"
@@ -271,6 +280,7 @@ def norm_article(a: str) -> str:
     a = re.sub(r"\s+", " ", a.replace(" ", " ")).strip()
     a = re.sub(r"^(L|R|LO)\.?\s?", lambda m: f"{m.group(1).upper()}. ", a, flags=re.I) if re.match(r"^(?:L|R|LO)[.\s]", a, re.I) else a
     a = a.replace("LO. ", "LO ")
+    a = re.sub(r"(?<=\d)" + _APPENDICE + r".*$", "", a)
     a = re.sub(r"(?<=\s)(?:[A-Za-z]{1,2})(?=\s|$)", lambda m: m.group(0).upper(), a)
     return re.sub(r"(?i)(?<=\s)(?:" + SUFFIXES + r")(?=\s|$)", lambda m: m.group(0).lower(), a)
 
@@ -480,7 +490,7 @@ def role_alinea(alinea: str) -> str:
 # guillemets deviennent « «» » et chaque mention d'article (avec son code ou sa loi) un jeton : « ¤ » pour la citation
 # jugée, « § » pour les autres.
 FIN_PROPOSITION = re.compile(r";|(?<=[a-zé0-9)»])\.(?=\s+[A-ZÀÉ])")
-_CODES_NOMMES = (CODE_RE[1:-1] + r"|(?:même|présent|dit) code|code (?:précité|susmentionné|de commerce|du travail|du tourisme|"
+_CODES_NOMMES = (CODE_RE[1:-1] + r"|(?:même|présent|dit) code|code (?:précité|susmentionné|susvisé|de commerce|du travail|du tourisme|"
                  r"monétaire et financier|de la santé publique|de l['’]action sociale et des familles)")
 _LOI = (r"(?:présente loi|(?:même )?(?:loi|ordonnance|décret)(?: n° ?\d+(?:-\d+)*)?(?: du \d{1,2}(?:er)? [a-zéû]+ \d{4})?"
         r"(?: de (?:finances|financement de la sécurité sociale)(?: rectificative)? pour \d{4})?(?: précitée?)?)")

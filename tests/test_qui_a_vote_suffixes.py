@@ -136,3 +136,64 @@ def test_suffixe_majuscule_et_prose_preservent_impot_revenu(texte, suffixe):
 ])
 def test_suffixe_et_prose_selon_casse(texte, attendu):
     assert Q.citations([CONTEXTE_CGI, texte]) == attendu
+
+
+@pytest.mark.parametrize("texte,attendu,impot", [
+    ("À l'article 83 et du II de l'article 158, le montant est remplacé.", [("CGI", "83"), ("CGI", "158")], "impot_revenu"),
+    ("À la première phrase de l'article 1518 bis et du II de l'article 1518 ter, l'année est remplacée.", [("CGI", "1518 bis"), ("CGI", "1518 ter")], "taxe_fonciere"),
+    ("À la fin du 2° de l'article 83 en est supprimée la dernière phrase.", [("CGI", "83")], "impot_revenu"),
+    ("À l'article 279-0 bis A et du II bis de l'article 284, le montant est remplacé.", [("CGI", "279-0 bis A"), ("CGI", "284")], "tva"),
+    ("L'article 278-0-bis est complété par un alinéa.", [("CGI", "278-0")], "tva"),
+    ("L'article 197-I-3 est abrogé.", [("CGI", "197")], "impot_revenu"),
+    ("L'article 197¹ est modifié.", [("CGI", "197")], "impot_revenu"),
+    ("L'article 204 AB (Nouveau) est modifié.", [("CGI", "204 AB")], "impot_revenu"),
+    ("L'article 204 AB 1°, est modifié.", [("CGI", "204 AB")], "impot_revenu"),
+    ("L'article 204 AB – est modifié.", [("CGI", "204 AB")], "impot_revenu"),
+    ("L'article 197 du code susvisé est modifié.", [("CGI", "197")], "impot_revenu"),
+    ("L'article L. 136-8 du code de sécurité sociale est modifié.", [("CSS", "L. 136-8")], "csg"),
+    ("L'article 81 bis ou de la loi est supprimé.", [("CGI", "81 bis")], "impot_revenu"),
+    ("L'article 197 de la loi n° 2020-1 est abrogé.", [], None),
+    ("L'article 197 du code du travail est abrogé.", [], None),
+    ("L'article 12 ET du code général des impôts est modifié.", [("CGI", "12 ET")], None),
+])
+def test_regressions_du_juge_references_et_classement(texte, attendu, impot):
+    alineas = [CONTEXTE_CGI, texte]
+    assert Q.citations(alineas) == attendu
+    if impot:
+        assert impot in Q.impots_cites(Q.citations(alineas))
+        assert Q.objet_de_l_impot(impot, alineas)[0]
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("L'article 197-I-3 de la loi n° 2020-1 est abrogé.", []),
+    ("L'article 197¹ de la loi n° 2020-1 est modifié.", []),
+    ("L'article 278-0-bis du code du travail est complété.", []),
+    ("L'article 278-0-bis du code général des impôts est complété.", [("CGI", "278-0")]),
+    ("L'article 197¹ du code général des impôts est modifié.", [("CGI", "197")]),
+    ("L'article 1970 de la loi n° 2020-1 est modifié.", []),
+    ("L'article 197-1 de la loi n° 2020-1 est modifié.", []),
+])
+def test_appendice_ne_masque_pas_un_code_ou_une_loi_explicite(texte, attendu):
+    assert Q.citations([CONTEXTE_CGI, texte]) == attendu
+
+
+@pytest.mark.parametrize("suffixe", ["AZ", "foo", "-foo", "-1x"])
+def test_suffixe_inconnu_colle_ne_rend_pas_un_prefixe(suffixe):
+    assert Q.citations([CONTEXTE_CGI, f"L'article 197{suffixe} est abrogé."]) == []
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("À la fin de l'article 83 et de la première phrase de l'article 158, les mots sont supprimés.", ["83", "158"]),
+    ("À l'article 83 ou du premier alinéa de l'article 158, les mots sont supprimés.", ["83", "158"]),
+    ("À l'article 83 ou du dernier alinéa de l'article 158, les mots sont supprimés.", ["83", "158"]),
+    ("L'article 83 a ainsi été modifié.", ["83"]),
+    ("L'article 83 a, depuis, été modifié.", ["83"]),
+    ("L'article 204 AB (1) est modifié.", ["204 AB"]),
+    ("L'article 204 AB [1] est modifié.", ["204 AB"]),
+    ("L'article 204 AB - est modifié.", ["204 AB"]),
+    ("L'article 12 ET du code général des impôts est modifié.", ["12 ET"]),
+    ("L'article 12 ET est modifié.", ["12 ET"]),
+])
+def test_groupes_nominaux_de_renvoi_et_auxiliaire(texte, attendu):
+    alineas = [CONTEXTE_CGI, texte]
+    assert Q.citations(alineas) == [("CGI", a) for a in attendu]
