@@ -34,6 +34,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from collections import Counter, defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -87,6 +88,65 @@ PORTAILS_LIBELLE = {"economie": "data.economie.gouv.fr", "datagouv": "data.gouv.
                     "esr": "data.enseignementsup-recherche.gouv.fr", "eurostat": "Eurostat"}
 
 
+# La typographie n'est pas une version. Seules les suites de numéros et de liaisons partant
+# d'un vrai nom de licence donnent des versions ; aucun caractère du libellé ne devient un jeton interne.
+_LO = re.compile(r"(?<![^\W_])(?:licence[\s_-]+ouverte|open[\s_-]+licen[cs]e|fr[\s_-]+lo|[eé]talab|ouverte|lov2)(?![^\W_])")
+_LIAISONS_LO = re.compile(r"(?:\s|[()\[\]{}/,:;_\-]|\.(?!\d)|\b(?:et|ou|and|or)\b)*")
+_VERSION_LO = re.compile(r"(?:(v(?:ersion)?\.?\s*))?(\d+(?:\.\d+)*(?:[a-z][\w.+-]*|[-+_][\w][\w.+-]*)?)")
+_QUALIFICATIF_VERSION = re.compile(r"\s+(?:alpha|beta|rc|dev|preview|pre(?:release)?)(?:[ -]?\d+)?\b")
+_MOT_SUIVANT = re.compile(r"\s+([^\W\d_]+)\b")
+
+
+def _versions_licence_ouverte(brut: str) -> set[str]:
+    """Versions déclarées dans une chaîne de licence, pas les nombres d'une notice qui la suit.
+
+    Les parenthèses et les séparateurs ne coupent pas la chaîne, mais un mot de prose la coupe.
+    Les jetons complets inconnus restent inconnus : aucun préfixe 1.0/2.0 n'est récupéré.
+    """
+    texte = unicodedata.normalize("NFKC", brut).casefold()
+    texte = "".join("-" if unicodedata.category(c) == "Pd" or c == "−" else c for c in texte)
+    texte = re.sub(r"(?<=\d),(?=\d)", ".", texte)
+    texte = re.sub(r"\s+", " ", texte)
+    versions: set[str] = set()
+    for nom in _LO.finditer(texte):
+        if nom.group(0) == "lov2":
+            versions.add("2.0")
+        pos = nom.end()
+        while pos < len(texte):
+            pos = _LIAISONS_LO.match(texte, pos).end()
+            alias = _LO.match(texte, pos)
+            if alias:
+                if alias.group(0) == "lov2":
+                    versions.add("2.0")
+                pos = alias.end()
+                continue
+            jeton = _VERSION_LO.match(texte, pos)
+            if not jeton:
+                break
+            marqueur, numero = jeton.groups()
+            fin = jeton.end()
+            qual = _QUALIFICATIF_VERSION.match(texte, fin)
+            if qual:
+                numero += qual.group(0)
+                fin = qual.end()
+            # Un entier nu suivi d'un mot ordinaire (« 2 jeux »), ou un millésime nu, n'est pas une version.
+            # Un marqueur v/version ou une notation pointée apporte au contraire une preuve de version.
+            mot = _MOT_SUIVANT.match(texte, fin)
+            if not marqueur and numero.isdecimal() and (len(numero) >= 3 or (
+                    mot and mot.group(1) not in {"et", "ou", "and", "or", "v", "version"} and not _LO.match(texte, mot.start(1)))):
+                break
+            # Ne jamais accepter le préfixe d'un jeton malformé. Seul un point de ponctuation final,
+            # ou un tiret séparant deux éléments, n'appartient pas à la version (2.0. / 2.0- Etalab).
+            suite = texte[fin:]
+            if suite and (suite[0] in "+_" or (suite[0] == "." and len(suite) > 1 and (suite[1].isalnum() or suite[1] in ".+-_"))
+                          or (suite[0] == "-" and (len(suite) == 1 or not suite[1].isspace()))):
+                versions.add(numero + suite[0])
+                break
+            versions.add({"1": "1.0", "2": "2.0"}.get(numero, numero))
+            pos = fin
+    return versions
+
+
 def normaliser_licence(brut: str | None) -> str:
     t = (brut or "").strip().lower()
     # Les identifiants normalisés doivent se relire sans changement de version.
@@ -101,25 +161,18 @@ def normaliser_licence(brut: str | None) -> str:
         return "ue-2011-833"
     if "cc0" in t or "other-pd" in t or "domaine public" in t:
         return "CC0-1.0"
-    # Une version explicite est prioritaire sur les nombres ailleurs dans la notice.
-    # Capturer le jeton entier : 1.0.1 ou 1.0-beta ne désignent pas la licence 1.0.
-    versions = re.findall(r"\b(?:licence\s+ouverte|open\s+licen[cs]e|fr-lo|etalab)"
-                          r"(?:\s*\(etalab\))?\s*[-:]?\s*v?\s*(\d[\w.+-]*"
-                          r"(?:\s+(?:alpha|beta|rc|dev|preview)\w*)?"
-                          r"(?:\s*/\s*v?\d[\w.+-]*)?)", t)
+    versions = _versions_licence_ouverte(t)
     if versions:
-        # Deux versions explicites contradictoires, ou une version inconnue, ne sont
-        # pas une preuve de l'une des versions connues (le libellé brut est conservé).
-        uniques = set(versions)
-        if uniques == {"1.0"}:
+        if versions == {"1.0"}:
             return "etalab-1.0"
-        if uniques == {"2.0"}:
+        if versions == {"2.0"}:
             return "etalab-2.0"
         return "non-precisee"
     if any(k in t for k in ("ouverte", "fr-lo", "lov2", "open license", "etalab")):
-        # Une version mentionnée hors du libellé ne permet pas de trancher.
-        if re.search(r"\bv\s*\d", t):
+        # Un marqueur dans une autre partie du libellé ne déclare pas la version de cette licence.
+        if re.search(r"\bv(?:ersion)?\s*\d", t):
             return "non-precisee"
+        # Version non déclarée : conserver le comportement historique, sans en déduire une vérité juridique.
         return "etalab-2.0"
     if "document" in t and "administratif" in t:
         return "document-administratif"
