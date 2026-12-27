@@ -52,22 +52,24 @@ CONTEXTE_CGI = "I. – Le code général des impôts est ainsi modifié :"
     ([CONTEXTE_CGI, "L'article 21 de la loi est modifié."], []),
     ([CONTEXTE_CGI, "L'ARTICLE 21 DE LA LOI EST MODIFIÉ."], []),
     ([CONTEXTE_CGI, "L'ARTICLE 20 DU CODE DU TRAVAIL EST MODIFIÉ."], []),
-    (["L'article 1391 b ter du code général des impôts est modifié."], [("CGI", "1391 B ter")]),
+    # V7 : lettres détachées minuscules ambiguës (article ou point). Préserver le numéro de main.
+    (["L'article 1391 b ter du code général des impôts est modifié."], [("CGI", "1391")]),
     (["L'article 1391 B ter du code général des impôts est modifié."], [("CGI", "1391 B ter")]),
-    (["L'article 12 a du code général des impôts est modifié."], [("CGI", "12 A")]),
+    (["L'article 12 a du code général des impôts est modifié."], [("CGI", "12")]),
     ([CONTEXTE_CGI, "LES ARTICLES 12 ET 13 SONT MODIFIÉS."], [("CGI", "12"), ("CGI", "13")]),
     (["LES ARTICLES 12 ET 13 DU CODE GÉNÉRAL DES IMPÔTS SONT MODIFIÉS."], [("CGI", "12"), ("CGI", "13")]),
     (["L'ARTICLE 200 BIS DU CODE GÉNÉRAL DES IMPÔTS EST MODIFIÉ."], [("CGI", "200 bis")]),
     ([CONTEXTE_CGI, "Les articles 12 et 13 sont modifiés."], [("CGI", "12"), ("CGI", "13")]),
     (["L'article 200 bis du code général des impôts est modifié."], [("CGI", "200 bis")]),
-    ([CONTEXTE_CGI, "L'article 1391 b ter du code de la sécurité sociale est modifié."], [("CSS", "1391 B ter")]),
+    ([CONTEXTE_CGI, "L'article 1391 b ter du code de la sécurité sociale est modifié."], [("CSS", "1391")]),
     ([CONTEXTE_CGI, "L'article 12 ter du décret est modifié."], []),
     (["L'article L.136-8 du code de la sécurité sociale est modifié."], [("CSS", "L. 136-8")]),
     (["L'ARTICLE 1518 BIS DU CODE GÉNÉRAL DES IMPÔTS EST MODIFIÉ."], [("CGI", "1518 bis")]),
-    # Suffixes alphabétiques synthétiques DE et ET : leur seul nom ne doit pas les exclure.
+    # DE et ET synthétiques restent possibles en majuscules devant une fin forte ;
+    # « de » minuscule ne prouve pas l'identité d'un suffixe.
     (["L'article 12 DE du code général des impôts est modifié."], [("CGI", "12 DE")]),
     (["L'article 12 ET du code général des impôts est modifié."], [("CGI", "12 ET")]),
-    (["L'article 12 de du code général des impôts est modifié."], [("CGI", "12 DE")]),
+    (["L'article 12 de du code général des impôts est modifié."], [("CGI", "12")]),
 ])
 def test_citations_avec_casse_et_contexte(alineas, attendu):
     assert Q.citations(alineas) == attendu
@@ -100,7 +102,7 @@ def test_suffixe_court_exige_une_fin_de_reference(texte, classement_attendu):
 
 @pytest.mark.parametrize("texte,attendu", [
     ("L'article 12 A est modifié.", [("CGI", "12 A")]),
-    ("L'article 12 a est modifié.", [("CGI", "12 A")]),
+    ("L'article 12 a est modifié.", [("CGI", "12")]),
     ("Les articles 12 A et 13 B sont modifiés.", [("CGI", "12 A"), ("CGI", "13 B")]),
     ("Il est inséré un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
     ("L'article 12 a été modifié.", [("CGI", "12")]),
@@ -197,3 +199,218 @@ def test_suffixe_inconnu_colle_ne_rend_pas_un_prefixe(suffixe):
 def test_groupes_nominaux_de_renvoi_et_auxiliaire(texte, attendu):
     alineas = [CONTEXTE_CGI, texte]
     assert Q.citations(alineas) == [("CGI", a) for a in attendu]
+
+
+
+# V7 : distinguer structure (coordination, alinéa, appel de note) et suffixe
+# canonique. Les lettres minuscules détachées restent ambiguës ; conserver le
+# numéro historique plutôt que transformer le point visé en un autre article.
+@pytest.mark.parametrize("texte,attendu,impot", [
+    ("À l'article 83 et, à la fin de l'article 158, le montant est remplacé.", ["83", "158"], "impot_revenu"),
+    ("À l'article 83 et du a de l'article 158, le montant est remplacé.", ["83", "158"], "impot_revenu"),
+    ("À l'article 83 et de la même manière à l'article 158, le montant est remplacé.", ["83", "158"], "impot_revenu"),
+    ("À l'article 83 et du début de la première phrase de l'article 158, le montant est remplacé.", ["83", "158"], "impot_revenu"),
+    ("À l'article 83 et du même alinéa de l'article 158, le montant est remplacé.", ["83", "158"], "impot_revenu"),
+    ("À l'article 83 ou, le cas échéant, à l'article 158, le montant est remplacé.", ["83", "158"], "impot_revenu"),
+    ("À l'article 1518 bis et du B de l'article 1518 ter, le montant est remplacé.", ["1518 bis", "1518 ter"], "taxe_fonciere"),
+    ("L'article 31 et, au plus tard, est modifié.", ["31"], None),
+    ("L'article 83 et des modalités précises est modifié.", ["83"], "impot_revenu"),
+    ("L'article 83 ou du dernier passage est modifié.", ["83"], "impot_revenu"),
+    ("L'article 83 ou, suivant les circonstances, est modifié.", ["83"], "impot_revenu"),
+    ("L'article 83, ou celui-ci, est modifié.", ["83"], "impot_revenu"),
+    ("L'article 197 al. 2 est modifié.", ["197"], "impot_revenu"),
+    ("L'article 279 a est modifié.", ["279"], "tva"),
+    ("L'article 279 b bis est modifié.", ["279"], "tva"),
+    ("L'article 279 b bis a du code général des impôts est modifié.", ["279"], "tva"),
+    ("L'article 279 B bis A du code général des impôts est modifié.", ["279 B bis A"], "tva"),
+    ("L'article 279-0 bis A est modifié.", ["279-0 bis A"], "tva"),
+    ("L'article 81A est modifié.", ["81 A"], None),
+    ("L'article 1391B est modifié.", ["1391 B"], "taxe_fonciere"),
+    ("L'article 1518bis est modifié.", ["1518 bis"], "taxe_fonciere"),
+    ("L'article 238bis est modifié.", ["238 bis"], None),
+    ("L'article 200ter est modifié.", ["200 ter"], None),
+    ("L'article 199undecies B est modifié.", ["199 undecies B"], None),
+    ("L'article 278-0bis est modifié.", ["278-0 bis"], "tva"),
+    ("L'article 1er est modifié.", ["1"], None),
+    ("L'article 12 ET du code général des impôts est modifié.", ["12 ET"], None),
+    ("Les articles 12 DE et 13 AB sont modifiés.", ["12 DE", "13 AB"], None),
+    ("LES ARTICLES 12 ET 13 SONT MODIFIÉS.", ["12", "13"], None),
+    ("L'ARTICLE 83 OU, LE CAS ÉCHÉANT, À L'ARTICLE 158 EST MODIFIÉ.", ["83", "158"], None),
+])
+def test_grammaire_v7_frontieres_structurales(texte, attendu, impot):
+    al = [CONTEXTE_CGI, texte]
+    assert Q.citations(al) == [("CGI", n) for n in attendu]
+    if impot:
+        assert impot in Q.impots_cites(Q.citations(al))
+        assert Q.objet_de_l_impot(impot, al)[0]
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("L'article 279 b bis a du code de la sécurité sociale est modifié.", [("CSS", "279")]),
+    ("L'article 279 b bis a du code du travail est modifié.", []),
+    ("L'article 279 b bis a de la loi est modifié.", []),
+    ("L'article 1391B du code du travail est modifié.", []),
+    ("L'article 1518bis de la loi est modifié.", []),
+    ("L'article 278-0bis du code général des impôts est modifié.", [("CGI", "278-0 bis")]),
+    ("L'article 1er de l'ordonnance est modifié.", []),
+    ("Les articles 1391B et 1400 de la loi sont modifiés.", []),
+    ("L'article 197foo du code général des impôts est modifié.", []),
+])
+def test_grammaire_v7_ne_pas_revenir_avant_la_fin_de_reference(texte, attendu):
+    assert Q.citations([CONTEXTE_CGI, texte]) == attendu
+
+
+def test_grammaire_v7_coordination_css():
+    assert Q.citations(["I. – Le code de la sécurité sociale est ainsi modifié :",
+                        "À l'article L. 136-8 et, au III de l'article L. 136-6, le taux est modifié."]) == [
+                            ("CSS", "L. 136-8"), ("CSS", "L. 136-6")]
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("Les articles 12 a, 13 b et 14 C du code général des impôts sont modifiés.", [("CGI", "12"), ("CGI", "13"), ("CGI", "14 C")]),
+    ("Les articles 12 a, 13 b et 14 C du code du travail sont modifiés.", []),
+    ("Les articles 12 ET, 13 AB du code général des impôts sont modifiés.", [("CGI", "12 ET"), ("CGI", "13 AB")]),
+    ("L'article 1391 b ter du même code est modifié.", [("CGI", "1391")]),
+    ("L'article 1391 b ter de ce même code est modifié.", [("CGI", "1391")]),
+    ("L'article 14 de l'ordonnance n° 96-50 est modifié.", [("CRDS", "14")]),
+    ("L'article 197 de l'ordonnance n° 123 est modifié.", []),
+])
+def test_grammaire_v7_liste_et_source(texte, attendu):
+    assert Q.citations([CONTEXTE_CGI, texte]) == attendu
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("L'article 21 de cette loi est ainsi rédigé.", []),
+    ("L'ARTICLE 21 DE CETTE LOI EST AINSI RÉDIGÉ.", []),
+    ("Les articles 12 et 13 de cette ordonnance sont modifiés.", []),
+    ("Il est inséré dans le code des transports un article 87 bis ainsi rédigé :", []),
+    ("Il est inséré dans le code de la sécurité sociale un article L. 136-8 ainsi rédigé :", [("CSS", "L. 136-8")]),
+    ("Il est inséré dans le code général des impôts un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
+    ("L'article 204 Ab est ainsi rédigé :", [("CGI", "204 AB")]),
+    ("L'article 83 Et, à la fin de l'article 158, est modifié.", [("CGI", "83"), ("CGI", "158")]),
+    ("L'article 1382J est modifié.", [("CGI", "1382 J")]),
+    ("L'article 199octies A est complété.", [("CGI", "199 octies A")]),
+    ("L'article 204 Ab du code du travail est modifié.", []),
+    ("L'article 1518bis de cette loi est modifié.", []),
+    ("L'article 39 az du code général des impôts est modifié.", [("CGI", "39")]),
+])
+def test_grammaire_v7_portee_source_et_suffixes_formes_compactes(texte, attendu):
+    assert Q.citations([CONTEXTE_CGI, texte]) == attendu
+
+
+def test_grammaire_v7_renvoi_compact_differe_de_la_modification():
+    texte = ("Par dérogation aux articles 1379 et 1586 du code général des impôts, le produit de la "
+             "composante prévue à l'article 1519D du même code, afférent aux installations, est réparti, "
+             "pour chaque installation, dans les conditions suivantes :")
+    assert set(Q.citations([texte])) == {("CGI", "1379"), ("CGI", "1586"), ("CGI", "1519 D")}
+    assert set(Q.citations_modifiees([texte])) == {("CGI", "1379"), ("CGI", "1586")}
+    direct = [CONTEXTE_CGI, "L'article 1519D est modifié."]
+    assert Q.citations_modifiees(direct) == [("CGI", "1519 D")]
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("L'article 83 de cette même loi est modifié.", []),
+    ("L'article 83 de la même loi est modifié.", []),
+    ("L'article 83 de ce décret est modifié.", []),
+    ("L'article 83 dudit décret est modifié.", []),
+    ("L'article 83 de l'arrêté est modifié.", []),
+    ("L'article 83 de ce code est modifié.", [("CGI", "83")]),
+    ("L'article 83 de la présente loi est modifié.", []),
+    ("Il est inséré dans la loi n° 1 un article 87 bis ainsi rédigé :", []),
+    ("Il est inséré un article 87 bis dans le code des transports ainsi rédigé :", []),
+    ("Il est ajouté un article 87 bis au code des transports ainsi rédigé :", []),
+    ("Il est inséré un article 87 bis dans la loi n° 1 ainsi rédigé :", []),
+    ("Il est inséré un article 1382 J dans le code général des impôts ainsi rédigé :", [("CGI", "1382 J")]),
+    ("Il est inséré un article L. 136-8 au code de la sécurité sociale ainsi rédigé :", [("CSS", "L. 136-8")]),
+    ("Il est inséré dans le code de la sécurité sociale un article L. 136-8 dans le code des transports ainsi rédigé :", []),
+    ("Il est inséré dans le code des transports un article 1382 J au code général des impôts ainsi rédigé :", [("CGI", "1382 J")]),
+    ("L'article 39 AZ du code général des impôts est modifié.", [("CGI", "39 AZ")]),
+])
+def test_grammaire_v7_source_juridique_structure(texte, attendu):
+    assert Q.citations([CONTEXTE_CGI, texte]) == attendu
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("Les articles 83 et 157 bis de ces lois sont complétés.", []),
+    ("Les articles 83 et 157 bis de ces règlements sont complétés.", []),
+    ("L'article 83 de ces codes est modifié.", []),
+    ("L'article 1518bisA est modifié.", [("CGI", "1518 bis A")]),
+    ("L'article 1518 bisA est modifié.", [("CGI", "1518 bis A")]),
+    ("L'article 1518bisA du code du travail est modifié.", []),
+    ("L'article 197fooA est modifié.", []),
+])
+def test_grammaire_v7_pluriels_et_suffixes_enchaines(texte, attendu):
+    assert Q.citations([CONTEXTE_CGI, texte]) == attendu
+
+
+def test_grammaire_v7_fraction_produit_renvoi_feminin():
+    texte = "La fraction du produit définie à l’article 157 bis est répartie entre les collectivités :"
+    assert Q.citations([CONTEXTE_CGI, texte]) == [("CGI", "157 bis")]
+    assert not Q.objet_de_l_impot("impot_revenu", [CONTEXTE_CGI, texte])[0]
+    # En revanche, la modification directe n'est pas un renvoi de répartition.
+    assert Q.objet_de_l_impot("impot_revenu", [CONTEXTE_CGI, "L'article 157 bis est modifié."])[0]
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("Le 1 du I de la section 2 du code général des impôt est complété par un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
+    ("L'article 1382 J du code général des impôt est modifié.", [("CGI", "1382 J")]),
+    ("Article 4L'article 47 est modifié.", [("CGI", "4"), ("CGI", "47")]),
+    ("Article 4L’article 47 est modifié.", [("CGI", "4"), ("CGI", "47")]),
+])
+def test_grammaire_v7_variations_attestees_du_corpus(texte, attendu):
+    assert Q.citations([CONTEXTE_CGI, texte]) == attendu
+
+
+# Une destination de création est soit un texte autonome, soit une subdivision
+# de ce texte. Le livre numéroté n'est pas une nouvelle loi ; un ouvrage juridique
+# autonome (p. ex. le livre des procédures fiscales) l'est. Ces témoins sont
+# exclusivement des formulations inventées, sans données ni noms de personnes.
+CONTEXTE_CIBS = "I. – Le code des impositions sur les biens et services est ainsi modifié :"
+CONTEXTE_CSS = "I. – Le code de la sécurité sociale est ainsi modifié :"
+
+
+@pytest.mark.parametrize("contexte,texte,attendu", [
+    (None, CONTEXTE_CIBS + " 1° Le paragraphe 3 du chapitre III du titre Ier du livre III est complété par un article L. 313-30-1 ainsi rédigé :", [("CIBS", "L. 313-30-1")]),
+    (CONTEXTE_CIBS, "Le paragraphe 3 de la sous-section 2 du chapitre III du livre III est complété par un article L. 313-30-1 ainsi rédigé :", [("CIBS", "L. 313-30-1")]),
+    (CONTEXTE_CGI, "Le chapitre III du titre Ier du livre III est complété par un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
+    (CONTEXTE_CSS, "La section 2 du livre Ier est complétée par un article L. 136-8 ainsi rédigé :", [("CSS", "L. 136-8")]),
+    (CONTEXTE_CGI, "Le titre Ier du livre premier est complété par un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
+    (CONTEXTE_CIBS, "Le titre 1 du livre 3 est complété par un article L. 313-30-1 ainsi rédigé :", [("CIBS", "L. 313-30-1")]),
+    (CONTEXTE_CGI, "Le chapitre III du livre IV bis est complété par un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
+    (CONTEXTE_CGI, "Il est inséré dans le livre III un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
+    (CONTEXTE_CGI, "Il est inséré un article 1382 J dans le livre III ainsi rédigé :", [("CGI", "1382 J")]),
+    (CONTEXTE_CGI, "Il est inséré un article 1382 J dans le chapitre III ainsi rédigé :", [("CGI", "1382 J")]),
+    (CONTEXTE_CGI, "Il est inséré un article 1382 J dans la section 3 du livre III du code des transports ainsi rédigé :", []),
+    (CONTEXTE_CGI, "Il est inséré un article L. 313-30-1 dans le livre III du code des impositions sur les biens et services ainsi rédigé :", [("CIBS", "L. 313-30-1")]),
+    (CONTEXTE_CGI, "Le chapitre III du livre II du code des transports est complété par un article 1382 J ainsi rédigé :", []),
+    (None, "Le code des impositions sur les biens et services, au livre III, est complété par un article L. 313-30-1 ainsi rédigé :", [("CIBS", "L. 313-30-1")]),
+    (CONTEXTE_CGI, "Le livre des procédures fiscales est complété par un article 1382 J ainsi rédigé :", []),
+    (CONTEXTE_CGI, "Le titre Ier du livre des procédures fiscales est complété par un article 1382 J ainsi rédigé :", []),
+    (CONTEXTE_CGI, "Il est inséré un article 1382 J dans le livre des procédures fiscales ainsi rédigé :", []),
+    (CONTEXTE_CGI, "Il est inséré dans le livre Ier de la loi n° 1 un article 1382 J ainsi rédigé :", []),
+    (CONTEXTE_CGI, "Il est inséré dans le code de la sécurité sociale un article L. 136-8 dans le livre Ier ainsi rédigé :", [("CSS", "L. 136-8")]),
+    (CONTEXTE_CGI, "Il est inséré dans le code des transports un article 1382 J dans le livre Ier ainsi rédigé :", []),
+    (CONTEXTE_CIBS, "Il est inséré dans le chapitre III du code des transports un article 1382 J dans le livre III du code général des impôts ainsi rédigé :", [("CGI", "1382 J")]),
+    (None, "Il est inséré dans le livre III un article 1382 J ainsi rédigé :", []),
+    (None, "Il est inséré un article L. 313-30-1 dans le chapitre III du livre III du code des impositions sur les biens et services ainsi rédigé :", [("CIBS", "L. 313-30-1")]),
+    (None, "Le livre III du code général des impôts est complété par un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
+    (CONTEXTE_CGI, "Le code des transports est complété par un article L. 136-8 dans le livre III du code de la sécurité sociale ainsi rédigé :", [("CSS", "L. 136-8")]),
+    (CONTEXTE_CGI, "Le livre 1 du règlement n° 123 est complété par un article 1382 J ainsi rédigé :", []),
+    (CONTEXTE_CGI, "Le chapitre du livre II et du titre IV est complété par un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
+    (None, "Les livres Ier et II du code général des impôts sont complétés par deux articles 1382 J et 1382 K ainsi rédigés :", [("CGI", "1382 J"), ("CGI", "1382 K")]),
+    (CONTEXTE_CGI, "Le livre des procédures fiscales, au livre III, est complété par un article 1382 J ainsi rédigé :", []),
+    (CONTEXTE_CGI, "Le livre premier est complété par un article 1382 J ainsi rédigé :", [("CGI", "1382 J")]),
+    (CONTEXTE_CGI, "II. – Le livre III est complété par un article 1382 J ainsi rédigé :", []),
+])
+def test_creation_destination_texte_ou_subdivision(contexte, texte, attendu):
+    alineas = [contexte, texte] if contexte else [texte]
+    assert Q.citations(alineas) == attendu
+    assert Q.citations_modifiees(alineas) == attendu
+
+
+def test_creation_subdivision_objet_fiscal():
+    alcool = [CONTEXTE_CIBS, "Le chapitre III du livre III est complété par un article L. 313-30-1 ainsi rédigé :"]
+    foncier = [CONTEXTE_CGI, "Le chapitre III du livre III est complété par un article 1382 J ainsi rédigé :"]
+    assert Q.objet_de_l_impot("alcool", alcool)[0]
+    assert Q.objet_de_l_impot("taxe_fonciere", foncier)[0]
+    assert not Q.objet_de_l_impot("taxe_fonciere", [CONTEXTE_CGI, "Le livre des procédures fiscales est complété par un article 1382 J ainsi rédigé :"])[0]
