@@ -60,7 +60,32 @@ const DETAIL_COMMUNE: [string, string][] = [
 
 function lire(b: Budgets, eur: Record<string, (number | null)[]>, an: string, k: string): number | null {
   const v = eur[an]?.[b.agregats.indexOf(k)]
-  return typeof v === 'number' ? v : null
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+/** Dernier exercice dont le total est publié ; un tableau partiel plus récent n'efface pas un total antérieur.
+ * Les autres agrégats et la population seront lus exclusivement dans l'exercice retenu. Zéro est un montant publié. */
+function lectureBudget(b: Budgets, c: Budgets['collectivites'][string]) {
+  const annees = [...b.annees].sort().reverse().filter((a) => c.eur[a] !== undefined)
+  const an = annees.find((a) => lire(b, c.eur, a, 'depenses_totales') !== null)
+  return {
+    an,
+    total: an === undefined ? null : lire(b, c.eur, an, 'depenses_totales'),
+    partiels: an === undefined ? annees : annees.slice(0, annees.indexOf(an)),
+  }
+}
+
+function avertissementBudget(lecture: ReturnType<typeof lectureBudget>): string {
+  if (!lecture.partiels.length) return ''
+  const exercices = lecture.partiels.length === 1 ? 'Exercice' : 'Exercices'
+  return `${exercices} ${lecture.partiels.join(', ')} : total des dépenses non publié.${
+    lecture.an === undefined ? '' : ` Les chiffres présentés concernent l’exercice ${lecture.an}.`
+  }`
+}
+
+function populationPubliee(c: Budgets['collectivites'][string], an: string): number | null {
+  const pop = c.population[an]
+  return Number.isFinite(pop) && pop > 0 ? pop : null
 }
 
 /** Règle « chiffre calculé par le site » (docs/NEUTRALITE.md, règle 11) : montant de l'année divisé par la population
@@ -68,10 +93,12 @@ function lire(b: Budgets, eur: Record<string, (number | null)[]>, an: string, k:
 export const METHODE_PAR_HABITANT = 'montant de l’année divisé par la population de la même année, publiée avec les comptes par l’OFGL'
 
 export function blocBudget(b: Budgets, c: Budgets['collectivites'][string], titre: string, cle: boolean, niveau?: NiveauCollectivite): string {
-  const an = [...b.annees].reverse().find((a) => c.eur[a]) ?? b.annees[b.annees.length - 1]
-  const total = lire(b, c.eur, an, 'depenses_totales')
-  if (total === null || total <= 0) return `<h2>${pastilleNiveau(niveau)}${h(titre)}</h2>${absent()}`
-  const pop = c.population[an]
+  const lecture = lectureBudget(b, c)
+  const { an, total } = lecture
+  const avertissement = avertissementBudget(lecture)
+  const note = avertissement ? `<p class="aide">${h(avertissement)}</p>` : ''
+  if (an === undefined || total === null) return `<h2>${pastilleNiveau(niveau)}${h(titre)}</h2>${note}${absent()}`
+  const pop = populationPubliee(c, an)
   const rec = lire(b, c.eur, an, 'recettes_fonctionnement')
   const etat = lire(b, c.eur, an, 'concours_etat')
   const impots = lire(b, c.eur, an, 'impots_locaux')
@@ -79,23 +106,25 @@ export function blocBudget(b: Budgets, c: Budgets['collectivites'][string], titr
   const lignes = DEPENSES.map(([k, n]) => ({ n, v: lire(b, c.eur, an, k) ?? 0 })).filter((x) => x.v !== 0)
   // Les postes listés ne couvrent pas tout : l'écart avec le total a sa ligne. Il est négatif quand les postes publiés
   // dépassent le total (corrections comptables), et le signe est alors gardé.
+  const repartition = total > 0
   const reste = total - lignes.reduce((s, x) => s + x.v, 0)
-  if (Math.abs(reste) >= 1) lignes.push({ n: reste > 0 ? 'Autres dépenses' : 'Autres (solde négatif)', v: reste })
+  if (repartition && Math.abs(reste) >= 1) lignes.push({ n: reste > 0 ? 'Autres dépenses' : 'Autres (solde négatif)', v: reste })
   const part = (x: number) => (x < 0 ? `-${sur100(-x)}` : sur100(x))
   return `<h2>${pastilleNiveau(niveau)}${h(titre)}</h2>
 <div class="carte"${cle ? ' data-cle' : ''}${niveau ? ` data-niveau="${niveau}"` : ''}>
+  ${note}
   <p class="grand-chiffre">${cle ? surligne(eurLisible(total)) : h(eurLisible(total))}</p>
-  <p class="sous-chiffre">de dépenses en ${h(an)}${pop ? `, soit ${h(eur(total / pop))} par habitant` : ''}. Sur 100 € dépensés :</p>
-  ${barres(
+  <p class="sous-chiffre">de dépenses en ${h(an)}${pop ? `, soit ${h(eur(total / pop))} par habitant` : ''}.${repartition ? ' Sur 100 € dépensés :' : ''}</p>
+  ${repartition ? barres(
     lignes.map((x) => ({ nom: x.n, valeur: x.v, texte: part((x.v / total) * 100), detail: eurLisible(x.v) })),
     undefined,
     `Dépenses de ${c.nom}, en euros sur 100 €`,
     -1,
-  )}
-  ${Math.abs(reste) >= 1 ? `<p class="aide">Ligne « Autres » : ${badgeCalcule('total des dépenses moins les postes listés au-dessus, même année et même collectivité')}</p>` : ''}
+  ) : `<p class="aide">Répartition sur 100 € non calculable : le total des dépenses est ${total === 0 ? 'nul' : 'négatif'}.</p>`}
+  ${repartition && Math.abs(reste) >= 1 ? `<p class="aide">Ligne « Autres » : ${badgeCalcule('total des dépenses moins les postes listés au-dessus, même année et même collectivité')}</p>` : ''}
   <ul>
-    ${impots !== null && rec ? `<li>Impôts locaux perçus : ${h(eurLisible(impots))}, soit ${h(sur100((impots / rec) * 100))} sur 100 € de recettes de fonctionnement.</li>` : ''}
-    ${etat !== null && rec ? `<li>Versé par l’État (dotations, compensations) : ${h(eurLisible(etat))}, soit ${h(sur100((etat / rec) * 100))} sur 100 € de recettes de fonctionnement.</li>` : ''}
+    ${impots !== null ? `<li>Impôts locaux perçus : ${h(eurLisible(impots))}${rec !== null && rec > 0 ? `, soit ${h(sur100((impots / rec) * 100))} sur 100 € de recettes de fonctionnement` : ''}.</li>` : ''}
+    ${etat !== null ? `<li>Versé par l’État (dotations, compensations) : ${h(eurLisible(etat))}${rec !== null && rec > 0 ? `, soit ${h(sur100((etat / rec) * 100))} sur 100 € de recettes de fonctionnement` : ''}.</li>` : ''}
     ${dette !== null ? `<li>Dette en cours : ${h(eurLisible(dette))}${pop ? ` (${h(eur(dette / pop))} par habitant)` : ''}.</li>` : ''}
   </ul>
   ${pop ? `<p class="aide">Montants par habitant : ${badgeCalcule(METHODE_PAR_HABITANT)}</p>` : ''}
@@ -105,16 +134,16 @@ export function blocBudget(b: Budgets, c: Budgets['collectivites'][string], titr
 
 /** Trois chiffres clés d'une collectivité, en cartes : par habitant, total, versé par l'État. */
 export function clesBudget(b: Budgets, c: Budgets['collectivites'][string]): string {
-  const an = [...b.annees].reverse().find((a) => c.eur[a]) ?? b.annees[b.annees.length - 1]
-  const total = lire(b, c.eur, an, 'depenses_totales')
-  if (total === null || total <= 0) return ''
-  const pop = c.population[an]
+  const lecture = lectureBudget(b, c)
+  const { an, total } = lecture
+  if (an === undefined || total === null) return ''
+  const pop = populationPubliee(c, an)
   const etat = lire(b, c.eur, an, 'concours_etat')
   const dette = lire(b, c.eur, an, 'encours_dette')
   const items = [
     pop ? `<li class="cle-famille"><strong>${h(eur(total / pop))}</strong><span>dépensés par habitant en ${h(an)}</span>${badgeCalcule(METHODE_PAR_HABITANT)}</li>` : '',
-    etat !== null ? `<li><strong>${h(eurLisible(etat))}</strong><span>versés par l’État : dotations et compensations</span>${badgeStatut('trace')}</li>` : '',
-    dette !== null ? `<li><strong>${h(eurLisible(dette))}</strong><span>de dette en cours${pop ? `, soit ${h(eur(dette / pop))} par habitant` : ''}</span>${badgeStatut('trace')}</li>` : '',
+    etat !== null ? `<li><strong>${h(eurLisible(etat))}</strong><span>versés par l’État en ${h(an)} : dotations et compensations</span>${badgeStatut('trace')}</li>` : '',
+    dette !== null ? `<li><strong>${h(eurLisible(dette))}</strong><span>de dette en cours en ${h(an)}${pop ? `, soit ${h(eur(dette / pop))} par habitant` : ''}</span>${badgeStatut('trace')}</li>` : '',
   ].filter(Boolean)
   return items.length ? `<ul class="cles" aria-label="Chiffres clés de ${h(c.nom)}">${items.join('')}</ul>` : ''
 }
