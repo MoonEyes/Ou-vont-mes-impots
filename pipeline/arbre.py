@@ -47,11 +47,37 @@ def _slug(chemin: list[str]) -> str:
     return re.sub(r"[^0-9A-Za-z_-]+", "-", "_".join(chemin)).strip("-")
 
 
+def _verifier_adresses(racine: dict, decoupe_apres: str) -> None:
+    """Refuse les collisions d'identifiants ou de fichiers avant toute écriture.
+    Les chemins déjà publiés ne sont pas renommés ; une ambiguïté est un échec.
+    """
+    ids = set()
+    fichiers = {"racine.json": []}
+
+    def visiter(n: dict, chemin: list[str], coupe: bool) -> None:
+        nid = "/".join(chemin) or "racine"
+        if nid in ids:
+            raise ValueError(f"Arbre : identifiant ambigu {nid!r}")
+        ids.add(nid)
+        enfants = n["enfants"].values()
+        if coupe and enfants:
+            fichier = f"{_slug(chemin)}.json"
+            cle_fichier = fichier.casefold()  # même adresse sur un poste insensible à la casse
+            if cle_fichier in fichiers:
+                raise ValueError(f"Arbre : fichier {fichier!r} ambigu entre {fichiers[cle_fichier]!r} et {chemin!r}")
+            fichiers[cle_fichier] = chemin
+        for e in enfants:
+            visiter(e, chemin + [e["cle"]], not coupe and e["niveau"] == decoupe_apres)
+
+    visiter(racine, [], False)
+
+
 def ecrire(racine: dict, nom_racine: str, decoupe_apres: str, dossier: Path, entete: dict | None = None) -> dict:
     """Serialise l'arbre, decoupe en fichiers, et renvoie des statistiques de controle.
 
     `entete` (ex. {"millesime": ..., "source": ...}) est recopie en tete de chaque fichier ecrit.
     """
+    _verifier_adresses(racine, decoupe_apres)
     entete = entete or {}
     dossier.mkdir(parents=True, exist_ok=True)
     for old in dossier.glob("*.json"):
