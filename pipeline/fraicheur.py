@@ -84,9 +84,9 @@ STATUTS = {
     },
     "non_verifiee": {
         "libelle": "non vérifiée",
-        "definition": "Aucune collecte datée et réussie n'est enregistrée pour cette source (collecte faite par le "
-                      "module de la page sans trace datée, collecte en erreur ou jamais lancée) : le site ne peut pas "
-                      "dire si elle est à jour.",
+        "definition": "Aucune collecte datée et réussie n'est enregistrée, ou la dernière collecte est en erreur "
+                      "ou n'a vérifié aucune ressource, sans refus ou indisponibilité reconnu : le site ne peut pas "
+                      "dire si la source est à jour. La date d'une collecte réussie précédente peut être conservée.",
     },
 }
 ORDRE_STATUTS = list(STATUTS)
@@ -791,8 +791,16 @@ def collecte(E: Entrees, s: dict, pages: dict) -> dict:
         st = m.get("statut")
         r["statut_collecte"] = st
         if st in ("ok", "partiel"):
+            echecs = [str(f.get("erreur") or "") for f in m.get("erreurs_fichiers") or [] if isinstance(f, dict)]
+            fichiers = m.get("fichiers") or []
+            if fichiers and all(isinstance(f, dict) and f.get("donnees_anterieures") is True for f in fichiers):
+                # Garder le statut de collecte (et donc le code de sortie), sans dater un échec comme un succès.
+                r.update(partiel=True, aucune_verification=True,
+                         constat="aucune ressource vérifiée ; copies antérieures conservées")
+                if any(ACCES.search(x) for x in echecs):
+                    r["acces"] = "refus"
+                return r
             r["derniere_collecte"] = r["derniere_verification"]
-            echecs = [f.get("erreur", "") for f in m.get("erreurs_fichiers") or [] if isinstance(f, dict)]
             if st == "partiel":
                 r["partiel"] = True
                 n_refus = sum(1 for x in echecs if ACCES.search(x))
@@ -800,6 +808,8 @@ def collecte(E: Entrees, s: dict, pages: dict) -> dict:
                                 + (f", dont {n_refus} refusée(s) ou indisponible(s), non contournée(s)" if n_refus else ""))
             return r
         err = str(m.get("erreur") or "")
+        if st in ("erreur", "delai_depasse"):
+            r["aucune_verification"] = True
         if st == "delai_depasse" or ACCES.search(err):
             r["acces"] = "refus"
         r["constat"] = _constat_court(err) or st
@@ -851,6 +861,11 @@ def _statut_source(c: dict, prochaine: dict | None, date_ref: str) -> tuple[str,
         return "en_retard", (f"Édition « {prochaine['edition']} » attendue au plus tard le "
                              f"{date_longue(prochaine['date'])} selon le calendrier officiel : elle ne figure pas dans "
                              f"les données collectées au {date_longue(date_ref)}.")
+    if c.get("aucune_verification"):
+        texte = f"Dernière tentative de collecte le {quand} : {c['constat']}."
+        if c["derniere_collecte"]:
+            texte += f" Dernière collecte réussie le {date_longue(c['derniere_collecte'])}."
+        return "non_verifiee", texte
     if c["derniere_collecte"]:
         texte = f"Dernière collecte réussie le {date_longue(c['derniere_collecte'])}"
         if c["origine"] == "verification":

@@ -308,12 +308,12 @@ def test_migration_entrepot_local(lac):
 
 def test_collecte_flux_reutilise_un_fichier_stocke_sans_le_retelecharger(lac, monkeypatch):
     monkeypatch.setattr(C, "STOCKE_A_DISTANCE", True)
-    vieux = {"chemin": "data/lake/etat/x.csv", "octets": 5, "signature": "sig1",
+    vieux = {"chemin": "data/lake/etat/x.csv", "octets": 5, "signature": "sig1", "sha256": "abc",
              "stockage": {"sha256_brut": "abc", "objets": [{"url": "s3://pub/etat/x/2026-11-09/x.csv.parquet"}]}}
-    assert C._fichier_reutilisable(vieux, "sig1")
-    assert not C._fichier_reutilisable({**vieux, "envoi_en_attente": True}, "sig1")
+    assert C._fichier_reutilisable(vieux, "sig1", C.ROOT / vieux["chemin"])
+    assert not C._fichier_reutilisable({**vieux, "envoi_en_attente": True}, "sig1", C.ROOT / vieux["chemin"])
     monkeypatch.setattr(C, "STOCKE_A_DISTANCE", False)
-    assert not C._fichier_reutilisable(vieux, "sig1")
+    assert not C._fichier_reutilisable(vieux, "sig1", C.ROOT / vieux["chemin"])
 
 
 def test_collecte_flux_requete_conditionnelle_sans_fichier_local(lac, monkeypatch):
@@ -323,7 +323,8 @@ def test_collecte_flux_requete_conditionnelle_sans_fichier_local(lac, monkeypatc
     def route(h, p):
         vu.update(h)
         return FauxResp(304)
-    res = C.telecharger(client({"u": route}), "u", lac / "x.csv", ancien={"etag": '"e1"'})
+    res = C.telecharger(client({"u": route}), "u", lac / "x.csv", ancien={"etag": '"e1"', "sha256": "abc", "octets": 5,
+                        "stockage": {"sha256_brut": "abc", "objets": [{"url": "s3://pub/fictif"}]}})
     assert res == {"inchange": True} and vu["If-None-Match"] == '"e1"'
 
 
