@@ -32,7 +32,7 @@ def _publier_ne_prend_que_les_donnees(steps: list[dict]) -> None:
             action = s["uses"].split("@")[0]
             assert action in ("actions/checkout", "actions/download-artifact"), action
             if action == "actions/download-artifact":
-                assert s.get("with") == {"name": "donnees"}, s.get("with")
+                assert s.get("with") == {"name": "donnees", "path": "${{ runner.temp }}/donnees"}, s.get("with")
         for interdit in ("gh run download", "gh api", "artifact", "/zip"):
             assert interdit not in s.get("run", ""), interdit
 
@@ -69,7 +69,7 @@ def test_seuls_le_resume_le_journal_et_le_correctif_valide_sont_joints():
         "journal": (["data/lake/_cache/tout/journal.json", "site/data/mise_a_jour.json", "schema_drift.md"], "always()"),
         "refus-noms-seulement": (["${{", "runner.temp", "}}/refus.txt"],
                                  "failure() && steps.refus.outcome == 'success'"),
-        "donnees": (["donnees.patch"], "steps.correctif.outputs.publiable == 'oui'"),
+        "donnees": (["donnees.bundle"], "steps.correctif.outputs.publiable == 'oui'"),
     }
     refus = next(s for s in _envois() if s["with"]["name"] == "refus-noms-seulement")
     assert refus["with"]["retention-days"] == 3

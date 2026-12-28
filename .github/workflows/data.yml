@@ -4,8 +4,9 @@ name: Mise a jour des donnees
 # sources inaccessibles notees dans site/data/mise_a_jour.json sans faire echouer la semaine).
 # Pattern "git scraping" en deux jobs (docs/AUDIT_SECURITE.md, constat I2) :
 #   produire : lecture seule, sans jeton d'ecriture ; execute le code sur les donnees externes, valide
-#              (Frictionless, contrat --strict, pytest complet) puis livre un correctif de donnees en artifact ;
-#   publier  : seul a pouvoir ecrire ; n'execute aucun code du pipeline, verifie que le correctif ne touche que
+#              (Frictionless, contrat --strict, pytest complet) puis livre les donnees en artifact (bundle git
+#              d'un commit : pas de limite de taille, contrairement a un correctif lu par git apply, 1023 Mio) ;
+#   publier  : seul a pouvoir ecrire ; n'execute aucun code du pipeline, verifie que le bundle ne touche que
 #              data/raw, data/processed, site/data et docs/datapackage, puis committe et pousse.
 # Pas de commit si seuls genere_le (meta.json) ou le rapport de passage (mise_a_jour.json) changent.
 # Le workflow "Site (GitHub Pages)" (pages.yml) se declenche apres celui-ci (workflow_run).
@@ -193,7 +194,8 @@ jobs:
           if python pipeline/tout.py changements > changements.txt; then
             printf 'Fichiers modifies :\n'; cat changements.txt
             git add -- data/raw data/processed site/data docs/datapackage
-            git diff --cached --binary -- data/raw data/processed site/data docs/datapackage > donnees.patch
+            git -c user.name=data-bot -c user.email=data-bot@invalid commit -q -m donnees
+            git bundle create -q donnees.bundle HEAD ^HEAD^
             echo "publiable=oui" >> "$GITHUB_OUTPUT"
           else
             echo "Aucune donnee modifiee (seuls genere_le ou le rapport de passage ont change) : pas de commit."
@@ -204,7 +206,7 @@ jobs:
         if: steps.correctif.outputs.publiable == 'oui'
         with:
           name: donnees
-          path: donnees.patch
+          path: donnees.bundle
           retention-days: 7
 
       - name: Sortie en erreur si une etape a echoue (apres publication des etapes reussies)
@@ -238,15 +240,19 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: donnees
+          path: ${{ runner.temp }}/donnees   # hors du dossier de travail : rien de l'artifact ne s'y melange
 
       - name: Verifier le correctif (chemins de donnees seulement, aucun lien symbolique)
         run: |
           set -euo pipefail
-          git apply --numstat donnees.patch | cut -f3- > chemins.txt
+          # fsck : refuse les arbres mal formes (entrees en double, « .. », « .git ») ; un bundle tronque echoue ici
+          git -c fetch.fsckObjects=true fetch --quiet --no-tags "$RUNNER_TEMP/donnees/donnees.bundle" HEAD
+          git diff --ignore-submodules=none --numstat -M HEAD FETCH_HEAD | cut -f3- > chemins.txt
+          test -s chemins.txt
           if grep -vE '^(data/raw/|data/processed/|site/data/|docs/datapackage/)' chemins.txt; then
             echo "::error::le correctif touche un chemin hors donnees : refuse"; exit 1
           fi
-          if git apply --summary donnees.patch | grep -E 'mode 120000|=>'; then
+          if git diff --ignore-submodules=none --summary -M HEAD FETCH_HEAD | grep -E 'mode 120000|=>'; then
             echo "::error::lien symbolique ou renommage dans le correctif : refuse"; exit 1
           fi
           wc -l < chemins.txt
@@ -254,8 +260,8 @@ jobs:
       - name: Committer et pousser
         run: |
           set -euo pipefail
-          git apply --index donnees.patch
-          rm -f donnees.patch chemins.txt
+          git read-tree -m -u HEAD FETCH_HEAD   # exactement l'arbre verifie ci-dessus, suppressions comprises
+          rm -f chemins.txt
           git config user.name "data-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -q -m "data: mise a jour automatique $(date -u +%Y-%m-%d)"
