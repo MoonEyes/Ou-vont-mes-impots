@@ -32,7 +32,7 @@ def _publier_ne_prend_que_les_donnees(steps: list[dict]) -> None:
             action = s["uses"].split("@")[0]
             assert action in ("actions/checkout", "actions/download-artifact"), action
             if action == "actions/download-artifact":
-                assert s.get("with") == {"name": "donnees"}, s.get("with")
+                assert s.get("with") == {"name": "donnees", "path": "${{ runner.temp }}/donnees"}, s.get("with")
         for interdit in ("gh run download", "gh api", "artifact", "/zip"):
             assert interdit not in s.get("run", ""), interdit
 

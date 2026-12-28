@@ -34,7 +34,22 @@ def git(cwd, *args) -> str:
 def etape(script: str, cwd: Path) -> subprocess.CompletedProcess:
     env = {k: v for k, v in ENV.items() if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}   # comme le runner
     return subprocess.run(["bash", "-e", "-c", script], cwd=cwd, capture_output=True, text=True,
-                          env={**env, "GITHUB_OUTPUT": str(cwd.parent / "sortie.txt")})
+                          env={**env, "GITHUB_OUTPUT": str(cwd.parent / "sortie.txt"),
+                               "RUNNER_TEMP": str(temporaire(cwd))})
+
+
+def temporaire(depot: Path) -> Path:
+    return depot.parent / f"temp-{depot.name}"
+
+
+def artefact(publier: Path) -> Path:
+    """Là où « publier » dépose l'artifact (hors de son dossier de travail)."""
+    return temporaire(publier) / "donnees" / "donnees.bundle"
+
+
+def transmettre(produire: Path, publier: Path) -> None:
+    artefact(publier).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(produire / "donnees.bundle", artefact(publier))
 
 
 def ecrire(depot: Path, chemin: str, contenu: str) -> None:
@@ -68,7 +83,7 @@ def monter(tmp: Path, fichiers: dict[str, str]) -> tuple[Path, Path, Path]:
 def produire_et_transmettre(produire: Path, publier: Path) -> None:
     r = etape(PRODUIRE, produire)
     assert r.returncode == 0, r.stderr
-    shutil.copy(produire / "donnees.bundle", publier)
+    transmettre(produire, publier)
 
 
 def refuse(origine: Path, publier: Path) -> str:
@@ -133,7 +148,7 @@ def artefact_hostile(produire: Path, publier: Path) -> None:
     """Un bundle que l'étape honnête ne fabriquerait pas : commit de tout ce qui est dans l'index."""
     git(produire, "commit", "-qm", "h")
     git(produire, "bundle", "create", "-q", "donnees.bundle", "HEAD", "^HEAD^")
-    shutil.copy(produire / "donnees.bundle", publier)
+    transmettre(produire, publier)
 
 
 @pytest.mark.parametrize("chemin", [".github/x.yml", "pipeline/tout.py", "site/index.html", "site/data-bis/a",
@@ -169,8 +184,19 @@ def test_arbre_mal_forme_refuse(tmp_path, noms):
     racine = arbre([(m, n, site if n == "site" else o) for m, n, o in lire("HEAD")])
     git(produire, "reset", "-q", "--soft", git(produire, "commit-tree", racine, "-p", "HEAD", "-m", "h"))
     git(produire, "bundle", "create", "-q", "donnees.bundle", "HEAD", "^HEAD^")
-    shutil.copy(produire / "donnees.bundle", publier)
+    transmettre(produire, publier)
     refuse(origine, publier)
+
+
+def test_la_verification_voit_tous_les_sous_modules(tmp_path):
+    """Un réglage du dossier de travail ne doit retirer aucune entrée de l'écart contrôlé."""
+    origine, produire, publier = monter(tmp_path, BASE)
+    ecrire(produire, "site/data/a.json", '{"v": 2}\n')
+    git(produire, "add", "-A", "--", "site/data")
+    git(produire, "update-index", "--add", "--cacheinfo", f"160000,{git(produire, 'rev-parse', 'HEAD')},module")
+    artefact_hostile(produire, publier)
+    ecrire(publier, ".gitmodules", '[submodule "module"]\n\tpath = module\n\turl = ./module\n\tignore = all\n')
+    assert "hors donnees" in refuse(origine, publier)
 
 
 @pytest.mark.parametrize("abimer", [
@@ -183,7 +209,7 @@ def test_artefact_incomplet_refuse(tmp_path, abimer):
     origine, produire, publier = monter(tmp_path, BASE)
     ecrire(produire, "site/data/a.json", '{"v": 2}\n')
     produire_et_transmettre(produire, publier)
-    abimer(publier / "donnees.bundle")
+    abimer(artefact(publier))
     refuse(origine, publier)
 
 
