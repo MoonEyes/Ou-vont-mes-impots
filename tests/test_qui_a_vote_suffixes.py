@@ -414,3 +414,121 @@ def test_creation_subdivision_objet_fiscal():
     assert Q.objet_de_l_impot("alcool", alcool)[0]
     assert Q.objet_de_l_impot("taxe_fonciere", foncier)[0]
     assert not Q.objet_de_l_impot("taxe_fonciere", [CONTEXTE_CGI, "Le livre des procédures fiscales est complété par un article 1382 J ainsi rédigé :"])[0]
+
+
+# Refus 8124569540 : témoin exact des quatorze créations inventées par le juge.
+_CGI_V9 = "Le code général des impôts est ainsi modifié :"
+_CIBS_V9 = "Le code des impositions sur les biens et services est ainsi modifié :"
+
+@pytest.mark.parametrize("contexte,texte,attendu,impot", [
+(_CGI_V9,"Au chapitre Ier du même code, il est inséré un article 1383 bis ainsi rédigé :",[("CGI","1383 bis")],"taxe_fonciere"),
+(_CGI_V9,"Le même code est complété par un article 1520 bis ainsi rédigé :",[("CGI","1520 bis")],"teom"),
+(_CGI_V9,"1° La section V du chapitre Ier du titre II de la première partie du livre Ier du même code est complétée par un article 1391 F ainsi rédigé :",[("CGI","1391 F")],"taxe_fonciere"),
+(_CGI_V9,"Au livre Ier du code précité, il est inséré un article 1383 bis ainsi rédigé :",[("CGI","1383 bis")],"taxe_fonciere"),
+(_CGI_V9,"1° La section II du même code est complétée par un article 278-0 ter ainsi rédigé :",[("CGI","278-0 ter")],"tva"),
+(_CGI_V9,"Après l'article 1019 du même code, il est inséré un article 1382 J ainsi rédigé :",[("CGI","1019"),("CGI","1382 J")],"taxe_fonciere"),
+(_CGI_V9,"1° Après l'article 278-0 bis du même code, il est inséré un article 278-0 ter ainsi rédigé :",[("CGI","278-0 bis"),("CGI","278-0 ter")],None),
+(_CIBS_V9,"Après l'article L. 314-24 du même code, il est inséré un article L. 314-24-1 ainsi rédigé :",[("CIBS","L. 314-24"),("CIBS","L. 314-24-1")],None),
+(_CGI_V9,"Dans la même section, dans sa rédaction résultant de la loi n° 2025-127 du 14 février 2025, il est inséré un article 1382 J ainsi rédigé :",[("CGI","1382 J")],"taxe_fonciere"),
+(_CGI_V9,"À compter de l'entrée en vigueur du décret prévu au II, il est inséré un article 1382 J ainsi rédigé :",[("CGI","1382 J")],"taxe_fonciere"),
+(None,"Le code général des impôts, dans sa rédaction résultant de la loi n° 2025-127, est complété par un article 1382 J ainsi rédigé :",[("CGI","1382 J")],"taxe_fonciere"),
+(_CGI_V9,"Il est inséré, après l'article 197, un article 197-1 ainsi rédigé :",[("CGI","197-1"),("CGI","197")],None),
+(_CGI_V9,"Est inséré après l'article 1383 un article 1383 bis ainsi rédigé :",[("CGI","1383 bis"),("CGI","1383")],None),
+(_CGI_V9,"Sont insérés, à la suite de l'article 1520, deux articles 1520 bis et 1520 ter ainsi rédigé :",[("CGI","1520 bis"),("CGI","1520 ter"),("CGI","1520")],None),
+])
+def test_creation_v9_refus_exact(contexte, texte, attendu, impot):
+    alineas = [contexte, texte] if contexte else [texte]
+    assert Q.citations(alineas) == attendu
+    if impot:
+        assert Q.objet_de_l_impot(impot, alineas)[0]
+
+
+# Produit cartésien de rôles juridiques : cible, anaphore, contexte, version/date,
+# renvoi et repère. Chaque attendu vient de la destination explicitement posée
+# par le générateur, jamais de la sortie du parseur. Fixtures fictives.
+def _cas_creation_v9():
+    import itertools
+    codes={'CGI':'code général des impôts','CSS':'code de la sécurité sociale','CIBS':'code des impositions sur les biens et services'}
+    ctxs={None:None,**{c:'Le '+n+' est ainsi modifié :' for c,n in codes.items()}}
+    created={'CGI':'1382 J','CSS':'L. 136-8 bis','CIBS':'L. 314-24-1',None:'1382 J'}
+    cases=[]
+    for ctx,meta,ana in itertools.product(ctxs,['','dans sa rédaction résultant de la loi n° 1, ','dans sa version issue de l’article 2 de la loi n° 1, ','à compter de l’entrée en vigueur du décret prévu au II, '],['du même code','du code précité','de ce code']):
+     a=created[ctx];cases.append((ctx,f'Au chapitre Ier {ana}, {meta}il est inséré un article {a} ainsi rédigé :',[(ctx,a)] if ctx else []))
+    for ctx,target,meta in itertools.product(ctxs,[*codes,'foreign'],['',', dans sa rédaction issue de la loi n° 1,',', conformément à la loi n° 1,',', dans les conditions prévues à l’article 2 du code des transports,']):
+     c=codes.get(target,'code des transports');a=created.get(target,'1382 J')
+     cases.append((ctx,f'Le {c}{meta} est complété par un article {a} ainsi rédigé :',[(target,a)] if target in codes else []))
+    for ctx,target in itertools.product(ctxs,[*codes,'foreign']):
+     c=codes.get(target,'code des transports');a=created.get(target,'1382 J')
+     cases.append((ctx,f'Il est inséré un article {a} dans le livre III du {c} ainsi rédigé :',[(target,a)] if target in codes else []))
+    for ctx in ['CGI','CSS','CIBS']:
+     a=created[ctx];rep={'CGI':'197','CSS':'L. 136-7','CIBS':'L. 314-24'}[ctx]
+     cases.append((ctx,f'Il est inséré, après l’article {rep}, un article {a} ainsi rédigé :',[(ctx,a),(ctx,rep)]))
+     cases.append((ctx,f'Après l’article {rep} du même code, il est inséré un article {a} ainsi rédigé :',[(ctx,rep),(ctx,a)]))
+     cases.append((ctx,f'Il est inséré, après l’article {rep}, un article {a} dans le code des transports ainsi rédigé :',[(ctx,rep)]))
+     cases.append((ctx,f'Il est inséré, après l’article {rep} du code des transports, un article {a} dans le {codes[ctx]} ainsi rédigé :',[(ctx,a)]))
+    for ctx in ctxs:
+     a=created[ctx]
+     for text in [f"Il est inséré un article {a} dans le même code ainsi rédigé :",f"Il est inséré un article {a} dans ce code ainsi rédigé :",f"Il est inséré un article {a} au chapitre Ier du code susvisé ainsi rédigé :"]:
+      cases.append((ctx,text,[(ctx,a)] if ctx else []))
+     for target in ['foreign',*codes]:
+      n=codes.get(target,'code des transports');num=created.get(target,'1382 J')
+      cases.append((ctx,f"Le {n} est complété par un article {num} dans ce code ainsi rédigé :",[(target,num)] if target in codes else []))
+      cases.append((ctx,f"Il est inséré un article {num} dans le livre III du {n}, dans sa rédaction résultant de la loi n° 1, ainsi rédigé :",[(target,num)] if target in codes else []))
+    return [(ctxs[ctx], texte, attendu) for ctx, texte, attendu in cases]
+
+
+@pytest.mark.parametrize("contexte,texte,attendu", _cas_creation_v9())
+def test_creation_v9_combinations(contexte, texte, attendu):
+    alineas = [contexte, texte] if contexte else [texte]
+    assert Q.citations(alineas) == attendu
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("Le code général des impôts, dans les conditions prévues à l'article L. 136-8 du code de la sécurité sociale, est complété par un article 1382 J ainsi rédigé :", [("CSS", "L. 136-8"), ("CGI", "1382 J")]),
+    ("Le code général des impôts, dans sa rédaction résultant de l'article L. 136-8 du code de la sécurité sociale, est complété par un article 1382 J ainsi rédigé :", [("CSS", "L. 136-8"), ("CGI", "1382 J")]),
+    ("Il est inséré, après l'article L. 136-8 du code de la sécurité sociale, un article 1382 J dans le code des transports ainsi rédigé :", [("CSS", "L. 136-8")]),
+    ("La section V du code des transports, dans sa rédaction résultant de la loi n° 1, est complétée par un article 1382 J ainsi rédigé :", []),
+])
+def test_creation_v9_renvoi_ne_prend_pas_la_destination(texte, attendu):
+    assert Q.citations([_CGI_V9, texte]) == attendu
+
+
+# Provenance relative, intitulé de loi, coordination de destinations et verbe
+# de création : le rôle de la désignation, non sa seule position, fait foi.
+@pytest.mark.parametrize("contexte,texte,attendu", [
+    ("Le code de la sécurité sociale est ainsi modifié :", "Au chapitre Ier du même code, tel qu'il résulte de la loi n° 2026-9, il est inséré un article L. 136-3-1 ainsi rédigé :", [("CSS", "L. 136-3-1")]),
+    (None, "Le code général des impôts et le code de la sécurité sociale sont complétés par un article 1388 bis ainsi rédigé :", []),
+    (_CIBS_V9, "Au chapitre IV du code précité, dans sa rédaction en vigueur à la date du décret n° 2026-222, il est inséré un article L. 312-52-1 ainsi rédigé :", [("CIBS", "L. 312-52-1")]),
+    (_CGI_V9, "La loi n° 2026-78 relative au code général des impôts est complétée par un article 1388 bis ainsi rédigé :", []),
+    ("Le code de la sécurité sociale est ainsi modifié :", "Il est créé un article L. 136-2-9 dans le code du travail ainsi rédigé :", []),
+])
+def test_creation_v10_sources_coordonnees_et_metadata(contexte, texte, attendu):
+    assert Q.citations([contexte, texte] if contexte else [texte]) == attendu
+
+
+def _cas_creation_v10():
+    import itertools
+    codes={'CGI':'code général des impôts','CSS':'code de la sécurité sociale','CIBS':'code des impositions sur les biens et services'}
+    ctxs={None:None,**{c:'Le '+n+' est ainsi modifié :' for c,n in codes.items()}}
+    created={'CGI':'1382 J','CSS':'L. 136-8 bis','CIBS':'L. 314-24-1','foreign':'1382 J'}
+    sources={**codes,'foreign':'code des transports'}
+    cases=[]
+    for ctx,target,relation in itertools.product(ctxs,sources,["tel qu'il résulte de la loi n° 1","tel qu'il est issu de la loi n° 1","dans sa rédaction en vigueur à la date du décret n° 1","relatif au code général des impôts","concernant le code de la sécurité sociale","portant modification du code des impositions sur les biens et services"]):
+     n=sources[target];a=created[target];cases.append((ctx,f'Le {n}, {relation}, est complété par un article {a} ainsi rédigé :',[(target,a)] if target in codes else []))
+    for ctx,meta in itertools.product(ctxs,["relative au code général des impôts","concernant le code de la sécurité sociale","portant modification du code des impositions sur les biens et services","modifiant le code général des impôts"]):
+     cases.append((ctx,f'La loi n° 42 {meta} est complétée par un article 1382 J ainsi rédigé :',[]))
+     cases.append((ctx,f'Il est créé un article 1382 J dans la loi n° 42 {meta} ainsi rédigé :',[]))
+    for ctx,x,y in itertools.product(ctxs,sources,sources):
+     n,m=sources[x],sources[y];a=created[x]
+     cases.append((ctx,f'Le {n} et le {m} sont complétés par un article {a} ainsi rédigé :',[(x,a)] if x==y and x in codes else []))
+     cases.append((ctx,f'Le {n} ou le {m} est complété par un article {a} ainsi rédigé :',[(x,a)] if x==y and x in codes else []))
+     cases.append((ctx,f'Le {n} et le {m} sont complétés par un article L. 136-8 bis dans le code de la sécurité sociale ainsi rédigé :',[("CSS","L. 136-8 bis")]))
+    for ctx,target in itertools.product(ctxs,sources):
+     n=sources[target];a=created[target]
+     cases.append((ctx,f'Il est créé un article {a} dans le {n} ainsi rédigé :',[(target,a)] if target in codes else []))
+    return [(ctxs[ctx], texte, attendu) for ctx, texte, attendu in cases]
+
+
+@pytest.mark.parametrize("contexte,texte,attendu", _cas_creation_v10())
+def test_creation_v10_combinations(contexte, texte, attendu):
+    assert Q.citations([contexte, texte] if contexte else [texte]) == attendu

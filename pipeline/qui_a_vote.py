@@ -273,9 +273,9 @@ NU = re.compile(r"\b(?:l['’]|les\s+|aux?\s+|des?\s+|de\s+l['’])?articles?\s+
                 r"(?!\s*(?!de ce\s+code\b)" + _ATTACHE + _SOURCE_TYPE + r"\b)", re.I)
 CONTEXTE = re.compile(CODE_RE + r"[^.;:«]*?\b(?:est|sont) ainsi (?:modifi|compl[ée]t|r[ée]dig)", re.I)
 # Alinéa qui CRÉE un article : « le B du I de la section 2 du code général des impôts est complété par un article
-# 1382 J ainsi rédigé », « il est inséré un article 1382 J ». Le code est celui du dernier « code » nommé avant
-# l'article dans la phrase, à défaut celui du bloc ; un autre code (construction, collectivités...) n'est pas relevé.
-_CIBLE_CREATION = r"(?:dans\s+(?:le|la|les)\s+|dans l['’]\s*|au\s+|aux\s+|à la\s+|à l['’]\s*)"
+# 1382 J ainsi rédigé », « il est inséré un article 1382 J ». La source de destination est lue indépendamment des
+# mentions de version ou de renvoi ; à défaut de destination explicite, le bloc donne le code courant.
+_CIBLE_CREATION = r"(?:dans\s+(?:le|la|les|ce|cette|ces)\s+|dans l['’]\s*|au\s+|aux\s+|à la\s+|à l['’]\s*)"
 # Une destination de création peut nommer un texte autonome OU une division
 # numérotée du texte (livre, titre, chapitre, section...). Seul le texte
 # autonome change la source ; une division hérite de son texte englobant.
@@ -301,9 +301,9 @@ _SUJET_SOURCE_NOMME = re.compile(r"(?:" + _SUJET_SOURCE_CREATION + r")(" + _QUAL
                                  + r")\b", re.I)
 _DIVISION_RE = re.compile(_DIVISION, re.I)
 _CODE_SOURCE_RE = re.compile(CODE_RE, re.I)
-CREATION = re.compile(r"\b(?:compl[ée]t[ée]e?s?\s+par|ins[ée]r[ée]e?s?|r[ée]tabli(?:e|s|es)?|ajout[ée]e?s?)\b"
-                      r"[^.:;«]*?\b(?:un|une|des|deux|trois)\s+articles?\s+(" + LISTE + r")"
-                      r"(?:\s+(" + _CREATION_SOURCE + r"[^.:;«]*?))?"
+CREATION = re.compile(r"\b(?:compl[ée]t[ée]e?s?\s+par|ins[ée]r[ée]e?s?|r[ée]tabli(?:e|s|es)?|ajout[ée]e?s?|cr[ée][ée]e?s?)\b"
+                      r"(?:[^.:;«]|\.(?=\s*\d))*?\b(?:un|une|des|deux|trois)\s+articles?\s+(" + LISTE + r")"
+                      r"(?:\s+(" + _CREATION_SOURCE + r"(?:[^.:;«]|\.(?=\s*\d))*?))?"
                       r"(?=\s+ainsi\s+r[ée]dig|\s*[:;.,]|\s*$)", re.I)
 SECTION = re.compile(r"^[IVX]+\.\s*[-–—]\s*")
 GAGE = re.compile(r"due concurrence|perte de recettes|charge (?:pour|résultant)|compens[ée]+s?\s+(?:à|par)", re.I)
@@ -364,14 +364,47 @@ def texte_brut(fragment_html: str) -> list[str]:
     return [l.strip() for l in s.split("\n") if l.strip()]
 
 
-def _sources_de_creation(texte: str) -> list[int]:
-    """Positions des textes autonomes désignés dans une chaîne de création.
+# Une source de version ou de date d'effet est un renseignement sur la
+# rédaction, pas le texte DANS lequel on crée l'article. Reconnaître la
+# construction juridique qui la gouverne, éventuellement via un article,
+# plutôt que rejeter toutes les créations mentionnant une loi ou un décret.
+# Les mêmes relations gouvernent une loi, un décret ou un article de code :
+# c'est leur fonction grammaticale (version, date, conformité, renvoi) qui
+# empêche d'en faire la destination. Le repère « après l'article » n'est pas
+# un de ces renvois et reste donc disponible à la lecture.
+# Un complément gouverné par une relation de provenance, de temps, de
+# conformité ou de description d'un texte n'est pas une destination de
+# création. Le critère est la relation (y compris dans une relative), quel
+# que soit le type de source qu'elle introduit. Un repère de position
+# « après l'article » n'a pas cette relation.
+_META_ATTACHE_CREATION = (r"(?:" + _ATTACHE + "|" + _CIBLE_CREATION
+                          + r"|par (?:le|la|les)\s+|par l['’]\s*|sur (?:le|la|les)\s+|"
+                            r"sur l['’]\s*|(?:le|la|les)\s+|l['’]\s*)")
+_META_RELATION_CREATION = (
+    r"(?:r[ée]sult(?:ant|e|ent)|issu[e]?s?|d[ée]coul(?:ant|e|ent)|"
+    r"entr[ée]e en vigueur|publication|promulgation|date(?: d['’]application)?|application|ex[ée]cution|"
+    r"conform[ée]ment|au sens|en vertu|(?:pr[ée]vu|mentionn[ée]|vis[ée]|d[ée]fini|fix[ée])e?s?|"
+    r"relati(?:f|fs|ve|ves)|portant(?:\s+(?:modification|adaptation|abrogation|cr[ée]ation|application|r[ée]forme|codification))?|concernant|modifiant)\s+")
+_META_SOURCE_CREATION = re.compile(
+    r"\b" + _META_RELATION_CREATION + _META_ATTACHE_CREATION
+    + r"(?:articles?\s+" + LISTE + r"\s+" + _ATTACHE + r")?" + _SOURCE_TYPE + r"\b", re.I)
+_ANAPHORE_CREATION = re.compile(r"\b(?:(?:même|présent|dit|ce|ce même|dudit|audit)\s+code|"
+                               r"code\s+(?:précité|susmentionné|susvisé))\b", re.I)
+# Une coordination explicite de deux désignations autonomes dans la même
+# proposition ne prouve pas une destination unique. Ne choisir ni le dernier
+# code ni le bloc ; une destination explicite après le numéro peut cependant
+# lever cette ambiguïté. La fin d'un texte reconnu exclut le « et » interne à
+# son nom (code des impositions sur les biens et services).
+_COORDINATION_SOURCES_CREATION = re.compile(
+    r"\b(?:et|ou)\s+(?:(?:le|la|les|du|des|ce|cet|cette|dudit)\s+|de\s+(?:la|ce|cette)\s+|l['’]\s*|de l['’]\s*)?$", re.I)
 
-    Un code nommé reste une source même sans préposition. Un autre texte
-    juridique désigné par son rôle ou son sujet reste une source non suivie.
-    Une division numérotée ne remplace jamais la source à laquelle elle
-    appartient ; on continue donc la lecture de la chaîne, notamment vers
-    « du code ... » qui la suit.
+
+def _sources_de_creation(texte: str) -> list[tuple[int, int, str, str | None]]:
+    """Les désignations de source destinataire, dans leur ordre.
+
+    Une mention explicite autonome peut être un code suivi ou étranger.
+    L'anaphore reprend le texte courant ; une division numérotée ou une
+    précision de version/date ne désigne pas une autre destination.
     """
     positions = {m.start() for m in re.finditer(r"\bcode\b", texte, re.I)}
     for motif in (_MENTION_SOURCE_CREATION, _SUJET_SOURCE_NOMME):
@@ -379,24 +412,49 @@ def _sources_de_creation(texte: str) -> list[int]:
             debut = m.start(1)
             if not _DIVISION_RE.match(texte, debut):
                 positions.add(debut)
-    return sorted(positions)
+    metadata = [m.span() for m in _META_SOURCE_CREATION.finditer(texte)]
+    anaphores = [m.span() for m in _ANAPHORE_CREATION.finditer(texte)]
+    sources = []
+    for debut in sorted(positions):
+        if any(s <= debut < e for s, e in metadata):
+            continue
+        m = _CODE_SOURCE_RE.match(texte, debut)
+        if m:
+            sources.append((debut, m.end(), "explicite", code_de(m.group(1))))
+        elif any(s <= debut < e for s, e in anaphores):
+            sources.append((debut, debut, "anaphore", None))
+        else:
+            sources.append((debut, debut, "explicite", None))  # texte autonome non suivi
+    return sources
 
 
-def _code_de_la_creation(avant: str, ctx: str | None, apres: str | None = None) -> str | None:
-    """Le texte autonome où l'article est créé, pas sa division interne.
+def _code_de_la_creation(avant: str, ctx: str | None, apres: str | None = None) -> tuple[str | None, bool]:
+    """(Code, destination attribuée), y compris le cas d'un texte non suivi.
 
-    Une source explicite après le numéro prime ; une simple division après le
-    numéro ne ferme pas la source désignée avant celui-ci ou le bloc. Si un
-    texte autonome étranger est nommé, ne jamais retomber sur le contexte.
+    Le bloc est le défaut ; les sources explicites et les anaphores sont
+    lues dans l'ordre. Une désignation après le numéro prime sur la source
+    antérieure, tandis qu'une anaphore conserve celle-ci. Une destination
+    explicitement étrangère est attribuée (au contraire d'une indéterminée),
+    mais ne produit aucune citation de code suivi.
     """
-    for texte in (apres, avant):
+    code, attribue = ctx, ctx is not None
+    for texte in (avant, apres):
         if not texte:
             continue
-        positions = _sources_de_creation(texte)
-        if positions:
-            m = _CODE_SOURCE_RE.match(texte, positions[-1])
-            return code_de(m.group(1)) if m else None
-    return ctx
+        fin_precedente = None
+        ambigue = False
+        for debut, fin, nature, destination in _sources_de_creation(texte):
+            if nature != "explicite":
+                continue  # anaphore : destination courante, à défaut le bloc
+            liaison = texte[fin_precedente:debut] if fin_precedente is not None else ""
+            coordonnee = (fin_precedente is not None and not re.search(r"[.;:]", liaison)
+                          and bool(_COORDINATION_SOURCES_CREATION.search(liaison)))
+            if coordonnee and (ambigue or code != destination):
+                code, attribue, ambigue = None, True, True
+            elif not coordonnee:
+                code, attribue, ambigue = destination, True, False
+            fin_precedente = fin
+    return code, attribue
 
 
 def _blanchir(m: re.Match) -> str:
@@ -495,19 +553,21 @@ def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int, int]]
                     out.append((dernier, a, k, m.start()))
             pris.append(m.span())
         for m in CREATION.finditer(l):
-            c = _code_de_la_creation(l[:m.start(1)], ctx, m.group(2))
+            c, attribue = _code_de_la_creation(l[:m.start(1)], ctx, m.group(2))
             if c:
                 for a in _articles(m.group(1)):
                     out.append((c, a, k, m.start(1)))
-            # Une création a une source propre : si son code est étranger,
-            # ne pas relire son numéro comme article nu du bloc environnant.
-            pris.append(m.span())
+            # Masquer uniquement la LISTE créée si sa destination est connue,
+            # y compris étrangère. Les articles repères de la même phrase
+            # doivent toujours rester disponibles à la lecture des citations.
+            if attribue:
+                pris.append(m.span(1))
         m = CONTEXTE.search(l)
         if m:
             ctx = code_de(m.group(1))
         elif ctx:
             for m in NU.finditer(l):
-                if any(s <= m.start() < e for s, e in pris):
+                if any(s <= m.start(1) < e for s, e in pris):
                     continue
                 for a in _articles(m.group(1)):
                     out.append((ctx, a, k, m.start()))
