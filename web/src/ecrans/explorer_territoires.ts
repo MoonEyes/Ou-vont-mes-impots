@@ -2,7 +2,7 @@
 // d'incendie et de secours (Collectivités), assurance chômage (Prestations), patients par pathologie (Hôpitaux).
 // Chaque tableau est replié et lu à sa première ouverture ; valeurs telles que publiées, ordre des départements par
 // code (aucun classement), source et millésime sous chaque tableau.
-import { chargerSiPresent } from '../donnees'
+import { chargerSiPresent, chargerSiPresentPourPage } from '../donnees'
 import { absent, appliquerLargeurs, entier, eur, h, pct, repli, source } from '../util'
 
 interface Sdis { millesime: string; source: string; annees: string[]; sdis: Record<string, { departement: string; annees: Record<string, (number | null)[]>; par_habitant: Record<string, (number | null)[]> }> }
@@ -15,8 +15,12 @@ const parCode = (a: string, b: string) => a.localeCompare(b, 'fr', { numeric: tr
 const tableau = (caption: string, entetes: string[], lignes: string[][]) =>
   `<div class="tableau-defile"><table><caption>${caption}</caption><thead><tr>${entetes.map((e, i) => `<th scope="col"${i ? ' class="nombre"' : ''}>${e}</th>`).join('')}</tr></thead><tbody>${lignes.map((l) => `<tr><th scope="row">${l[0]}</th>${l.slice(1).map((c) => `<td class="nombre">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
 
-export async function tableauSdis(): Promise<string> {
-  const s = await chargerSiPresent<Sdis>('ofgl_complements/sdis.json')
+export async function tableauSdis(racine?: HTMLElement): Promise<string> {
+  // Le tableau ouvert après le rendu appartient à cette racine, pas au
+  // journal global de la navigation suivante.
+  const s = racine
+    ? await chargerSiPresentPourPage<Sdis>(racine, 'ofgl_complements/sdis.json')
+    : await chargerSiPresent<Sdis>('ofgl_complements/sdis.json')
   if (!s) return absent('Comptes des SDIS non disponibles.')
   const an = s.annees[s.annees.length - 1]
   const lignes = Object.keys(s.sdis).sort(parCode).map((d) => {
@@ -74,7 +78,7 @@ export function brancherTerritoire(racine: HTMLElement, cle: Tableau): void {
     const z = racine.querySelector<HTMLElement>(`#et-${cle}`)!
     z.setAttribute('aria-busy', 'true')
     try {
-      z.innerHTML = await TABLEAUX[cle]()
+      z.innerHTML = cle === 'sdis' ? await tableauSdis(racine) : await TABLEAUX[cle]()
     } catch (e) {
       console.error(e)
       z.innerHTML = absent()
