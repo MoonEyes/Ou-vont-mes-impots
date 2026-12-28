@@ -351,3 +351,100 @@ def test_lexer_role_documentaire_hors_parentheses(brut, attendu):
 ])
 def test_lexer_attribution_nominale_version_et_url(brut, attendu):
     assert D.normaliser_licence(brut) == attendu
+
+
+# Grammaire fermée : seules les versions directement jointes à une déclaration de licence
+# ou une liste/provenance explicitement reconnue comptent. Les nombres de la prose ne comptent pas.
+@pytest.mark.parametrize("brut,attendu", [
+    ("Licence Ouverte compatible avec ODC-BY 1.0", "etalab-2.0"),
+    ("Licence Ouverte compatible ODC-BY 1.0", "etalab-2.0"),
+    ("Licence Ouverte 2.0 compatible CC-BY 4.0", "etalab-2.0"),
+    ("Licence Ouverte 2.0, compatible avec ODC-BY 1.0", "etalab-2.0"),
+    ("Licence Ouverte 2.0, compatible OGL 3.0", "etalab-2.0"),
+    ("Licence Ouverte (version 1.0 d’octobre 2011)", "etalab-1.0"),
+    ("Licence Ouverte version 1.0 de la mission Etalab", "etalab-1.0"),
+    ("Licence Ouverte version 1.0 de la DILA", "etalab-1.0"),
+    ("Licence Ouverte version 3.0 de la mission Etalab", "non-precisee"),
+    ("licence-ouverte-v1-0", "etalab-1.0"),
+    ("licence-ouverte-1-0", "etalab-1.0"),
+    ("etalab-1-0", "etalab-1.0"),
+    ("Licence Ouverte 1.0 ou 2", "non-precisee"),
+    ("Licence Ouverte 1 ou 2", "non-precisee"),
+    ("Licence Ouverte 1 et 2", "non-precisee"),
+    ("Licence Ouverte version 1.0 ou version 2.0 de la mission Etalab", "non-precisee"),
+    ("Licence Ouverte 2.0, article 1.1", "etalab-2.0"),
+    ("Licence Ouverte 2.0 ; API v3.0", "etalab-2.0"),
+    ("Licence Ouverte - API v2.1", "etalab-2.0"),
+    ("Licence Ouverte 2.0 (WFS 1.1.0)", "etalab-2.0"),
+    ("Licence Ouverte 2.0 - 1.5 Mo", "etalab-2.0"),
+    ("Licence Ouverte - 2,5 millions de lignes", "etalab-2.0"),
+    ("https://example.org/api/v1/licence-ouverte", "etalab-2.0"),
+    ("https://data.gouv.fr/api/1/datasets/licence-ouverte", "etalab-2.0"),
+    ("Licence Ouverte 1.0 compatible CC-BY 4.0", "etalab-1.0"),
+    ("Licence Ouverte 1.0 ; API v3.0", "etalab-1.0"),
+    ("Licence Ouverte 2.0 ; format JSON 1.0", "etalab-2.0"),
+    ("Licence Ouverte 1.0, article 5.2", "etalab-1.0"),
+    ("Licence Ouverte 2.0 - 5,2 Go", "etalab-2.0"),
+    ("Licence Ouverte - 3.5 millions de fichiers", "etalab-2.0"),
+    ("Licence Ouverte 1.0 — 500 dossiers", "etalab-1.0"),
+    ("Licence Ouverte - 1.5 kg", "etalab-2.0"),
+    ("Licence Ouverte - version d'API 1.0", "etalab-2.0"),
+    ("https://example.invalid/api/3.0/datasets/licence-ouverte", "etalab-2.0"),
+    ("https://example.invalid/api/v2.0/etalab-1-0.pdf?version=3.0", "etalab-1.0"),
+    ("https://etalab.gouv.fr/api/1.0/document.pdf", "etalab-2.0"),
+    ("Licence_Ouverte_v1-0.pdf", "etalab-1.0"),
+    ("Etalab-2-0.html", "etalab-2.0"),
+    ("Licence Ouverte 1-0 ou 2-0", "non-precisee"),
+    ("Licence Ouverte 3-0", "non-precisee"),
+    ("Licence Ouverte v1-0-rc", "non-precisee"),
+    ("Licence Ouverte 1-0.1", "non-precisee"),
+    ("Licence Ouverte 1.0 et v2", "non-precisee"),
+    ("Licence Ouverte 1 ou v2.0", "non-precisee"),
+    ("Licence Ouverte version 1.0 d’avril 2011", "etalab-1.0"),
+    ("Licence Ouverte 1.0 de la mission Etalab", "etalab-1.0"),
+    ("Licence Ouverte 1.0 compatible ODC-BY 1.0 ; Licence Ouverte 2.0", "non-precisee"),
+    ("Licence Ouverte 2.0 ; version de la licence 1.0", "non-precisee"),
+    ("Licence Ouverte 1.0 ; protocole v2.0 ; version 1.0 de la licence", "etalab-1.0"),
+    ("Licence Ouverte 1.0 ; version de l'annexe 2.0 ; Etalab 3.0", "non-precisee"),
+    ("Licence Ouverte - 1.0 Mo", "etalab-2.0"),
+    ("Licence Ouverte 2.0 - 1.0 Mo", "etalab-2.0"),
+    ("Licence Ouverte 2.0, document Etalab 1.0", "etalab-2.0"),
+    ("Licence Ouverte compatible avec Etalab 1.0", "etalab-2.0"),
+    ("Licence Ouverte 1.0 compatible CC-BY version de la licence 4.0", "etalab-1.0"),
+    ("Licence Ouverte 1.0 ; version de la licence 2.0", "non-precisee"),
+    ("La Licence Ouverte 1.0", "etalab-1.0"),
+    ("Licence Ouverte 1.0 ; Etalab 2.0", "non-precisee"),
+    ("Licence Ouverte - 1.0 documents", "etalab-2.0"),
+    ("Licence Ouverte 1.0 compatible ODC-BY 1.0", "etalab-1.0"),
+])
+def test_licence_version_grammaire_fermee(brut, attendu):
+    assert D.normaliser_licence(brut) == attendu
+
+
+@pytest.mark.parametrize("brut,attendu", [
+    ("Licence Ouverte 1.0 -> 2.0", "non-precisee"),
+    ("Licence Ouverte 2.0 -> 1.0", "non-precisee"),
+    ("Licence Ouverte 1.0 => 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 remplace 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 -> 1.0", "etalab-1.0"),
+    ("Licence Ouverte 1.0->1.0", "etalab-1.0"),
+    ("Licence Ouverte 2.0 => 2.0", "etalab-2.0"),
+    ("Licence Ouverte 1.0 remplace 1.0", "etalab-1.0"),
+    ("Licence Ouverte 1.0 ⇒ 2.0", "non-precisee"),
+    ("Licence Ouverte 1.0 <-> 2.0", "non-precisee"),
+    ("Licence Ouverte 2.0 ⇔ 2.0", "etalab-2.0"),
+    ("Licence Ouverte 3.0 -> 3.0", "non-precisee"),
+])
+def test_licence_operateurs_transition_equivalents(brut, attendu):
+    assert D.normaliser_licence(brut) == attendu
+
+
+def test_licence_liste_versions_invariante_sur_forme_transition():
+    # Même relation syntaxique sous différentes graphies : conflit/valeur inconnue
+    # ou version unique, jamais priorité arbitraire au premier ou dernier numéro.
+    operateurs = [" -> ", " => ", " → ", " ⇒ ", " <-> ", " ⇔ ", "->", "=>", " remplace ", " remplacée par "]
+    for a in ("1.0", "2.0", "3.0"):
+        for b in ("1.0", "2.0", "3.0"):
+            attendu = "etalab-" + a if a == b and a in ("1.0", "2.0") else "non-precisee"
+            for operateur in operateurs:
+                assert D.normaliser_licence("Licence Ouverte " + a + operateur + b) == attendu
