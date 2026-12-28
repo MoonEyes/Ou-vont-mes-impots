@@ -2,6 +2,7 @@
 respecté, et ministeres.json juste après une exclusion. Serveurs simulés, données inventées, aucun réseau."""
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -167,11 +168,13 @@ def _declare(ident, nom, cibles, domaines=("Santé",), an=2025, **k):
     return {**org, "exercices": [{"publicationCourante": {**exercice, "dateFin": f"31-12-{an}",
                                                           "activites": activites}}]}
 
-def _exclure(neuf, autres, publiee, aujourd_hui) -> int:
+def _exclure(neuf, autres, publiee, aujourd_hui, apports=False) -> int:
     """Publie `autres` + `publiee`, puis `aujourd_hui` l'exclut pendant qu'une organisation sort (volet gardé).
-    Renvoie `agregats_approches`."""
+    Renvoie `agregats_approches`. Sans `apports` : version publiée ancienne, méthode par soustraction."""
     import controle
     _publier(neuf, *autres, _actif("W9", "Organisation Sortante"), publiee)
+    if not apports:
+        shutil.rmtree(neuf.sortie / "lobbying" / "apports")
     neuf.repertoire(*autres, {**aujourd_hui, **EXCLUE})
     controle.produire()
     return neuf.lire("lobbying/ministeres.json")["retraits_depuis_publication"]["agregats_approches"]
@@ -180,7 +183,7 @@ def _exclure(neuf, autres, publiee, aujourd_hui) -> int:
 SIX = [(None, f"Cible {i}") for i in range(6)]
 
 
-@pytest.mark.parametrize("publiee,aujourd_hui", [
+NON_VERIFIABLES = [
     (BETA, _declare("W2", "Organisation Beta", [(None, "Justice")], ("Impôts", "Budget"))),        # cible remplacée
     (BETA, _declare("W2", "Organisation Beta", [(None, "Logement")], ("Santé", "Budget"))),        # domaine remplacé
     (_declare("W2", "Organisation Beta", [(None, "Justice")], an=2024),
@@ -188,10 +191,19 @@ SIX = [(None, f"Cible {i}") for i in range(6)]
     (_declare("W2", "Organisation Beta", SIX), _declare("W2", "Organisation Beta", SIX)),          # plus de cinq
     (_declare("W2", "Organisation Beta", [(None, "Justice")]),
      _declare("W2", "Organisation Beta", [(ASSEMBLEE, "Justice")])),                               # autre fonction
-])
+]
+
+
+@pytest.mark.parametrize("publiee,aujourd_hui", NON_VERIFIABLES)
 def test_retrait_non_verifiable_dit_approche(neuf, publiee, aujourd_hui):
     autre = _declare("W1", "Organisation Alpha", [(ASSEMBLEE, "Justice")])
     assert _exclure(neuf, [autre], publiee, aujourd_hui) == 1
+
+
+@pytest.mark.parametrize("publiee,aujourd_hui", NON_VERIFIABLES)
+def test_retrait_avec_apports_exact_et_non_signale(neuf, publiee, aujourd_hui):
+    autre = _declare("W1", "Organisation Alpha", [(ASSEMBLEE, "Justice")])
+    assert _exclure(neuf, [autre], publiee, aujourd_hui, apports=True) == 0
 
 
 def test_retrait_verifiable_reste_exact_et_non_signale(neuf):

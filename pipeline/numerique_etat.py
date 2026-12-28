@@ -281,6 +281,8 @@ def fichiers_source(sid: str) -> list[dict]:
 def incomplete(sid: str) -> bool:
     """La dernière collecte n'a pas tout obtenu et aucune version précédente complète ne la remplace."""
     e = manifeste().get(sid) or {}
+    if e.get("copie_incomplete") is True:
+        return True
     anciens = sum(bool(f.get("donnees_anterieures")) for f in e.get("fichiers", []))
     if e.get("statut") in (None, "ok"):
         return False

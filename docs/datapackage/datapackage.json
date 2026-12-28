@@ -5,7 +5,7 @@
  "title": "Le billet découpé : données publiques retraitées sur les dépenses et recettes publiques",
  "description": "Budget de l'État, Sécurité sociale, collectivités, prélèvements, dette, bénéficiaires nommés (personnes morales), décisions et contrôle, retraités à partir de jeux publics ouverts (data.economie.gouv.fr, data.gouv.fr, Eurostat, Insee, DGFiP, OFGL, Assemblée nationale, Sénat, DILA, CNCCFP, HATVP, Cour des comptes). Site citoyen, non officiel. Chaque fichier JSON porte son millésime et sa source ; un montant écarté est publié avec sa raison. Précautions de lecture et exemples : docs/REUTILISER.md.",
  "homepage": "https://mooneyes.github.io/Ou-vont-mes-impots/",
- "version": "1.6.0",
+ "version": "1.7.0",
  "created": "2026-12-28T15:52:19Z",
  "keywords": [
   "budget de l'État",
@@ -5297,7 +5297,7 @@
   {
    "name": "local-decisions-x-index",
    "title": "totaux, exclus agreges, deliberations",
-   "description": "site/data/local/decisions/<siren>/index.json : totaux, exclus agreges, deliberations. Famille de 1263 fichiers (motif site/data/local/decisions/*/index.json) ; `path` désigne le premier, liste complète dans la ressource `inventaire`.",
+   "description": "site/data/local/decisions/<siren>/index.json : totaux, exclus agreges, deliberations. Famille de 1265 fichiers (motif site/data/local/decisions/*/index.json) ; `path` désigne le premier, liste complète dans la ressource `inventaire`.",
    "path": "https://mooneyes.github.io/Ou-vont-mes-impots/data/local/decisions/200011062/index.json",
    "format": "json",
    "mediatype": "application/json",
@@ -5324,7 +5324,7 @@
     }
    ],
    "motif": "site/data/local/decisions/*/index.json",
-   "nombre_fichiers": 1263,
+   "nombre_fichiers": 1265,
    "etape_pipeline": "local",
    "millesimes": [
     "Deliberations 2021",
@@ -15747,7 +15747,7 @@
   {
    "name": "entites-fiches",
    "title": "fiches des organisations (personnes morales) dont le SIREN commence par le préfixe, apparitions par canal, année et montant tel que publié (pipeline/entites.py)",
-   "description": "site/data/entites/fiches/<préfixe>.json : fiches des organisations (personnes morales) dont le SIREN commence par le préfixe, apparitions par canal, année et montant tel que publié (pipeline/entites.py). Famille de 762 fichiers (motif site/data/entites/fiches/*.json) ; `path` désigne le premier, liste complète dans la ressource `inventaire`.",
+   "description": "site/data/entites/fiches/<préfixe>.json : fiches des organisations (personnes morales) dont le SIREN commence par le préfixe, apparitions par canal, année et montant tel que publié (pipeline/entites.py). Famille de 763 fichiers (motif site/data/entites/fiches/*.json) ; `path` désigne le premier, liste complète dans la ressource `inventaire`.",
    "path": "https://mooneyes.github.io/Ou-vont-mes-impots/data/entites/fiches/005.json",
    "format": "json",
    "mediatype": "application/json",
@@ -15769,7 +15769,7 @@
     }
    ],
    "motif": "site/data/entites/fiches/*.json",
-   "nombre_fichiers": 762,
+   "nombre_fichiers": 763,
    "etape_pipeline": "entites",
    "millesimes": [
     "Sources du site relues le 2026-12-28 (millésime propre à chaque source, écrit sur chaque ligne)"
@@ -15781,7 +15781,7 @@
   {
    "name": "entites-recherche",
    "title": "organisations dont un mot du nom commence par la clé (pipeline/entites.py)",
-   "description": "site/data/entites/recherche/<clé>.json : organisations dont un mot du nom commence par la clé (pipeline/entites.py). Famille de 728 fichiers (motif site/data/entites/recherche/*.json) ; `path` désigne le premier, liste complète dans la ressource `inventaire`.",
+   "description": "site/data/entites/recherche/<clé>.json : organisations dont un mot du nom commence par la clé (pipeline/entites.py). Famille de 729 fichiers (motif site/data/entites/recherche/*.json) ; `path` désigne le premier, liste complète dans la ressource `inventaire`.",
    "path": "https://mooneyes.github.io/Ou-vont-mes-impots/data/entites/recherche/00.json",
    "format": "json",
    "mediatype": "application/json",
@@ -15803,7 +15803,7 @@
     }
    ],
    "motif": "site/data/entites/recherche/*.json",
-   "nombre_fichiers": 728,
+   "nombre_fichiers": 729,
    "etape_pipeline": "entites",
    "millesimes": [
     "Sources du site relues le 2026-12-28 (millésime propre à chaque source, écrit sur chaque ligne)"
@@ -16182,7 +16182,7 @@
   {
    "name": "application-lois-mesures",
    "title": "mesures d'application d'une loi, dans l'ordre de l'échéancier",
-   "description": "site/data/application_lois/mesures/<identifiant>.json : mesures d'application d'une loi, dans l'ordre de l'échéancier. Famille de 799 fichiers (motif site/data/application_lois/mesures/*.json) ; `path` désigne le premier, liste complète dans la ressource `inventaire`.",
+   "description": "site/data/application_lois/mesures/<identifiant>.json : mesures d'application d'une loi, dans l'ordre de l'échéancier. Famille de 800 fichiers (motif site/data/application_lois/mesures/*.json) ; `path` désigne le premier, liste complète dans la ressource `inventaire`.",
    "path": "https://mooneyes.github.io/Ou-vont-mes-impots/data/application_lois/mesures/JORFTEXT000000233457.json",
    "format": "json",
    "mediatype": "application/json",
@@ -16205,7 +16205,7 @@
     }
    ],
    "motif": "site/data/application_lois/mesures/*.json",
-   "nombre_fichiers": 799,
+   "nombre_fichiers": 800,
    "etape_pipeline": "application_lois",
    "millesimes": [
     "Lois publiées du 2002-07-19 au 2026-12-23, baromètre au 2026-12-27"

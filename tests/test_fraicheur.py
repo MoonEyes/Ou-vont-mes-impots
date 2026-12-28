@@ -402,3 +402,55 @@ def test_une_source_inaccessible_garde_la_date_de_sa_derniere_collecte(tmp_path)
     assert dates_d_une_source_inaccessible(refus)
     assert not dates_d_une_source_inaccessible(dict(refus, derniere_collecte="2026-11-18"))
     assert not dates_d_une_source_inaccessible(dict(refus, derniere_verification=None))
+
+
+@pytest.mark.parametrize("http,statut_attendu", [(403, "inaccessible"), (404, "non_verifiee"),
+                                                (429, "inaccessible"), (503, "inaccessible")])
+@pytest.mark.parametrize("ancienne_date", [None, "2026-10-18"])
+def test_toutes_copies_anterieures_ne_datent_pas_un_succes(tmp_path, http, statut_attendu, ancienne_date):
+    E = entrees(tmp_path)
+    E.manifeste["src_ok"] = {
+        "statut": "partiel", "collecte_le": "2026-11-17T10:00:00Z",
+        "fichiers": [{"chemin": "a", "sha256": "a", "donnees_anterieures": True},
+                     {"chemin": "b", "sha256": "b", "donnees_anterieures": True}],
+        "erreurs_fichiers": [{"erreur": f"HTTP {http}"}, {"erreur": f"HTTP {http}"}],
+    }
+    if ancienne_date:
+        _ecrire(E.site / "fraicheur" / "index.json", {"sources": [{
+            "id": "src_ok", "derniere_collecte": ancienne_date, "derniere_verification": ancienne_date,
+            "collecte_origine": "manifeste", "statut_collecte": "ok"}]})
+    avant = json.dumps(E.manifeste)
+    src = {x["id"]: x for x in F.construire(E)["sources"]}["src_ok"]
+    assert src["statut_collecte"] == "partiel"
+    assert src["derniere_collecte"] == ancienne_date
+    assert src["derniere_verification"] == "2026-11-17"
+    assert src["statut"] == statut_attendu
+    assert "aucune ressource vérifiée" in src["explication"]
+    assert json.dumps(E.manifeste) == avant
+
+
+def test_partiel_avec_confirmation_304_date_la_verification(tmp_path):
+    E = entrees(tmp_path)
+    E.manifeste["src_ok"] = {
+        "statut": "partiel", "collecte_le": "2026-11-17T10:00:00Z",
+        "fichiers": [{"chemin": "a", "change": False, "verifie_le": "2026-11-17T10:00:00Z"},
+                     {"chemin": "b", "donnees_anterieures": True}],
+        "erreurs_fichiers": [{"erreur": "HTTP 404"}],
+    }
+    src = {x["id"]: x for x in F.construire(E)["sources"]}["src_ok"]
+    assert src["statut"] == "a_jour"
+    assert src["derniere_collecte"] == "2026-11-17"
+
+
+def test_erreur_404_avec_ancienne_date_ne_redevient_pas_a_jour(tmp_path):
+    E = entrees(tmp_path)
+    E.manifeste["src_ok"] = {"statut": "erreur", "collecte_le": "2026-11-17T10:00:00Z",
+                           "erreur": "HTTP 404", "fichiers": [{"chemin":"a", "donnees_anterieures": True}]}
+    _ecrire(E.site / "fraicheur" / "index.json", {"sources": [{
+        "id": "src_ok", "derniere_collecte": "2026-10-18", "derniere_verification": "2026-10-18",
+        "collecte_origine": "manifeste", "statut_collecte": "ok"}]})
+    src = {x["id"]: x for x in F.construire(E)["sources"]}["src_ok"]
+    assert src["statut"] == "non_verifiee" and src["statut_collecte"] == "erreur"
+    assert src["derniere_collecte"] == "2026-10-18"
+    assert src["derniere_verification"] == "2026-11-17"
+    assert "HTTP 404" in src["explication"] and "18 octobre 2026" in src["explication"]
