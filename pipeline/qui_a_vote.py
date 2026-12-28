@@ -211,23 +211,99 @@ POSITIONS = {"pours": "pour", "contres": "contre", "abstentions": "abstention", 
 
 # --- Citations d'articles de code -------------------------------------------------------------------------------------
 
-NUM = (r"(?:L\.\s?|L\s|LO\s|R\.\s?)?\d+(?:-\d+)*(?:\s(?:[A-Z]{1,2}|" + SUFFIXES + r")(?![\w-]))*")
-LISTE = NUM + r"(?:\s*(?:,|et|à|ou)\s*" + NUM + r")*"
-CODE_RE = (r"(code g[ée]n[ée]ral des imp[ôo]ts|code de la s[ée]curit[ée] sociale|code des impositions sur les biens et "
+# Distinguer une référence canonique de ce qui la suit, sans inventer des
+# suffixes à partir de mots courts. Les lettres détachées en majuscules et les
+# suffixes latins sont la notation historique ; une lettre minuscule détachée
+# peut désigner un alinéa (279 b bis a). En cas d'ambiguïté conserver le numéro
+# historique de main, pas une attribution nouvelle à un autre article.
+_PREFIXE_NUM = r"(?:L\.\s?|L\s|LO\s|R\.\s?)?"
+# Une source juridique se compose d'un déterminant et d'un nom de texte,
+# éventuellement qualifié (cette même loi, dudit décret, etc.). Le code est
+# attribué séparément, uniquement aux sources suivies.
+_NOM_SOURCE = r"(?:lois?|ordonnances?|décrets?|règlements?|directives?|codes?|traités?|livres?|arrêtés?|constitutions?|conventions?)"
+_QUAL_SOURCE = (r"(?:(?:présent(?:e?s?)|même(?:s)?|dit(?:e?s?)|précité(?:e?s?)|susvisé(?:e?s?)|"
+                r"susmentionné(?:e?s?))\s+)*")
+_SOURCE_TYPE = "(?:" + _QUAL_SOURCE + _NOM_SOURCE + r"|présent(?:e?s?))"
+_ATTACHE = (r"(?:du\s+|de (?:la|ce|cette|ces|ladite)\s+|de l['’]\s*|dudit\s+|desdit(?:e?s?)\s+|de\s+|des\s+)")
+# Une coordination sépare les références même si elle est en capitales. ET/OU
+# détachés en capitales restent des suffixes possibles uniquement devant une
+# fin forte (fin de texte, source explicite, verbe canonique), jamais sur la
+# foi d'une virgule ou d'un complément ouvert. Aucun inventaire de suites
+# de prose n'est nécessaire.
+_LIAISON_NUM = (r"(?i:(?:et|ou)\b(?!\s*(?:$|"
+                + _ATTACHE + r"(?:" + _SOURCE_TYPE + r"|(?:même|présent|dit)\s+code)\b|"
+                r"(?:est|sont|ainsi)\b|,\s*" + _PREFIXE_NUM + r"\d))|"
+                r"a(?:\s*,[^,.;:]{1,60},|\s+(?:ainsi|déjà|également|notamment|depuis|toujours))?\s+(?:été|fait)\b|"
+                r"en\s+(?:est|sont|sera|seront|a|ont)\b|au\s+sens\b|al\.\s*\d|"
+                + _ATTACHE + r"(?:" + _SOURCE_TYPE + r"|(?:même|présent|dit)\s+code)\b)")
+_FIN_ALPHA = (r"(?:\s*(?:$|[,:;.\)»–—-]|\((?:nouveau|\d+)\)|\[\d+\]|\d+°)|\s+(?:" + SUFFIXES + r")\b|\s+(?:"
+              r"(?:et|ou|à)\s+" + _PREFIXE_NUM + r"\d|(?:du|de\s+la|de\s+l['’]|de\s+ce)\s+|"
+              r"est\b|sont\b|ainsi\b))")
+_ALPHA = (r"(?-i:[A-Z])(?![\w-])|"
+          r"(?-i:[A-Z]{2})(?=\s+\(?\s*(?-i:[a-zà-öø-ÿ])|" + _FIN_ALPHA + ")|"
+          r"(?!(?:et|ou|de|du|en|au|al)\b)(?-i:[A-Z][a-z])(?=" + _FIN_ALPHA + ")")
+# Une lettre majuscule compacte et les suffixes latins connus forment la même
+# notation canonique que les formes espacées. L'ordinal 1er et les écritures
+# historiques de sous-article (tiret ou appel de note) gardent leur base.
+# Consommer le token entier avant de décider de son code ou de sa loi :
+# aucune suite inconnue n'est tronquée arbitrairement au milieu du numéro.
+_LATIN_ALPHA = r"(?i:" + SUFFIXES + r")(?-i:[A-Z])?"
+_COMPACT = _LATIN_ALPHA + r"|(?-i:[A-Z])(?!['’])"
+_APPENDICE = r"(?i:-(?:" + SUFFIXES + r"|[IVXLCDM]+)(?:-\d+)*|[⁰¹²³⁴⁵⁶⁷⁸⁹]+|(?<=\b1)er)"
+# Une série minuscule ambiguë peut se trouver avant la source ou dans une
+# liste. La consommer pour attribuer le bon code, mais ne jamais en faire
+# un suffixe canonique. ET/OU restent des séparateurs, pas des étiquettes.
+_SEPARATEUR = r"(?:\s*,\s*|\s+(?:et|à|ou)\s+)"
+_MINUSCULE = r"(?!(?:et|ou)\b)(?-i:[a-z]{1,2})(?![\w-])"
+_QUEUE_AMBIGUE = (r"\s+" + _MINUSCULE + r"(?:\s+(?:" + _MINUSCULE + "|" + _LATIN_ALPHA + r")(?![\w-]))*"
+                  r"(?=\s+(?:" + _ATTACHE + r"(?:" + _SOURCE_TYPE + r"|(?:même|présent|dit)\s+code)\b|"
+                  r"de ce\s+(?:même|présent|dit)\s+code\b)|"
+                  + _SEPARATEUR + _PREFIXE_NUM + r"\d)")
+NUM = (r"(?>" + _PREFIXE_NUM + r"\d+(?:-\d+)*(?:" + _APPENDICE + "|" + _COMPACT + r")?(?:(?![\w-])|(?=[Ll]['’]articles?\b))(?:\s(?:(?!" + _LIAISON_NUM + r")(?:" +
+       _ALPHA + ")|" + _LATIN_ALPHA + r")(?![\w-]))*(?:" + _QUEUE_AMBIGUE + r")?)")
+LISTE = r"(?>" + NUM + r"(?:" + _SEPARATEUR + NUM + r")*)"
+CODE_RE = (r"(code g[ée]n[ée]ral des imp[ôo]ts?\b|code de (?:la )?s[ée]curit[ée] sociale|code des impositions sur les biens et "
            r"services|ordonnance n°\s?96-50)")
-EXPLICITE = re.compile(r"\barticles?\s+(" + LISTE + r")\s+(?:du|de la|de l['’])\s+" + CODE_RE, re.I)
+EXPLICITE = re.compile(r"\barticles?\s+(" + LISTE + r")\s+(?:du\s+|de la\s+|de l['’]\s*)" + CODE_RE, re.I)
 MEME_CODE = re.compile(r"\barticles?\s+(" + LISTE + r")\s+(?:du|de ce)\s+(?:même|présent|dit)\s+code|\barticles?\s+("
-                       + LISTE + r")\s+du\s+code\s+(?:précité|susmentionné)", re.I)
-# La liste est prise en entier (lecture avant puis reprise « \1 ») : sans cela, « l'article 21 de la loi » reviendrait en
-# arrière au milieu du numéro et donnerait l'article « 2 » du code.
-NU = re.compile(r"\b(?:l['’]|les\s+|aux?\s+|des?\s+|de\s+l['’])?articles?\s+(" + LISTE + r")(?!\s*(?:du|de la|de l['’]|"
-                r"de|des)\s+(?:loi|ordonnance|décret|règlement|directive|présente?|code|traité|livre))", re.I)
+                       + LISTE + r")\s+(?:du\s+code\s+(?:précité|susmentionné|susvisé)|de ce\s+code\b)", re.I)
+# Capturer une liste complète avant d'examiner sa source : si la source est
+# étrangère, aucun retour arrière sur un numéro ou un suffixe n'est permis.
+NU = re.compile(r"\b(?:l['’]|les\s+|aux?\s+|des?\s+|de\s+l['’])?articles?\s+(?=(" + LISTE + r"))\1"
+                r"(?!\s*(?!de ce\s+code\b)" + _ATTACHE + _SOURCE_TYPE + r"\b)", re.I)
 CONTEXTE = re.compile(CODE_RE + r"[^.;:«]*?\b(?:est|sont) ainsi (?:modifi|compl[ée]t|r[ée]dig)", re.I)
 # Alinéa qui CRÉE un article : « le B du I de la section 2 du code général des impôts est complété par un article
-# 1382 J ainsi rédigé », « il est inséré un article 1382 J ». Le code est celui du dernier « code » nommé avant
-# l'article dans la phrase, à défaut celui du bloc ; un autre code (construction, collectivités...) n'est pas relevé.
-CREATION = re.compile(r"\b(?:compl[ée]t[ée]e?s?\s+par|ins[ée]r[ée]e?s?|r[ée]tabli(?:e|s|es)?|ajout[ée]e?s?)\b"
-                      r"[^.:;«]*?\b(?:un|une|des|deux|trois)\s+articles?\s+(" + LISTE + r")"
+# 1382 J ainsi rédigé », « il est inséré un article 1382 J ». La source de destination est lue indépendamment des
+# mentions de version ou de renvoi ; à défaut de destination explicite, le bloc donne le code courant.
+_CIBLE_CREATION = r"(?:dans\s+(?:le|la|les|ce|cette|ces)\s+|dans l['’]\s*|au\s+|aux\s+|à la\s+|à l['’]\s*)"
+# Une destination de création peut nommer un texte autonome OU une division
+# numérotée du texte (livre, titre, chapitre, section...). Seul le texte
+# autonome change la source ; une division hérite de son texte englobant.
+# Le livre des procédures fiscales demeure ainsi un texte autonome, tandis
+# qu'un livre III reste une division. Ne pas traiter une préposition "de"
+# comme un chiffre romain suivi d'une terminaison ordinale.
+_NOM_DIVISION = (r"(?:livres?|titres?|sous-titres?|chapitres?|sous-chapitres?|sections?|sous-sections?|"
+                 r"paragraphes?|sous-paragraphes?|parties?|divisions?|subdivisions?)")
+_INDEX_DIVISION = (r"(?:\d+(?:[.-]\d+)*(?:er|re|e|ème)?|"
+                   r"(?-i:[IVXLCDM]+)(?:er|re|e|ème)?|[ivxlcdm]{2,}(?:er|re|e|ème)?|i(?:er|re)?|v|x|"
+                   r"premi(?:er|ère)s?|second(?:e)?s?|(?:deux|trois|quatr|cinqu|six|sept|huit|neuf|dix)ièmes?|"
+                   r"unique|préliminaire)(?![\w'’])")
+_DIVISION = _QUAL_SOURCE + _NOM_DIVISION + r"\s+" + _INDEX_DIVISION
+_CREATION_SOURCE = _CIBLE_CREATION + r"(?:" + _DIVISION + "|" + _SOURCE_TYPE + r")\b"
+# Le texte autonome est parfois le sujet de la proposition, sans « du » ou
+# « dans le ». Limiter cette reconnaissance au début d'une proposition, après
+# son éventuelle numérotation, pour ne pas prendre un mot de prose pour la cible.
+_SUJET_SOURCE_CREATION = (r"(?:^|[:;])\s*(?:(?:[IVX]+|[A-Z])\.\s*(?:[-–—]\s*)?|\d+°\s*|[a-z]\)\s*)*"
+                          r"(?:le|la|les)\s+|(?:^|[:;])\s*(?:\d+°\s*)?l['’]\s*")
+_MENTION_SOURCE_CREATION = re.compile(r"\b(?:" + _CIBLE_CREATION + "|" + _ATTACHE + r")("
+                                       + _SOURCE_TYPE + r")\b", re.I)
+_SUJET_SOURCE_NOMME = re.compile(r"(?:" + _SUJET_SOURCE_CREATION + r")(" + _QUAL_SOURCE + _NOM_SOURCE
+                                 + r")\b", re.I)
+_DIVISION_RE = re.compile(_DIVISION, re.I)
+_CODE_SOURCE_RE = re.compile(CODE_RE, re.I)
+CREATION = re.compile(r"\b(?:compl[ée]t[ée]e?s?\s+par|ins[ée]r[ée]e?s?|r[ée]tabli(?:e|s|es)?|ajout[ée]e?s?|cr[ée][ée]e?s?)\b"
+                      r"(?:[^.:;«]|\.(?=\s*\d))*?\b(?:un|une|des|deux|trois)\s+articles?\s+(" + LISTE + r")"
+                      r"(?:\s+(" + _CREATION_SOURCE + r"(?:[^.:;«]|\.(?=\s*\d))*?))?"
                       r"(?=\s+ainsi\s+r[ée]dig|\s*[:;.,]|\s*$)", re.I)
 SECTION = re.compile(r"^[IVX]+\.\s*[-–—]\s*")
 GAGE = re.compile(r"due concurrence|perte de recettes|charge (?:pour|résultant)|compens[ée]+s?\s+(?:à|par)", re.I)
@@ -235,7 +311,7 @@ GAGE = re.compile(r"due concurrence|perte de recettes|charge (?:pour|résultant)
 
 def code_de(libelle: str) -> str:
     x = libelle.lower()
-    if "impôts" in x or "impots" in x:
+    if "impôt" in x or "impot" in x:
         return "CGI"
     if "sécurité" in x or "securite" in x:
         return "CSS"
@@ -248,8 +324,15 @@ def norm_article(a: str) -> str:
     """« L.136‑8 », « 278‑0 bis », « 1391 B ter » -> « L. 136-8 », « 278-0 bis », « 1391 B ter »."""
     a = re.sub(r"[‐-–‑]", "-", a)
     a = re.sub(r"\s+", " ", a.replace(" ", " ")).strip()
-    a = re.sub(r"^(L|R|LO)\.?\s?", lambda m: f"{m.group(1)}. ", a) if re.match(r"^(?:L|R|LO)[.\s]", a) else a
-    return a.replace("LO. ", "LO ")
+    a = re.sub(r"^(L|R|LO)\.?\s?", lambda m: f"{m.group(1).upper()}. ", a, flags=re.I) if re.match(r"^(?:L|R|LO)[.\s]", a, re.I) else a
+    a = a.replace("LO. ", "LO ")
+    a = re.sub(r"(?i)(?<=\d)(" + _COMPACT + r")(?=\s|$)", r" \1", a)
+    a = re.sub(r"(?i)(?<=\s)(" + SUFFIXES + r")(?-i:([A-Z]))(?=\s|$)", r"\1 \2", a)
+    a = re.sub(r"(?i)(?<=\d)(?:" + _APPENDICE + r").*$", "", a)
+    # Les petits mots/lettres minuscules détachés de la queue restent des alinéas.
+    a = re.sub(r"\s+(?-i:[a-z]{1,2})(?![\w-]).*$", "", a)
+    a = re.sub(r"(?<=\s)(?:[A-Za-z]{1,2})(?=\s|$)", lambda m: m.group(0).upper(), a)
+    return re.sub(r"(?i)(?<=\s)(?:" + SUFFIXES + r")(?=\s|$)", lambda m: m.group(0).lower(), a)
 
 
 def base(a: str) -> int:
@@ -264,7 +347,7 @@ def _rang(a: str, i: int) -> int:
 
 def _articles(liste: str) -> list[str]:
     out = []
-    for m in re.finditer(NUM, liste):
+    for m in re.finditer(NUM, liste, re.I):
         out.append(norm_article(m.group(0)))
     return out
 
@@ -281,15 +364,97 @@ def texte_brut(fragment_html: str) -> list[str]:
     return [l.strip() for l in s.split("\n") if l.strip()]
 
 
-def _code_de_la_creation(avant: str, ctx: str | None) -> str | None:
-    """Code où un article est créé : celui du dernier « code » nommé dans la phrase avant l'article s'il fait partie des
-    codes suivis, aucun s'il s'agit d'un autre code ; sans « code » dans la phrase, celui du bloc ouvert (ou aucun)."""
-    codes = list(re.finditer(r"\bcode\b", avant, re.I))
-    if not codes:
-        return ctx
-    dernier = codes[-1].start()
-    m = re.compile(CODE_RE, re.I).match(avant, dernier)
-    return code_de(m.group(1)) if m else None
+# Une source de version ou de date d'effet est un renseignement sur la
+# rédaction, pas le texte DANS lequel on crée l'article. Reconnaître la
+# construction juridique qui la gouverne, éventuellement via un article,
+# plutôt que rejeter toutes les créations mentionnant une loi ou un décret.
+# Les mêmes relations gouvernent une loi, un décret ou un article de code :
+# c'est leur fonction grammaticale (version, date, conformité, renvoi) qui
+# empêche d'en faire la destination. Le repère « après l'article » n'est pas
+# un de ces renvois et reste donc disponible à la lecture.
+# Un complément gouverné par une relation de provenance, de temps, de
+# conformité ou de description d'un texte n'est pas une destination de
+# création. Le critère est la relation (y compris dans une relative), quel
+# que soit le type de source qu'elle introduit. Un repère de position
+# « après l'article » n'a pas cette relation.
+_META_ATTACHE_CREATION = (r"(?:" + _ATTACHE + "|" + _CIBLE_CREATION
+                          + r"|par (?:le|la|les)\s+|par l['’]\s*|sur (?:le|la|les)\s+|"
+                            r"sur l['’]\s*|(?:le|la|les)\s+|l['’]\s*)")
+_META_RELATION_CREATION = (
+    r"(?:r[ée]sult(?:ant|e|ent)|issu[e]?s?|d[ée]coul(?:ant|e|ent)|"
+    r"entr[ée]e en vigueur|publication|promulgation|date(?: d['’]application)?|application|ex[ée]cution|"
+    r"conform[ée]ment|au sens|en vertu|(?:pr[ée]vu|mentionn[ée]|vis[ée]|d[ée]fini|fix[ée])e?s?|"
+    r"relati(?:f|fs|ve|ves)|portant(?:\s+(?:modification|adaptation|abrogation|cr[ée]ation|application|r[ée]forme|codification))?|concernant|modifiant)\s+")
+_META_SOURCE_CREATION = re.compile(
+    r"\b" + _META_RELATION_CREATION + _META_ATTACHE_CREATION
+    + r"(?:articles?\s+" + LISTE + r"\s+" + _ATTACHE + r")?" + _SOURCE_TYPE + r"\b", re.I)
+_ANAPHORE_CREATION = re.compile(r"\b(?:(?:même|présent|dit|ce|ce même|dudit|audit)\s+code|"
+                               r"code\s+(?:précité|susmentionné|susvisé))\b", re.I)
+# Une coordination explicite de deux désignations autonomes dans la même
+# proposition ne prouve pas une destination unique. Ne choisir ni le dernier
+# code ni le bloc ; une destination explicite après le numéro peut cependant
+# lever cette ambiguïté. La fin d'un texte reconnu exclut le « et » interne à
+# son nom (code des impositions sur les biens et services).
+_COORDINATION_SOURCES_CREATION = re.compile(
+    r"\b(?:et|ou)\s+(?:(?:le|la|les|du|des|ce|cet|cette|dudit)\s+|de\s+(?:la|ce|cette)\s+|l['’]\s*|de l['’]\s*)?$", re.I)
+
+
+def _sources_de_creation(texte: str) -> list[tuple[int, int, str, str | None]]:
+    """Les désignations de source destinataire, dans leur ordre.
+
+    Une mention explicite autonome peut être un code suivi ou étranger.
+    L'anaphore reprend le texte courant ; une division numérotée ou une
+    précision de version/date ne désigne pas une autre destination.
+    """
+    positions = {m.start() for m in re.finditer(r"\bcode\b", texte, re.I)}
+    for motif in (_MENTION_SOURCE_CREATION, _SUJET_SOURCE_NOMME):
+        for m in motif.finditer(texte):
+            debut = m.start(1)
+            if not _DIVISION_RE.match(texte, debut):
+                positions.add(debut)
+    metadata = [m.span() for m in _META_SOURCE_CREATION.finditer(texte)]
+    anaphores = [m.span() for m in _ANAPHORE_CREATION.finditer(texte)]
+    sources = []
+    for debut in sorted(positions):
+        if any(s <= debut < e for s, e in metadata):
+            continue
+        m = _CODE_SOURCE_RE.match(texte, debut)
+        if m:
+            sources.append((debut, m.end(), "explicite", code_de(m.group(1))))
+        elif any(s <= debut < e for s, e in anaphores):
+            sources.append((debut, debut, "anaphore", None))
+        else:
+            sources.append((debut, debut, "explicite", None))  # texte autonome non suivi
+    return sources
+
+
+def _code_de_la_creation(avant: str, ctx: str | None, apres: str | None = None) -> tuple[str | None, bool]:
+    """(Code, destination attribuée), y compris le cas d'un texte non suivi.
+
+    Le bloc est le défaut ; les sources explicites et les anaphores sont
+    lues dans l'ordre. Une désignation après le numéro prime sur la source
+    antérieure, tandis qu'une anaphore conserve celle-ci. Une destination
+    explicitement étrangère est attribuée (au contraire d'une indéterminée),
+    mais ne produit aucune citation de code suivi.
+    """
+    code, attribue = ctx, ctx is not None
+    for texte in (avant, apres):
+        if not texte:
+            continue
+        fin_precedente = None
+        ambigue = False
+        for debut, fin, nature, destination in _sources_de_creation(texte):
+            if nature != "explicite":
+                continue  # anaphore : destination courante, à défaut le bloc
+            liaison = texte[fin_precedente:debut] if fin_precedente is not None else ""
+            coordonnee = (fin_precedente is not None and not re.search(r"[.;:]", liaison)
+                          and bool(_COORDINATION_SOURCES_CREATION.search(liaison)))
+            if coordonnee and (ambigue or code != destination):
+                code, attribue, ambigue = None, True, True
+            elif not coordonnee:
+                code, attribue, ambigue = destination, True, False
+            fin_precedente = fin
+    return code, attribue
 
 
 def _blanchir(m: re.Match) -> str:
@@ -388,17 +553,21 @@ def _citations_par_alinea(alineas: list[str]) -> list[tuple[str, str, int, int]]
                     out.append((dernier, a, k, m.start()))
             pris.append(m.span())
         for m in CREATION.finditer(l):
-            c = _code_de_la_creation(l[:m.start(1)], ctx)
+            c, attribue = _code_de_la_creation(l[:m.start(1)], ctx, m.group(2))
             if c:
                 for a in _articles(m.group(1)):
                     out.append((c, a, k, m.start(1)))
+            # Masquer uniquement la LISTE créée si sa destination est connue,
+            # y compris étrangère. Les articles repères de la même phrase
+            # doivent toujours rester disponibles à la lecture des citations.
+            if attribue:
                 pris.append(m.span(1))
         m = CONTEXTE.search(l)
         if m:
             ctx = code_de(m.group(1))
         elif ctx:
             for m in NU.finditer(l):
-                if any(s <= m.start() < e for s, e in pris):
+                if any(s <= m.start(1) < e for s, e in pris):
                     continue
                 for a in _articles(m.group(1)):
                     out.append((ctx, a, k, m.start()))
@@ -457,7 +626,7 @@ def role_alinea(alinea: str) -> str:
 # guillemets deviennent « «» » et chaque mention d'article (avec son code ou sa loi) un jeton : « ¤ » pour la citation
 # jugée, « § » pour les autres.
 FIN_PROPOSITION = re.compile(r";|(?<=[a-zé0-9)»])\.(?=\s+[A-ZÀÉ])")
-_CODES_NOMMES = (CODE_RE[1:-1] + r"|(?:même|présent|dit) code|code (?:précité|susmentionné|de commerce|du travail|du tourisme|"
+_CODES_NOMMES = (CODE_RE[1:-1] + r"|(?:même|présent|dit) code|code (?:précité|susmentionné|susvisé|de commerce|du travail|du tourisme|"
                  r"monétaire et financier|de la santé publique|de l['’]action sociale et des familles)")
 _LOI = (r"(?:présente loi|(?:même )?(?:loi|ordonnance|décret)(?: n° ?\d+(?:-\d+)*)?(?: du \d{1,2}(?:er)? [a-zéû]+ \d{4})?"
         r"(?: de (?:finances|financement de la sécurité sociale)(?: rectificative)? pour \d{4})?(?: précitée?)?)")
@@ -551,9 +720,21 @@ VERSION_DE_LOI = re.compile(r"\br[ée]daction\s+(?:r[ée]sultant|issue)\s+(?:de|
                             r"(?=articles?\s+\d+(?:-\d+)*\s+de\s+la\s+loi\s+n°)", re.I)
 
 
+# Une proposition d'affectation du produit peut nommer l'article qui définit
+# la composante de l'impôt, sans modifier cette définition. Reconnaître la
+# proposition entière : le produit (ou une fraction) prévu à la référence
+# jugée est réparti. Les autres citations du début gardent leur rôle.
+_REPARTITION_PRODUIT = re.compile(
+    _NUMERO + r"(?:Par dérogation (?:à|au|aux) " + _SUB + _REF + r", )?"
+    r"(?:[Ll]e produit|[Ll]a fraction du produit)\s+[^§¤;:]*?"
+    + _RENVOI + _SUB + r"¤(?:, [^§¤;:]+?)? (?:est|sont) réparti(?:e?s?)\b[^§¤;:]*[:.]?")
+
+
 def _seulement_citee(texte: str) -> bool:
     """La proposition (avec ses jetons) suit-elle l'un des patrons fermés P2 à P4 ?"""
     if SANS_CHANGEMENT.search(texte):
+        return True
+    if _REPARTITION_PRODUIT.fullmatch(texte) and not VERBE_MODIFICATION.search(texte):
         return True
     for motif in SEULEMENT_CITE:
         m = motif.fullmatch(texte)
