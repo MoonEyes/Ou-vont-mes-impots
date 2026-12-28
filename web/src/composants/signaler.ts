@@ -3,7 +3,7 @@
 // Rien n'est envoyé par le site : aucun lien, aucun formulaire ni bouton d'envoi, aucun appel réseau ; la personne
 // copie la référence (champ en lecture seule) dans son propre courriel. Aucune donnée personnelle n'est reprise : ni salaire, ni saisie, ni identité.
 import { versChemin } from '../chemins'
-import { fichiersLus, lectureEnCache } from '../donnees'
+import type { JournalPage } from '../donnees'
 import { enPrerendu, h } from '../util'
 
 /** Seul moyen de contact du site (alias dédié, aussi cité dans les mentions légales), affiché en texte simple. */
@@ -21,6 +21,8 @@ export interface FichierAffiche {
   /** millésime déclaré par le fichier, null s'il n'en déclare pas un seul ; absent : fichier non disponible */
   millesime?: string | null
   absent?: boolean
+  enCours?: boolean
+  provenance?: 'initiale' | 'rattachee'
 }
 
 export interface PageSignalee {
@@ -29,6 +31,7 @@ export interface PageSignalee {
   /** adresse interne « #/… » */
   adresse: string
   fichiers?: FichierAffiche[]
+  journal?: JournalPage
 }
 
 /** Adresse publique de la page (vrai chemin, paramètres de vue compris). */
@@ -38,7 +41,7 @@ export function adressePublique(fragment: string): string {
 }
 
 const ligneFichier = (f: FichierAffiche) =>
-  `- data/${f.chemin}${f.absent ? ' (fichier non disponible)' : f.millesime ? ` (millésime : ${f.millesime})` : ''}`
+  `- data/${f.chemin}${f.absent ? ' (fichier non disponible)' : f.enCours ? ' (lecture en cours)' : f.millesime ? ` (millésime : ${f.millesime})` : ''}${f.provenance === 'rattachee' ? ' [rattaché à cette page]' : f.provenance === 'initiale' ? ' [relevé indicatif]' : ''}`
 
 /** Liste des fichiers de données affichés, une ligne par fichier. */
 export function texteFichiers(fichiers: FichierAffiche[]): string {
@@ -53,7 +56,21 @@ export function texteReference(p: PageSignalee): string {
   const lignes = [`Page : ${adressePublique(p.adresse)}`, 'Fichiers de données affichés :']
   // HTML prérendu : référence courte sans liste de fichiers (poids des pages, docs/PERF.md) ; la liste est ajoutée
   // dans le navigateur par majSignaler.
-  lignes.push(enPrerendu() || !p.fichiers ? '(liste ajoutée une fois la page chargée)' : texteFichiers(p.fichiers))
+  if (enPrerendu()) lignes.push('(liste ajoutée une fois la page chargée)')
+  else if (p.journal) {
+    // Le chargeur historique ne sait pas attribuer chaque continuation à
+    // son écran. Les seules sources explicitement rattachées sont celles
+    // dont le lecteur a reçu la racine du rendu courant.
+    const fichiers = p.journal.fichiers()
+    lignes.push(p.journal.initialNonAtteste
+      ? 'Relevé initial non attesté (chargements concurrents) : les fichiers de ce relevé sont omis.'
+      : 'Relevé initial indicatif : certaines lectures partagées ne peuvent pas encore être attribuées à un écran précis.')
+    lignes.push('Les sources chargées ensuite sans rattachement explicite ne sont pas recensées.')
+    lignes.push(!fichiers.length
+      ? p.journal.initialNonAtteste ? 'Aucune source rattachée explicitement à cette page.' : 'Aucun fichier relevé pendant le rendu initial.'
+      : texteFichiers(fichiers))
+  } else if (p.fichiers) lignes.push(texteFichiers(p.fichiers))
+  else lignes.push('Référence de sources non attestée pour ce rendu.')
   return lignes.join('\n')
 }
 
@@ -65,33 +82,15 @@ export function blocSignaler(p: PageSignalee): string {
   return `<aside class="signaler" aria-label="Signaler une erreur"><details><summary>Signaler une erreur sur cette page</summary><p class="aide">Écris à <span class="signaler-contact">${h(CONTACT)}</span> en indiquant l’adresse de cette page et les fichiers de données affichés : la référence ci-dessous est prête à copier. Le site n’envoie rien lui-même. N’ajoute aucune donnée personnelle inutile, ni ton salaire, ni ta saisie.</p><textarea class="signaler-reference" readonly rows="4" aria-label="Référence de la page à copier dans ton courriel">${enPrerendu() ? h(texteReference(p)) : ''}</textarea></details></aside>`
 }
 
-/** Fichiers lus par la page affichée, avec le millésime qu'ils déclarent (lus dans le cache, sans nouvelle requête). */
-export async function fichiersAffiches(): Promise<FichierAffiche[]> {
-  const out: FichierAffiche[] = []
-  for (const chemin of fichiersLus()) {
-    if (chemin === '_manifeste.json') continue // fichier technique du site (liste des données optionnelles)
-    const lecture = lectureEnCache(chemin)
-    if (!lecture) {
-      out.push({ chemin, absent: true })
-      continue
-    }
-    let contenu: unknown = null
-    try {
-      contenu = await lecture
-    } catch {
-      out.push({ chemin, absent: true })
-      continue
-    }
-    const m = (contenu as { millesime?: unknown } | null)?.millesime
-    out.push({ chemin, millesime: typeof m === 'string' || typeof m === 'number' ? String(m) : null })
-  }
-  return out
+/** Fichiers du journal du rendu, jamais le journal global à l’ouverture. */
+export async function fichiersAffiches(journal?: JournalPage): Promise<FichierAffiche[]> {
+  return journal?.fichiers() ?? []
 }
 
 interface EtatReference {
   cible: HTMLElement
   page: PageSignalee
-  revision: number
+  desabonner?: () => void
   /** Dernière valeur automatique : une valeur ajoutée à la main ne doit pas être écrasée. */
   texteRendu: string
 }
@@ -99,16 +98,11 @@ const references = new WeakMap<HTMLTextAreaElement, EtatReference>()
 
 /** La référence appartient au rendu courant, pas seulement au conteneur partagé par toutes les pages. */
 const estCourante = (ref: HTMLTextAreaElement, etat: EtatReference) =>
-  etat.cible.querySelector('.signaler-reference') === ref
+  etat.page.journal?.actif !== false && etat.cible.querySelector('.signaler-reference') === ref
 
-async function rafraichir(ref: HTMLTextAreaElement, etat: EtatReference): Promise<void> {
-  if (!estCourante(ref, etat)) return
-  const revision = ++etat.revision
-  const page = etat.page
-  const fichiers = await fichiersAffiches()
-  // Une navigation ou une ouverture plus récente peut avoir abouti pendant la lecture du cache.
-  if (!estCourante(ref, etat) || revision !== etat.revision || ref.value !== etat.texteRendu) return
-  const texte = texteReference({ ...page, fichiers })
+function rafraichir(ref: HTMLTextAreaElement, etat: EtatReference): void {
+  if (!estCourante(ref, etat) || ref.value !== etat.texteRendu) return
+  const texte = texteReference(etat.page)
   if (texte === ref.value) return
   // Ne pas recréer le champ, ni faire perdre une sélection déjà faite dans la référence.
   const selection = document.activeElement === ref
@@ -131,18 +125,23 @@ export function brancherSignaler(cible: HTMLElement, p: PageSignalee): HTMLTextA
   if (!ref) return null
   const existant = references.get(ref)
   if (existant) {
-    if (existant.page.adresse !== p.adresse || existant.page.titre !== p.titre) existant.revision++
+    if (existant.page.journal !== p.journal) {
+      existant.desabonner?.()
+      existant.desabonner = p.journal?.observer(() => rafraichir(ref, existant))
+    }
     existant.page = p
     existant.cible = cible
     return ref
   }
-  const etat: EtatReference = { cible, page: p, revision: 0, texteRendu: ref.value }
+  const etat: EtatReference = { cible, page: p, texteRendu: ref.value }
   references.set(ref, etat)
+  etat.desabonner = p.journal?.observer(() => rafraichir(ref, etat))
   const details = ref.closest('details')
-  // Les tableaux dépliés après le rendu lisent d'autres fichiers. À chaque ouverture du signalement,
-  // relire le journal de la page et le cache (aucune nouvelle requête).
+  // Une ouverture rafraîchit le texte à partir du même journal, sans recenser
+  // les lectures d'autres écrans. Les lectures rattachées le font aussi quand
+  // le bloc est déjà ouvert, sans recréer le champ.
   details?.addEventListener('toggle', () => {
-    if (details.open) void rafraichir(ref, etat).catch((e) => console.error(e))
+    if (details.open) rafraichir(ref, etat)
   })
   return ref
 }
@@ -150,5 +149,5 @@ export function brancherSignaler(cible: HTMLElement, p: PageSignalee): HTMLTextA
 /** Met à jour la référence de la page affichée une fois tout chargé (le bloc est ajouté s'il manque). */
 export async function majSignaler(cible: HTMLElement, p: PageSignalee): Promise<void> {
   const ref = brancherSignaler(cible, p)
-  if (ref) await rafraichir(ref, references.get(ref)!)
+  if (ref) rafraichir(ref, references.get(ref)!)
 }

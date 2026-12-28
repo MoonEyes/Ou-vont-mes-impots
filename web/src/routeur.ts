@@ -8,7 +8,7 @@ import { marquerSigles } from './composants/sigles'
 import { brancherExports } from './composants/exporter'
 import { annoncer, appliquerLargeurs, h, enPrerendu } from './util'
 import { blocSignaler, brancherSignaler, majSignaler, PAGES_SANS_SIGNALER } from './composants/signaler'
-import { oublierLectures } from './donnees'
+import { commencerJournalPage, terminerJournalPage, lierJournalPage, type JournalPage } from './donnees'
 import { session } from './etat'
 import { META_PAGES, NOM_SITE, TITRE_ACCUEIL, titreSite } from './metadonnees'
 
@@ -186,6 +186,15 @@ function majEntete(titre: string, description: string, fragment: string) {
 let jeton = 0
 
 export async function afficher(routes: Route[], cible: HTMLElement, fragment = adresse.lire(), focus = true) {
+  const journal = commencerJournalPage()
+  try {
+    return await afficherDansJournal(routes, cible, fragment, focus, journal)
+  } finally {
+    terminerJournalPage(journal)
+  }
+}
+
+async function afficherDansJournal(routes: Route[], cible: HTMLElement, fragment: string, focus: boolean, journal: JournalPage) {
   const nouveau = redirection(fragment)
   if (nouveau) {
     adresse.remplacer(nouveau)
@@ -194,7 +203,6 @@ export async function afficher(routes: Route[], cible: HTMLElement, fragment = a
   const { chemin, params } = lireFragment(fragment)
   const route = routes.find((r) => r.chemin === chemin) ?? ROUTE_INTROUVABLE
   const moi = ++jeton
-  oublierLectures()
   let suite: Promise<void> | null = null
   let propre: Rendu = {}
   cible.setAttribute('aria-busy', 'true')
@@ -210,6 +218,7 @@ export async function afficher(routes: Route[], cible: HTMLElement, fragment = a
     if (moi !== jeton) return
     const zone = document.createElement('div')
     zone.className = `ecran${route.famille ? ` f-${route.famille}` : ''}`
+    lierJournalPage(zone, journal)
     const rendu = await mod.rendre(zone, params)
     if (rendu && typeof rendu === 'object') {
       propre = rendu
@@ -285,8 +294,12 @@ export async function afficher(routes: Route[], cible: HTMLElement, fragment = a
     annoncer(route.titre)
   }
   // Le bloc est déjà visible : une personne peut l'ouvrir avant la fin de la suite initiale.
-  const pageSignalee = { titre: propre.titre ?? route.titre, adresse: fragment }
-  if (moi === jeton && !PAGES_SANS_SIGNALER.has(route.chemin)) brancherSignaler(cible, pageSignalee)
+  const pageSignalee = { titre: propre.titre ?? route.titre, adresse: fragment, journal }
+  if (moi === jeton && !PAGES_SANS_SIGNALER.has(route.chemin)) {
+    journal.capturerInitial()
+    brancherSignaler(cible, pageSignalee)
+    await majSignaler(cible, pageSignalee).catch((e) => console.error(e))
+  }
   if (suite) {
     try {
       await suite
@@ -294,6 +307,9 @@ export async function afficher(routes: Route[], cible: HTMLElement, fragment = a
       console.error(e)
     }
   }
-  if (moi === jeton && !PAGES_SANS_SIGNALER.has(route.chemin)) await majSignaler(cible, pageSignalee).catch((e) => console.error(e))
+  if (moi === jeton && !PAGES_SANS_SIGNALER.has(route.chemin)) {
+    journal.capturerInitial()
+    await majSignaler(cible, pageSignalee).catch((e) => console.error(e))
+  }
   return page
 }

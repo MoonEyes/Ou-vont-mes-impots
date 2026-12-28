@@ -32,6 +32,16 @@ export const urlDonnee = (chemin: string) => cheminSur(chemin)
 
 export function charger<T = any>(chemin: string): Promise<T> {
   if (!lus.includes(chemin)) lus.push(chemin)
+  const p = chargerEnCache<T>(chemin)
+  // Les anciennes lectures ne portent pas encore de propriétaire explicite.
+  // Une navigation commencée alors qu'elles sont suspendues ne permet pas
+  // d'attribuer sans doute le prochain relevé au seul écran demandé.
+  lecturesAnciennesEnCours.add(p)
+  void p.then(() => lecturesAnciennesEnCours.delete(p), () => lecturesAnciennesEnCours.delete(p))
+  return p
+}
+
+function chargerEnCache<T>(chemin: string): Promise<T> {
   const deja = cache.get(chemin)
   if (deja) return deja as Promise<T>
   const p = (async () => {
@@ -96,6 +106,130 @@ export const fichiersLus = (): string[] => lus.slice()
 export const oublierLectures = () => void (lus.length = 0)
 /** Lecture déjà en cache (ou en cours) d'un fichier, sans nouvelle requête ; undefined si absent. */
 export const lectureEnCache = (chemin: string) => cache.get(chemin)
+
+// Signalement : instantané initial indicatif (l'ancien chargeur est partagé),
+// et sources dynamiques dont le propriétaire est explicitement le rendu.
+export interface LectureSignalee {
+  chemin: string
+  millesime?: string | null
+  absent?: boolean
+  enCours?: boolean
+  provenance: 'initiale' | 'rattachee'
+}
+
+export class JournalPage {
+  private initiales = new Map<string, LectureSignalee>()
+  private promessesInitiales = new Map<string, Promise<unknown> | undefined>()
+  private rattachees = new Map<string, LectureSignalee>()
+  private ecoutes = new Set<() => void>()
+  initialNonAtteste = false
+  actif = true
+  private initialClos = false
+
+  observer(fn: () => void): () => void {
+    if (!this.actif) return () => {}
+    this.ecoutes.add(fn)
+    return () => this.ecoutes.delete(fn)
+  }
+
+  private notifier() {
+    if (this.actif) for (const fn of this.ecoutes) fn()
+  }
+
+  invaliderInitial() {
+    if (this.initialNonAtteste || this.initialClos) return
+    this.initialNonAtteste = true
+    this.notifier()
+  }
+
+  arreter() {
+    this.actif = false
+    this.ecoutes.clear()
+  }
+
+  cloreInitial() { this.initialClos = true }
+
+  /** Le relevé global n'est échantillonné que pendant les étapes initiales du rendu. */
+  capturerInitial() {
+    if (!this.actif || this.initialClos || this.initialNonAtteste) return
+    for (const chemin of fichiersLus()) {
+      const lecture = lectureEnCache(chemin)
+      if (!this.initiales.has(chemin) || this.promessesInitiales.get(chemin) !== lecture) {
+        this.promessesInitiales.set(chemin, lecture)
+        this.ajouter(chemin, lecture, 'initiale')
+      }
+    }
+  }
+
+  rattacher(chemin: string, lecture: Promise<unknown>) {
+    if (this.actif) this.ajouter(chemin, lecture, 'rattachee')
+  }
+
+  fichiers(): LectureSignalee[] {
+    const out = new Map(this.initialNonAtteste ? [] : this.initiales)
+    for (const [k, v] of this.rattachees) out.set(k, v)
+    return [...out.values()]
+  }
+
+  private ajouter(chemin: string, lecture: Promise<unknown> | undefined, provenance: LectureSignalee['provenance']) {
+    if (chemin === '_manifeste.json') return
+    const liste = provenance === 'initiale' ? this.initiales : this.rattachees
+    const entree: LectureSignalee = { chemin, provenance, ...(lecture ? { enCours: true } : { absent: true }) }
+    liste.set(chemin, entree)
+    if (lecture) void lecture.then(contenu => {
+      if (liste.get(chemin) !== entree) return
+      const m = (contenu as { millesime?: unknown } | null)?.millesime
+      liste.set(chemin, { chemin, provenance, millesime: typeof m === 'string' || typeof m === 'number' ? String(m) : null })
+      this.notifier()
+    }, () => {
+      if (liste.get(chemin) !== entree) return
+      liste.set(chemin, { chemin, provenance, absent: true })
+      this.notifier()
+    })
+    this.notifier()
+  }
+}
+
+const lecturesAnciennesEnCours = new Set<Promise<unknown>>()
+const rendusEnCours = new Set<JournalPage>()
+const journauxRacines = new WeakMap<HTMLElement, JournalPage>()
+let dernierJournal: JournalPage | null = null
+
+/** Les suites de rendus quittés peuvent encore déclencher des lectures du chargeur ancien.
+ * En cas de chevauchement connu, ne pas inventer l'attribution du relevé initial. */
+export function commencerJournalPage(): JournalPage {
+  dernierJournal?.arreter()
+  const journal = new JournalPage()
+  if (rendusEnCours.size || lecturesAnciennesEnCours.size) {
+    journal.invaliderInitial()
+    for (const ancien of rendusEnCours) ancien.invaliderInitial()
+  }
+  rendusEnCours.add(journal)
+  dernierJournal = journal
+  oublierLectures()
+  return journal
+}
+
+export function terminerJournalPage(journal: JournalPage) {
+  journal.cloreInitial()
+  rendusEnCours.delete(journal)
+}
+
+export function lierJournalPage(racine: HTMLElement, journal: JournalPage) { journauxRacines.set(racine, journal) }
+
+/** Pour un chargement tardif déclenché par un écran concret : ne jamais
+ * écrire dans le journal global. Le rattachement reste lié à cette racine,
+ * même après une navigation ou quand la requête est servie par le cache. */
+export async function chargerSiPresentPourPage<T = any>(racine: HTMLElement, chemin: string): Promise<T | null> {
+  const lecture = chargerEnCache<T>(chemin)
+  journauxRacines.get(racine)?.rattacher(chemin, lecture)
+  try {
+    return await lecture
+  } catch (e) {
+    if (e instanceof DonneeAbsente) return null
+    throw e
+  }
+}
 
 // Arbres de l'État disponibles : dossier et millésime.
 export interface VueArbre {
