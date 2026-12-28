@@ -1,12 +1,12 @@
 {
  "millesime": "Dernier passage de la mise à jour automatique",
  "source": "pipeline/tout.py (workflow .github/workflows/data.yml)",
- "genere_le": "2026-11-17T18:10:07Z",
+ "genere_le": "2026-12-28T15:53:08Z",
  "mode": "complet",
  "statuts": {
   "produit": "sorties régénérées ce passage",
   "partiel": "passage reprenable non terminé ; sorties déjà produites gardées",
-  "conserve": "source inaccessible ou entrée absente : dernière version publiée gardée",
+  "conserve": "source inaccessible, entrée absente ou perte de lignes non expliquée : dernière version publiée gardée",
   "echec": "erreur : dernière version publiée gardée, le passage sort en erreur",
   "reporte": "budget de temps épuisé : dernière version publiée gardée"
  },
@@ -33,12 +33,7 @@
    ],
    "statut": "produit",
    "motif": null,
-   "sources_inaccessibles": [
-    {
-     "commande": "pipeline/fetch.py",
-     "constat": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/projet-de-loi-relatif-aux-resultats-de-la-gestion-et-portant-approbation-des-comptes-de-lannee-plrg-2025 injoignable apres 6 tentatives : ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer'))"
-    }
-   ]
+   "sources_inaccessibles": []
   },
   {
    "etape": "beneficiaires",
@@ -93,7 +88,12 @@
    ],
    "statut": "produit",
    "motif": null,
-   "sources_inaccessibles": []
+   "sources_inaccessibles": [
+    {
+     "commande": "pipeline/realisations.py collecter --budget 420",
+     "constat": "ccomptes.fr : serveur indisponible ou inaccessible (5 adresses d'affilée sans réponse), collecte arrêtée ; les liens déjà publiés sont gardés"
+    }
+   ]
   },
   {
    "etape": "decisions",
@@ -105,8 +105,8 @@
    "sorties": [
     "decisions"
    ],
-   "statut": "produit",
-   "motif": null,
+   "statut": "conserve",
+   "motif": "entrée absente de l'entrepôt data/lake : cache JORF absent : lancer d'abord `python pipeline/decisions.py jorf` ; dernière version publiée conservée",
    "sources_inaccessibles": []
   },
   {
@@ -202,6 +202,1073 @@
    "sorties": [
     "local"
    ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "controle",
+   "titre": "Juridictions financières, lobbying, aides aux entreprises",
+   "dependances": [
+    "base",
+    "realisations",
+    "beneficiaires",
+    "local",
+    "niches",
+    "ue"
+   ],
+   "sorties": [
+    "controle"
+   ],
+   "statut": "conserve",
+   "motif": "perte de lignes sans motif compté (lecture partielle ou baisse à la source, à vérifier) : site/data/controle : 269609 -> 269608 lignes (1 perdues), sans motif compté ; dernière version publiée conservée",
+   "sources_inaccessibles": [
+    {
+     "commande": "pipeline/controle.py collecter --budget 1800",
+     "constat": "ccomptes.fr : serveur indisponible, plan du site non obtenu (non contourné)"
+    }
+   ]
+  },
+  {
+   "etape": "local_fonctions",
+   "titre": "Dépenses par fonction des collectivités (balances DGFiP)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "local/fonctions"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "subventions",
+   "titre": "Subventions par convention (attribuants nationaux)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "subventions"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "territoires",
+   "titre": "Territoires : DETR/DSIL/DPV/DSID, SRU, aide sociale départementale",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "territoires"
+   ],
+   "statut": "produit",
+   "motif": "version précédente gardée en partie : indicateurs financiers de la DREES (ISD) : le jeu n'a plus ni département ni valeur ; valeurs de la version publiée reprises (collecte du 2026-11-17)",
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "prestations",
+   "titre": "Prestations sociales (séries nationales et départementales)",
+   "dependances": [
+    "secu"
+   ],
+   "sorties": [
+    "prestations"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "europe_comparaison",
+   "titre": "Comparaison européenne (Eurostat)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "comparaison"
+   ],
+   "statut": "conserve",
+   "motif": "entrée incomplète ou non exploitable (à reprendre à un passage suivant) : source non obtenue : ['eu_comparaison_documents'] ; rien n'est écrit ; dernière version publiée conservée",
+   "sources_inaccessibles": [
+    {
+     "commande": "pipeline/europe_comparaison.py collecter",
+     "constat": "accès refusé ou source inaccessible (non contourné) : eu_comparaison_documents : fichier incomplet ou invalide apres 5 essais, version precedente conservee : pag"
+    }
+   ]
+  },
+  {
+   "etape": "aide_developpement",
+   "titre": "Aide publique au développement",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "aide_developpement"
+   ],
+   "statut": "conserve",
+   "motif": "entrée absente de l'entrepôt data/lake : FileNotFoundError: /home/runner/work/Ou-vont-mes-impots/Ou-vont-mes-impots/data/lake/etat/etat_aide_publique_developpement.parquet ; dernière version publiée conservée",
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "associations",
+   "titre": "Associations subventionnées (RNA, SIRENE)",
+   "dependances": [
+    "beneficiaires"
+   ],
+   "sorties": [
+    "associations"
+   ],
+   "statut": "conserve",
+   "motif": "entrée absente de l'entrepôt data/lake : FileNotFoundError: jaune PLF 2012 absent de l'entrepôt (python collecte/collecte.py assoc_jaune_plf2012) ; dernière version publiée conservée",
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "education_recherche",
+   "titre": "Éducation et recherche",
+   "dependances": [
+    "beneficiaires"
+   ],
+   "sorties": [
+    "education_recherche"
+   ],
+   "statut": "produit",
+   "motif": "version précédente gardée en partie : 1 établissement(s) au SIREN repris de la version publiée (nom introuvable dans SIRENE)",
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "etat_actionnaire",
+   "titre": "État actionnaire",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "etat_actionnaire"
+   ],
+   "statut": "conserve",
+   "motif": "entrée absente de l'entrepôt data/lake : FileNotFoundError: [Errno 2] No such file or directory: '/home/runner/work/Ou-vont-mes-impots/Ou-vont-mes-impots/data/lake/etat_actionnaire/etat_actionnaire_documents/pap2026_cas_pfe.pdf' ; dernière version publiée conservée",
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "fonction_publique",
+   "titre": "Fonction publique",
+   "dependances": [
+    "base",
+    "beneficiaires"
+   ],
+   "sorties": [
+    "fonction_publique"
+   ],
+   "statut": "conserve",
+   "motif": "entrée absente de l'entrepôt data/lake : sources absentes de /home/runner/work/Ou-vont-mes-impots/Ou-vont-mes-impots/data/lake/fonction_publique : ['fp_insee_effectifs_versants.xlsx', 'fp_insee_ip2094.xlsx', 'fp_insee_tcrd052.xlsx', 'fp_jaune_cabinets_plf2026.pdf', 'fp_jaune_cabinets_plf2025.pdf', 'fp_jaune_conseils_plf2026.pdf', 'fp_jaune ; dernière version publiée conservée",
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "formation",
+   "titre": "Formation professionnelle",
+   "dependances": [
+    "operateurs"
+   ],
+   "sorties": [
+    "formation"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "justice_defense",
+   "titre": "Justice et défense",
+   "dependances": [
+    "realisations"
+   ],
+   "sorties": [
+    "justice_defense"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "local_satellites",
+   "titre": "Satellites des collectivités",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "local_satellites"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "marches",
+   "titre": "Marchés publics",
+   "dependances": [
+    "beneficiaires"
+   ],
+   "sorties": [
+    "marches"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "numerique_etat",
+   "titre": "Numérique de l'État",
+   "dependances": [
+    "base",
+    "territoires"
+   ],
+   "sorties": [
+    "numerique_etat"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "outremer",
+   "titre": "Outre-mer",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "outremer"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "recouvrement",
+   "titre": "Recouvrement",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "recouvrement"
+   ],
+   "statut": "conserve",
+   "motif": "entrée incomplète ou non exploitable (à reprendre à un passage suivant) : taux d'impayés : mois en double (fichier non exploitable) ; dernière version publiée conservée",
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "retraites",
+   "titre": "Retraites par régime",
+   "dependances": [
+    "base",
+    "secu",
+    "prestations"
+   ],
+   "sorties": [
+    "retraites"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "sante_etablissements",
+   "titre": "Établissements de santé",
+   "dependances": [
+    "secu",
+    "subventions"
+   ],
+   "sorties": [
+    "sante_etablissements"
+   ],
+   "statut": "conserve",
+   "motif": "perte de lignes sans motif compté (lecture partielle ou baisse à la source, à vérifier) : site/data/sante_etablissements : 687225 -> 578425 lignes (108800 perdues), sans motif compté ; dernière version publiée conservée",
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "solidarites_departements",
+   "titre": "Solidarités des départements (allocations, recettes rattachées, bénéficiaires)",
+   "dependances": [
+    "territoires",
+    "prestations"
+   ],
+   "sorties": [
+    "solidarites_departements"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "fonds_europeens",
+   "titre": "Fonds européens structurels et d'investissement (cohesiondata, Eurostat FRR, listes d'opérations)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "fonds_europeens"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "aides_entreprises",
+   "titre": "Aides aux entreprises (registre européen TAM, France 2030, France Relance, PGE)",
+   "dependances": [
+    "base",
+    "beneficiaires",
+    "local",
+    "controle"
+   ],
+   "sorties": [
+    "aides_entreprises"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "logement",
+   "titre": "Logement : aides personnelles, MaPrimeRénov', prêts à taux zéro",
+   "dependances": [
+    "base",
+    "local",
+    "operateurs",
+    "realisations",
+    "niches",
+    "prestations",
+    "europe_comparaison"
+   ],
+   "sorties": [
+    "logement"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "millesimes",
+   "titre": "Millésimes : exécution 2025 préparée, éditions attendues vérifiées",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "millesimes"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "revenus_communes",
+   "titre": "Revenus et impôt sur le revenu par commune (IRCOM, Filosofi)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "revenus_communes"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "series",
+   "titre": "Séries longues : indice des prix, PIB, dépenses par fonction depuis 2005",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "series"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "agriculture",
+   "titre": "Agriculture : PAC par département, développement rural, budget de l'État",
+   "dependances": [
+    "realisations",
+    "niches",
+    "ue"
+   ],
+   "sorties": [
+    "agriculture"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "transports",
+   "titre": "Transports et mobilité",
+   "dependances": [
+    "base",
+    "realisations",
+    "local_satellites",
+    "retraites"
+   ],
+   "sorties": [
+    "transports"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "energie_climat",
+   "titre": "Énergie et climat (charges de service public, boucliers, chèque énergie)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "energie_climat"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "culture_medias",
+   "titre": "Culture et médias (budget, audiovisuel public, presse, CNC)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "culture_medias"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "sport",
+   "titre": "Sport : programmes 219 et 350, Agence nationale du sport, CNDS, coût public des Jeux (Cour des comptes)",
+   "dependances": [
+    "base",
+    "realisations",
+    "operateurs",
+    "associations",
+    "local"
+   ],
+   "sorties": [
+    "sport"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "emploi",
+   "titre": "Emploi : Unédic, France Travail, activité partielle",
+   "dependances": [
+    "base",
+    "operateurs",
+    "secu",
+    "prestations"
+   ],
+   "sorties": [
+    "emploi"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "petite_enfance",
+   "titre": "Accueil du jeune enfant",
+   "dependances": [
+    "secu",
+    "prestations"
+   ],
+   "sorties": [
+    "petite_enfance"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "eau_environnement",
+   "titre": "Eau et environnement (agences de l'eau, ADEME, Fonds vert)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "eau_environnement"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "securite_interieure",
+   "titre": "Sécurité intérieure (police, gendarmerie, sécurité civile, amendes)",
+   "dependances": [
+    "realisations"
+   ],
+   "sorties": [
+    "securite_interieure"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "douanes_accises",
+   "titre": "Douane et accises : produit par accise, recettes perçues par la douane, affectation",
+   "dependances": [
+    "base",
+    "prelevements",
+    "ue"
+   ],
+   "sorties": [
+    "douanes_accises"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "pouvoirs_publics",
+   "titre": "Pouvoirs publics : dotations de la mission, budgets des assemblées et de la Présidence, barèmes d'indemnités par fonction",
+   "dependances": [
+    "base",
+    "realisations"
+   ],
+   "sorties": [
+    "pouvoirs_publics"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "assurance_maladie_territoires",
+   "titre": "Assurance maladie : dépenses remboursées par poste, par département, ONDAM",
+   "dependances": [
+    "secu"
+   ],
+   "sorties": [
+    "assurance_maladie_territoires"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "fiscalite_locale_series",
+   "titre": "Fiscalité locale par commune : taux et produits depuis 2010 (REI)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "fiscalite_locale_series"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "immobilier_etat",
+   "titre": "Immobilier de l'État : parc, valeur, cessions, loyers, compte d'affectation spéciale",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "immobilier_etat"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "performance",
+   "titre": "Performance : cibles et réalisés des indicateurs par programme reliés aux crédits, baromètre des résultats par département",
+   "dependances": [
+    "base",
+    "realisations",
+    "millesimes"
+   ],
+   "sorties": [
+    "performance"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "typologies",
+   "titre": "Territoires comparables : densité, aires d'attraction, strates de l'OFGL, croisements prédéfinis",
+   "dependances": [
+    "local",
+    "revenus_communes"
+   ],
+   "sorties": [
+    "typologies"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "projets_subventionnes",
+   "titre": "Projets subventionnés par l'État : Fonds vert par commune, Action cœur de ville, Petites villes de demain, liens vers les dotations",
+   "dependances": [
+    "local",
+    "territoires",
+    "subventions"
+   ],
+   "sorties": [
+    "projets_subventionnes"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "deliberations",
+   "titre": "Délibérations et budgets publiés au format national (SCDL, data.gouv.fr)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "deliberations"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "entites",
+   "titre": "Organisations reliées d'une source à l'autre (SIREN, Splink)",
+   "dependances": [
+    "subventions",
+    "associations",
+    "beneficiaires",
+    "marches",
+    "aides_entreprises",
+    "fonds_europeens",
+    "controle",
+    "etat_actionnaire",
+    "operateurs",
+    "sante_etablissements",
+    "education_recherche",
+    "projets_subventionnes",
+    "territoires",
+    "deliberations",
+    "culture_medias",
+    "numerique_etat"
+   ],
+   "sorties": [
+    "entites"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "application_lois",
+   "titre": "Application des lois : mesures prévues et publiées, délais (baromètre de l'Assemblée nationale et de LexImpact)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "application_lois"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "investissement_communes",
+   "titre": "Investissement réalisé par commune (balances DGFiP 2010 à 2025) et crédits votés",
+   "dependances": [
+    "local",
+    "deliberations"
+   ],
+   "sorties": [
+    "investissement_communes"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "qui_a_vote",
+   "titre": "Qui a voté tes impôts : articles, scrutins publics nominatifs et amendements adoptés par impôt (Assemblée, Sénat)",
+   "dependances": [
+    "decisions"
+   ],
+   "sorties": [
+    "qui_a_vote"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "ma_commune",
+   "titre": "Ma commune : code postal et nom vers la commune (base officielle des codes postaux de La Poste)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "ma_commune"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "universites",
+   "titre": "Budgets des universités et opérateurs de l'enseignement supérieur (MESR, par établissement)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "universites"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "fonds_solidarite",
+   "titre": "Fonds de solidarité aux entreprises, Covid-19 (agrégats par département, région, secteur, mois)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "fonds_solidarite"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "salaires_fonction_publique",
+   "titre": "Salaires dans la fonction publique, séries longues et détail par métier (Insee, Melodi)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "salaires_fonction_publique"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "jurisprudence",
+   "titre": "Jurisprudence administrative en matière fiscale et budgétaire (DILA, JADE ; comptes et liens)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "jurisprudence"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": [
+    {
+     "commande": "pipeline/jurisprudence.py collecter",
+     "constat": "commande arrêtée après 3600 s (délai maximal 3600 s)"
+    }
+   ]
+  },
+  {
+   "etape": "activite_partielle_demandes",
+   "titre": "Activité partielle 2020 : demandes déposées par région et secteur (Etalab)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "activite_partielle_demandes"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "hopitaux_totaux",
+   "titre": "Comptes des hôpitaux : totaux publiés par l'ATIH (2020 à 2024)",
+   "dependances": [
+    "base"
+   ],
+   "sorties": [
+    "hopitaux_totaux"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "ofgl_complements",
+   "titre": "OFGL : FPIC, flux communes-intercommunalité, SDIS, patrimoine, établissements publics locaux",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "ofgl_complements"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "elus_indemnites",
+   "titre": "Indemnités des élus par commune, total du compte 653 (balances DGFiP)",
+   "dependances": [
+    "local",
+    "investissement_communes"
+   ],
+   "sorties": [
+    "elus_indemnites"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "caf_communes",
+   "titre": "Prestations de la CAF par commune, intercommunalité, IRIS et QPV (CNAF)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "caf_communes"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "ifi_communes",
+   "titre": "Impôt sur la fortune immobilière par commune (DGFiP)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "ifi_communes"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "emploi_territoires",
+   "titre": "Assurance chômage par département (Unédic), inscrits à France Travail par commune (Dares)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "emploi_territoires"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "pathologies_departements",
+   "titre": "Patients par pathologie et par département (Cnam, ODbL)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "pathologies_departements"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "police_municipale",
+   "titre": "Effectifs de police municipale par commune (ministère de l'Intérieur)",
+   "dependances": [
+    "local"
+   ],
+   "sorties": [
+    "police_municipale"
+   ],
+   "statut": "produit",
+   "motif": null,
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "fraicheur",
+   "titre": "Fraîcheur des données (collecte, millésimes, calendriers officiels)",
+   "dependances": [
+    "base",
+    "beneficiaires",
+    "operateurs",
+    "vie_politique",
+    "realisations",
+    "decisions",
+    "prelevements",
+    "secu",
+    "niches",
+    "ue",
+    "dette",
+    "tracabilite",
+    "local",
+    "controle",
+    "local_fonctions",
+    "subventions",
+    "territoires",
+    "prestations",
+    "europe_comparaison",
+    "aide_developpement",
+    "associations",
+    "education_recherche",
+    "etat_actionnaire",
+    "fonction_publique",
+    "formation",
+    "justice_defense",
+    "local_satellites",
+    "marches",
+    "numerique_etat",
+    "outremer",
+    "recouvrement",
+    "retraites",
+    "sante_etablissements",
+    "solidarites_departements",
+    "fonds_europeens",
+    "aides_entreprises",
+    "logement",
+    "millesimes",
+    "revenus_communes",
+    "series",
+    "agriculture",
+    "transports",
+    "energie_climat",
+    "culture_medias",
+    "sport",
+    "emploi",
+    "petite_enfance",
+    "eau_environnement",
+    "securite_interieure",
+    "douanes_accises",
+    "pouvoirs_publics",
+    "assurance_maladie_territoires",
+    "fiscalite_locale_series",
+    "immobilier_etat",
+    "performance",
+    "typologies",
+    "entites",
+    "application_lois",
+    "deliberations",
+    "investissement_communes",
+    "qui_a_vote",
+    "projets_subventionnes",
+    "ma_commune",
+    "universites",
+    "fonds_solidarite",
+    "salaires_fonction_publique",
+    "jurisprudence",
+    "activite_partielle_demandes",
+    "hopitaux_totaux",
+    "ofgl_complements",
+    "elus_indemnites",
+    "caf_communes",
+    "ifi_communes",
+    "emploi_territoires",
+    "pathologies_departements",
+    "police_municipale"
+   ],
+   "sorties": [
+    "fraicheur"
+   ],
+   "statut": "produit",
+   "motif": "version précédente gardée en partie : 399 date(s) de publication relevée(s) à une collecte précédente",
+   "sources_inaccessibles": []
+  },
+  {
+   "etape": "datapackage",
+   "titre": "Métadonnées de réutilisation (Data Package, DCAT-AP, schema.org)",
+   "dependances": [
+    "base",
+    "beneficiaires",
+    "operateurs",
+    "vie_politique",
+    "realisations",
+    "decisions",
+    "prelevements",
+    "secu",
+    "niches",
+    "ue",
+    "dette",
+    "tracabilite",
+    "local",
+    "controle",
+    "local_fonctions",
+    "subventions",
+    "territoires",
+    "prestations",
+    "europe_comparaison",
+    "aide_developpement",
+    "associations",
+    "education_recherche",
+    "etat_actionnaire",
+    "fonction_publique",
+    "formation",
+    "justice_defense",
+    "local_satellites",
+    "marches",
+    "numerique_etat",
+    "outremer",
+    "recouvrement",
+    "retraites",
+    "sante_etablissements",
+    "solidarites_departements",
+    "fonds_europeens",
+    "aides_entreprises",
+    "logement",
+    "millesimes",
+    "revenus_communes",
+    "series",
+    "agriculture",
+    "transports",
+    "energie_climat",
+    "culture_medias",
+    "sport",
+    "emploi",
+    "petite_enfance",
+    "eau_environnement",
+    "securite_interieure",
+    "douanes_accises",
+    "pouvoirs_publics",
+    "assurance_maladie_territoires",
+    "fiscalite_locale_series",
+    "immobilier_etat",
+    "performance",
+    "typologies",
+    "entites",
+    "application_lois",
+    "deliberations",
+    "investissement_communes",
+    "qui_a_vote",
+    "projets_subventionnes",
+    "ma_commune",
+    "universites",
+    "fonds_solidarite",
+    "salaires_fonction_publique",
+    "jurisprudence",
+    "activite_partielle_demandes",
+    "hopitaux_totaux",
+    "ofgl_complements",
+    "elus_indemnites",
+    "caf_communes",
+    "ifi_communes",
+    "emploi_territoires",
+    "pathologies_departements",
+    "police_municipale",
+    "fraicheur"
+   ],
+   "sorties": [],
    "statut": "produit",
    "motif": null,
    "sources_inaccessibles": []

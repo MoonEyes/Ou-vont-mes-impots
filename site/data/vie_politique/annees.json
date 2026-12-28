@@ -1,7 +1,7 @@
 {
  "millesime": "Exécutions 2018 à 2025 ; comptes de campagne 2012 à 2024 ; comptes des partis 2012 à 2024",
  "source": "Programme 232 « Vie politique » : PLR 2018 à 2020 et budgets verts PLF 2024 à 2026 (data.economie.gouv.fr), rapports parlementaires pour 2021 et 2025 ; comptes de campagne et comptes des partis : CNCCFP (data.gouv.fr) ; présidentielles : décisions CNCCFP publiées au Journal officiel",
- "collecte_le": "2026-11-16",
+ "collecte_le": "2026-12-28",
  "unite": "euros",
  "perimetre": "Actions 01 à 03 du programme 232 (les cultes et la vie associative, rattachés au programme jusqu'en 2021, sont exclus et signalés).",
  "annees": [
@@ -15,7 +15,7 @@
     "seconde_fraction_eur": 36654208.0,
     "nombre_partis": 38,
     "fichier": "partis/2012.json",
-    "source": "data.gouv.fr, organisation CNCCFP, jeu « comptes-des-partis-et-groupements-politiques », fichier Comptes_partis_exercice_2012.xlsx"
+    "source": "data.gouv.fr, organisation CNCCFP, jeu « comptes-des-partis-et-groupements-politiques », fichier comptes-partis-exercice-2012.xlsx"
    },
    "remboursements_campagne": [
     {

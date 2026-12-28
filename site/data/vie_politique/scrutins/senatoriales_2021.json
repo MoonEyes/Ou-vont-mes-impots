@@ -2,7 +2,7 @@
  "millesime": "Élections sénatoriales partielles du 26 septembre 2021 (comptes arrêtés par la CNCCFP)",
  "source": "data.gouv.fr, organisation CNCCFP, jeu « elections-senatoriales-des-27-septembre-2020-et-26-septembre-2021 », fichier sg21.xlsx",
  "format_source": "CSV/XLSX CNCCFP (data.gouv.fr)",
- "collecte_le": "2026-11-16",
+ "collecte_le": "2026-12-28",
  "unite": "euros",
  "scrutin": "senatoriales",
  "annee": 2021,

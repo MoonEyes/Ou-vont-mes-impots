@@ -163,7 +163,7 @@
    "Securite sociale": 57.37
   }
  },
- "genere_le": "2026-11-19T09:55:52+00:00",
+ "genere_le": "2026-12-28T16:04:33+00:00",
  "millesime": {
   "etat_defaut": "Exécution 2024",
   "etat_disponibles": [
@@ -211,11 +211,11 @@
    "source": "eurostat/gov_10a_taxag"
   },
   "situation_budgetaire": {
-   "maj_source": "2026-11-04T10:38:44.703000+00:00",
+   "maj_source": "2026-12-09T16:22:58.304000+00:00",
    "source": "data.economie.gouv.fr/situations-mensuelles-budgetaires-series-longues"
   },
   "situation_budgetaire_lois": {
-   "maj_source": "2026-11-04T10:38:44.703000+00:00",
+   "maj_source": "2026-12-09T16:22:58.304000+00:00",
    "source": "data.economie.gouv.fr/situations-mensuelles-budgetaires-series-longues/attachments/textes_legislatifs_2024_xxcsv"
   },
   "taux_communes": {

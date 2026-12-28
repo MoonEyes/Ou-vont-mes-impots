@@ -35,7 +35,7 @@
   "@id": "http://publications.europa.eu/resource/authority/frequency/WEEKLY"
  },
  "dct:modified": {
-  "@value": "2026-11-18T17:44:21Z",
+  "@value": "2026-12-28T15:52:19Z",
   "@type": "xsd:dateTime"
  },
  "dct:temporal": {
@@ -93,6 +93,9 @@
    "@id": "https://cohesiondata.ec.europa.eu/resource/99js-gm52.json?%24limit=50000&ms=FR&fund=EAFRD"
   },
   {
+   "@id": "https://data-essentiel.atih.sante.fr/explore/dataset/isf-finance-ebnl-public-tot/"
+  },
+  {
    "@id": "https://data-essentiel.atih.sante.fr/explore/dataset/isf-finance-ebnl-public/"
   },
   {
@@ -105,22 +108,19 @@
    "@id": "https://data.ameli.fr/explore/dataset/depenses/"
   },
   {
-   "@id": "https://data.assemblee-nationale.fr/static/openData/repository/RESERVE_PARLEMENTAIRE/2013_reserve_parlementaire.csv"
-  },
-  {
    "@id": "https://data.bretagne.bzh/explore/dataset/feder-fse_beneficiaires/"
   },
   {
-   "@id": "https://data.drees.solidarites-sante.gouv.fr/api/v2/catalog/datasets/331_l-offre-d-accueil-du-jeune-enfant/attachments/l_offre_d_accueil_des_enfants_de_moins_de_3_ans_series_longues_et_resulats_detailles_2024_xlsx"
+   "@id": "https://data.drees.solidarites-sante.gouv.fr/api/v2/catalog/datasets/331_l-offre-d-accueil-du-jeune-enfant/attachments/loffre_daccueil_des_enfants_de_moins_de_3_ans_series_longues_et_resulats_detailles_2025xlsx"
   },
   {
    "@id": "https://data.drees.solidarites-sante.gouv.fr/explore/dataset/305_les-comptes-de-la-protection-sociale/"
   },
   {
-   "@id": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/projet-de-loi-relatif-aux-resultats-de-la-gestion-et-portant-approbation-des-comptes-de-lannee-plrg-2023/attachments/annexe2_etat_cp_2023_csv"
+   "@id": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/impots-locaux-fichier-de-recensement-des-elements-dimposition-a-la-fiscalite-dir/attachments/rei_2025_fichier_notice_tracezip"
   },
   {
-   "@id": "https://data.economie.gouv.fr/explore/dataset/impots-locaux-fichier-de-recensement-des-elements-dimposition-a-la-fiscalite-dir/"
+   "@id": "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/projet-de-loi-relatif-aux-resultats-de-la-gestion-et-portant-approbation-des-comptes-de-lannee-plrg-2023/attachments/annexe2_etat_cp_2023_csv"
   },
   {
    "@id": "https://data.economie.gouv.fr/explore/dataset/performance-de-la-depense-rap-2025/"
@@ -135,16 +135,25 @@
    "@id": "https://data.education.gouv.fr/explore/dataset/fr-en-annuaire-education/"
   },
   {
+   "@id": "https://data.enseignementsup-recherche.gouv.fr/api/explore/v2.1/catalog/datasets/fr-esr-horizon-projects-entities/exports/parquet"
+  },
+  {
    "@id": "https://data.enseignementsup-recherche.gouv.fr/explore/dataset/fr-esr-budget-collectivites-recherche-technologie-enseignement-superieur/"
   },
   {
-   "@id": "https://data.enseignementsup-recherche.gouv.fr/explore/dataset/fr-esr-horizon-projects-entities/"
+   "@id": "https://data.enseignementsup-recherche.gouv.fr/explore/dataset/fr-esr-operateurs-indicateurs-financiers/"
   },
   {
    "@id": "https://data.enseignementsup-recherche.gouv.fr/explore/dataset/fr-esr-statistiques-sur-les-effectifs-d-etudiants-inscrits-par-etablissement/"
   },
   {
    "@id": "https://data.iledefrance.fr/explore/dataset/subventions-votees-pour-les-lycees/"
+  },
+  {
+   "@id": "https://data.laposte.fr/data-fair/api/v1/datasets/laposte-hexasmal/raw"
+  },
+  {
+   "@id": "https://data.ofb.fr/catalogue/srv/api/records/5feec4e9-03a6-409a-a522-d51346d5f4c9/attachments/SISPEA_extraction_2024_AC.7z"
   },
   {
    "@id": "https://data.ofgl.fr/explore/dataset/methodologie-ofgl-formules-des-agregats-financiers/"
@@ -165,7 +174,7 @@
    "@id": "https://data.senat.fr/data/ameli/ameli.zip"
   },
   {
-   "@id": "https://data.senat.fr/data/reserve/reserve2014.csv"
+   "@id": "https://data.unedic.org/api/explore/v2.1/catalog/datasets/financement-de-l-assurance-chomage/exports/csv?use_labels=true"
   },
   {
    "@id": "https://geo.api.gouv.fr/communes?codeDepartement=975&fields=nom,code,population,siren,codeEpci,codeDepartement,codeRegion"
@@ -178,6 +187,9 @@
   },
   {
    "@id": "https://github.com/MoonEyes/Ou-vont-mes-impots"
+  },
+  {
+   "@id": "https://github.com/etalab/dashboard-aides-entreprises/blob/master/published-data/fonds-solidarite-volet-1-regional-naf.xlsx?raw=true"
   },
   {
    "@id": "https://ministere-culture.s3.sbg.io.cloud.ovh.net/FINANCEMENTS/Données_essentielles_des_conventions_de_subvention.csv"
@@ -207,22 +219,22 @@
    "@id": "https://raw.githubusercontent.com/DITP-pilotage/barometre-resultats/prod/metadata/meta_indicateurs.csv"
   },
   {
+   "@id": "https://raw.githubusercontent.com/etalab/dashboard-aides-entreprises/master/published-data/activite-partielle-regional-nace17-latest.csv"
+  },
+  {
+   "@id": "https://static.data.gouv.fr/resources/aides-de-la-politique-agricole-commune-pac-30379066/9cca7586-9643-4595-8886-df68fc171706/20140507-033913/9810eab537f437b490ba43afa032a8c605e58c7edd11a8f1f24c35f003e124.csv"
+  },
+  {
    "@id": "https://static.data.gouv.fr/resources/annuaire-statistique/20211206-153459/annuaire-statistique-2010.zip"
   },
   {
    "@id": "https://static.data.gouv.fr/resources/base-de-donnees-eco-ptz-eco-pret-a-taux-zero/20220412-141925/opendataecoptz2022.csv"
   },
   {
-   "@id": "https://static.data.gouv.fr/resources/donnees-de-laide-au-developpement-de-lafd-1/20261021-130601/fr-afd-xk.xml"
+   "@id": "https://static.data.gouv.fr/resources/donnees-essentielles-de-la-commande-publique-consolidees-format-tabulaire/11cea8e8-df3e-4ed1-932b-781e2635e432/20261228-030822/decp.parquet"
   },
   {
-   "@id": "https://static.data.gouv.fr/resources/donnees-essentielles-de-la-commande-publique-consolidees-format-tabulaire/20261117-051110/decp.parquet"
-  },
-  {
-   "@id": "https://static.data.gouv.fr/resources/donnees-essentielles-de-la-commande-publique-consolidees-format-tabulaire/20261117-051302/statistiques-doublons-sources.parquet"
-  },
-  {
-   "@id": "https://static.data.gouv.fr/resources/fichiers-relatifs-aux-registre-national-des-fonds-et-fondations-rnf/20261101-020322/opendata-donnees-fonds-fondations.zip"
+   "@id": "https://static.data.gouv.fr/resources/donnees-essentielles-de-la-commande-publique-consolidees-format-tabulaire/a545bf6c-8b24-46ed-b49f-a32bf02eaffa/20261228-030843/statistiques-doublons-sources.parquet"
   },
   {
    "@id": "https://static.data.gouv.fr/resources/finess-structures-1/20261101-032138/finess-structures-mensuel-202610.json.gz"
@@ -252,16 +264,22 @@
    "@id": "https://static.data.gouv.fr/resources/prix-hebergement-et-tarifs-dependance-des-ehpad-donnees-brutes/20260213-111733/cnsa-documentation-donnees-ehpad-brutes-v26.pdf"
   },
   {
+   "@id": "https://static.data.gouv.fr/resources/projet-de-loi-de-finances-pour-2025-plf-2025-jaune-operateurs-de-letat-liste-des-operateurs-et-categories/20250203-100832/plf2025-jauneoperateurs.csv"
+  },
+  {
    "@id": "https://static.data.gouv.fr/resources/publications-de-la-cour-des-comptes-par-type-et-date-de-publication-2011-2016/20180507-120722/Publications_CDC_type_date__ISBN_v_04mai16.csv"
   },
   {
    "@id": "https://static.data.gouv.fr/resources/rapports-dobservations-definitives-des-chambres-regionales-des-comptes-crc-et-reponses-associees-1/20200122-192454/meta-rod-datasession.xlsx"
   },
   {
-   "@id": "https://static.data.gouv.fr/resources/table-de-correspondance-entre-ndeg-siren-et-code-insee-des-communes/20240307-175212/banatic-sireninsee-last.csv"
+   "@id": "https://static.data.gouv.fr/resources/subventions-allouees-en-2015-par-le-centre-national-pour-le-developpement-du-sport-cnds/20161008-175511/SubvCNDS_PartTer2015.xlsx"
   },
   {
    "@id": "https://taxation-customs.ec.europa.eu/taxation/vat/fight-against-vat-fraud/vat-gap_en"
+  },
+  {
+   "@id": "https://www.afit-france.fr/sites/default/files/2023-03/Budget%20ex%C3%A9cut%C3%A9%20de%20l%27ann%C3%A9e%202022.pdf"
   },
   {
    "@id": "https://www.assemblee-nationale.fr/dyn/contenu/visualisation/1088014/file/PAP2026_BG_Pouvoirs_publics_PB.pdf"
@@ -273,9 +291,6 @@
    "@id": "https://www.assemblee-nationale.fr/dyn/dyn/contenu/visualisation/1089974/file/1-Jaune2026_Agences_Eau.pdf"
   },
   {
-   "@id": "https://www.assemblee-nationale.fr/dyn/dyn/contenu/visualisation/1090106/file/14-DPT2026_Fraude_Fiscale.pdf"
-  },
-  {
    "@id": "https://www.banatic.interieur.gouv.fr/consultation/api/export/pregenere/telecharger/France"
   },
   {
@@ -285,19 +300,10 @@
    "@id": "https://www.collectivites-locales.gouv.fr/files/files/1.%20Connaitre%20les%20acteurs%20et%20les%20institutions/3.%20Elus%20locaux/Montants%20plafonds%20indemnit%C3%A9s%20%C3%A9lus%20locaux%20Autom%200723-1-2.pdf"
   },
   {
-   "@id": "https://www.data.gouv.fr/fr/datasets/63a4384a1b57813fbca80dc8/"
-  },
-  {
-   "@id": "https://www.data.gouv.fr/fr/datasets/67a095a09fa4b7ef99af5df6/"
-  },
-  {
    "@id": "https://www.datanormandie.fr/sites/default/files/dataset/eaf/bf193-cb88-4f17-af43-d27afd0805f6/liste_benef_fond_euro.csv"
   },
   {
    "@id": "https://www.douane.gouv.fr/sites/default/files/openData/files/dgddi-2010-2015-recettes-fiscales-montants-redresses.xls"
-  },
-  {
-   "@id": "https://www.insee.fr/fr/statistiques/fichier/8252208/tableaux_telechargement_2022.xlsx"
   },
   {
    "@id": "https://www.insee.fr/fr/statistiques/fichier/8988845/t_3217_fr.xlsx"
@@ -315,13 +321,13 @@
    "@id": "https://www.statistiques.developpement-durable.gouv.fr/media/9634/download?inline"
   },
   {
+   "@id": "https://www.strategie-plan.gouv.fr/files/files/Publications/2026/2026-01-13%20-%20HCFiPS%20-%20note%20annuelle%20fraude%20sociale/HCFIPS%20-%20Synth%C3%A8se%20Fraude%20sociale%202025%20-%20Version%20finalis%C3%A9e_0.pdf"
+  },
+  {
    "@id": "https://www.strategie-plan.gouv.fr/files/files/Publications/2026/2026-07-16%20-%20Rapport%20Aides%20aux%20entreprises/HCSP-2026-RAPPORT-AIDES-ENTREPRISES.pdf"
   },
   {
    "@id": "https://www.vie-publique.fr/files/rapport/pdf/300296.pdf"
-  },
-  {
-   "@id": "https://www2.assemblee-nationale.fr/static/16/pdf/Annexes_PLF/Rapport_%C3%89tat_actionnaire.pdf"
   },
   {
    "@id": "https://www2.assemblee-nationale.fr/static/17/Annexes-DL/PLF2025-Jaunes/01-Jaune_Agences_eau.pdf"
@@ -1974,7 +1980,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_index.schema.json"
@@ -1993,7 +1999,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_geo.schema.json"
@@ -2012,7 +2018,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_budget.schema.json"
@@ -2031,7 +2037,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_budget.schema.json"
@@ -2050,7 +2056,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_budget.schema.json"
@@ -2069,7 +2075,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_budget_epci.schema.json"
@@ -2088,7 +2094,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_fonctions_departements.schema.json"
@@ -2107,7 +2113,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_fonctions.schema.json"
@@ -2183,7 +2189,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_dotations_communes.schema.json"
@@ -2202,7 +2208,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_dotations_epci.schema.json"
@@ -2221,7 +2227,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_dotations_departements.schema.json"
@@ -2240,7 +2246,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_dotations_regions.schema.json"
@@ -2259,7 +2265,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_taux.schema.json"
@@ -2278,7 +2284,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_decisions_index.schema.json"
@@ -2297,7 +2303,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_decisions_collectivite.schema.json"
@@ -2316,7 +2322,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_decisions_annee.schema.json"
@@ -2335,7 +2341,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
+    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/local_decisions_annee.schema.json"
@@ -6496,7 +6502,7 @@
    "dct:format": "JSON",
    "dcat:mediaType": "application/json",
    "dct:license": {
-    "@id": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+    "@id": "https://opendatacommons.org/licenses/odbl/1-0/"
    },
    "dct:conformsTo": {
     "@id": "https://raw.githubusercontent.com/MoonEyes/Ou-vont-mes-impots/main/docs/schemas/hopitaux_totaux_index.schema.json"

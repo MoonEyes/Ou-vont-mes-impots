@@ -2,7 +2,7 @@
  "millesime": "Élections législatives anticipées des 30 juin et 7 juillet 2024 (comptes arrêtés par la CNCCFP)",
  "source": "data.gouv.fr, organisation CNCCFP, jeu « elections-legislatives-generales-des-30-juin-et-7-juillet-2024 », fichier comptes-campagne-legislatives-2024.csv",
  "format_source": "CSV/XLSX CNCCFP (data.gouv.fr)",
- "collecte_le": "2026-11-16",
+ "collecte_le": "2026-12-28",
  "unite": "euros",
  "scrutin": "legislatives",
  "annee": 2024,

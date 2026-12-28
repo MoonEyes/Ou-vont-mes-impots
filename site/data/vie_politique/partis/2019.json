@@ -1,7 +1,7 @@
 {
  "millesime": "Comptes des partis, exercice 2019",
  "source": "data.gouv.fr, organisation CNCCFP, jeu « comptes-des-partis-et-groupements-politiques », fichier comptes-partis-exercice-2019.xlsx",
- "collecte_le": "2026-11-16",
+ "collecte_le": "2026-12-28",
  "unite": "euros",
  "exercice": 2019,
  "definition": "Aide publique de l'État (1re fraction : résultats aux législatives ; 2de fraction : parlementaires rattachés), telle que portée dans les comptes déposés par chaque parti. Personnes morales.",

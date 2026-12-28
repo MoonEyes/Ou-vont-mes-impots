@@ -2,7 +2,7 @@
  "millesime": "Élections départementales des 20 et 27 juin 2021 (comptes arrêtés par la CNCCFP)",
  "source": "data.gouv.fr, organisation CNCCFP, jeu « comptes-de-campagne-elections-aux-elections-departementales-des-20-et-27-juin-2021 », fichier departementale2021.xlsx",
  "format_source": "CSV/XLSX CNCCFP (data.gouv.fr)",
- "collecte_le": "2026-11-16",
+ "collecte_le": "2026-12-28",
  "unite": "euros",
  "scrutin": "departementales",
  "annee": 2021,

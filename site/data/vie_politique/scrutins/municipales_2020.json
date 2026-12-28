@@ -2,7 +2,7 @@
  "millesime": "Élections municipales des 15 mars et 28 juin 2020 (comptes arrêtés par la CNCCFP)",
  "source": "data.gouv.fr, organisation CNCCFP, jeu « comptes-de-campagne-elections-municipales-generales-des-15-mars-et-28-juin-2020 », fichier mun-2020-data-gouv.csv",
  "format_source": "CSV/XLSX CNCCFP (data.gouv.fr)",
- "collecte_le": "2026-11-16",
+ "collecte_le": "2026-12-28",
  "unite": "euros",
  "scrutin": "municipales",
  "annee": 2020,

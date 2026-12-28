@@ -1,6 +1,6 @@
 {
  "millesime": "lois de finances 2010 à 2026",
- "collecte_le": "2026-11-18",
+ "collecte_le": "2026-12-28",
  "source": "Lois de finances et documents budgétaires (data.economie.gouv.fr ; projet annuel de performances 2026 de la mission : https://www.assemblee-nationale.fr/dyn/contenu/visualisation/1088014/file/PAP2026_BG_Pouvoirs_publics_PB.pdf) ; voté et dépensé 2010 à 2025 repris de site/data/realisations",
  "unite": "euros (crédits de paiement)",
  "definition": "Dotation de chaque pouvoir public inscrite au budget de l'État. « lfi » : budget voté (loi de finances initiale) ; « plf » : projet de loi de finances, avant le vote ; « execution » : dépense constatée. La dotation est intégralement versée à l'institution (autonomie financière) : la dépense constatée est égale aux crédits ouverts, dotations complémentaires de fin d'année comprises (par exemple Assemblée nationale 2024).",

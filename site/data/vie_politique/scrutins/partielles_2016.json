@@ -2,7 +2,7 @@
  "millesime": "Élections partielles de 2016 (législatives, départementales, municipales) (comptes arrêtés par la CNCCFP)",
  "source": "data.gouv.fr, organisation CNCCFP, jeu « comptes-de-campagne-elections-partielles-pour-lannee-2016 », fichier departementale_uninominale_partielle_2016.csv ; data.gouv.fr, organisation CNCCFP, jeu « comptes-de-campagne-elections-partielles-pour-lannee-2016 », fichier departementales_partielles_2016.csv ; data.gouv.fr, organisation CNCCFP, jeu « comptes-de-campagne-elections-partielles-pour-lannee-2016-1 », fichier municipales_partielles_2016.csv ; data.gouv.fr, organisation CNCCFP, jeu « comptes-de-campagne-elections-partielles-pour-lannee-2016-2 », fichier Legislatives_partielles_2016_LP_20170725171705.csv",
  "format_source": "CSV/XLSX CNCCFP (data.gouv.fr)",
- "collecte_le": "2026-11-16",
+ "collecte_le": "2026-12-28",
  "unite": "euros",
  "scrutin": "partielles",
  "annee": 2016,
