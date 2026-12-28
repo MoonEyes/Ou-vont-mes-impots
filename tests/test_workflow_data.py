@@ -69,7 +69,7 @@ def test_seuls_le_resume_le_journal_et_le_correctif_valide_sont_joints():
         "journal": (["data/lake/_cache/tout/journal.json", "site/data/mise_a_jour.json", "schema_drift.md"], "always()"),
         "refus-noms-seulement": (["${{", "runner.temp", "}}/refus.txt"],
                                  "failure() && steps.refus.outcome == 'success'"),
-        "donnees": (["donnees.patch"], "steps.correctif.outputs.publiable == 'oui'"),
+        "donnees": (["donnees.bundle"], "steps.correctif.outputs.publiable == 'oui'"),
     }
     refus = next(s for s in _envois() if s["with"]["name"] == "refus-noms-seulement")
     assert refus["with"]["retention-days"] == 3
