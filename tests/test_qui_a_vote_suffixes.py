@@ -532,3 +532,44 @@ def _cas_creation_v10():
 @pytest.mark.parametrize("contexte,texte,attendu", _cas_creation_v10())
 def test_creation_v10_combinations(contexte, texte, attendu):
     assert Q.citations([contexte, texte] if contexte else [texte]) == attendu
+
+
+# Le point minuscule terminal est une subdivision, jamais un nouveau suffixe
+# canonique. Les références étrangères et tokens inconnus restent exclus.
+# Fixtures inventées uniquement ; aucun entrepôt ni données publiées.
+@pytest.mark.parametrize("alineas,attendu,impots", [
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 726-II-b est modifié."], [("CGI", "726")], []),  # R01
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 200-1-a est modifié."], [("CGI", "200-1")], []),  # R02
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197-a est modifié."], [("CGI", "197")], ["impot_revenu"]),  # R03
+    (["L'article 278-0-b du code général des impôts est modifié."], [("CGI", "278-0")], ["tva"]),  # R04
+    (["L'article L. 136-8-a du code de la sécurité sociale est modifié."], [("CSS", "L. 136-8")], ["csg"]),  # R05
+    (["L'article L. 312-52-1-b du code des impositions sur les biens et services est modifié."], [("CIBS", "L. 312-52-1")], ["accises_energie"]),  # R06
+    (["I. – Le code des impositions sur les biens et services est ainsi modifié :", "L'article L. 314-24-II-b est modifié."], [("CIBS", "L. 314-24")], ["tabac"]),  # R07
+    (["Les articles 197-a et 198-b du code général des impôts sont modifiés."], [("CGI", "197"), ("CGI", "198")], ["impot_revenu"]),  # R08
+    (["I. – Le code général des impôts est ainsi modifié :", "Les articles 197-I-3-b, 198-z et 200-1-a sont modifiés."], [("CGI", "197"), ("CGI", "198"), ("CGI", "200-1")], ["impot_revenu"]),  # R09
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 1520-I-b du même code est modifié."], [("CGI", "1520")], ["teom"]),  # R10
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197-a du code précité est modifié."], [("CGI", "197")], ["impot_revenu"]),  # R11
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197‑a est modifié."], [("CGI", "197")], ["impot_revenu"]),  # R12
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197‐a est modifié."], [("CGI", "197")], ["impot_revenu"]),  # R13
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 726-II est modifié."], [("CGI", "726")], []),  # C01
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197-I-3 est modifié."], [("CGI", "197")], ["impot_revenu"]),  # C02
+    (["L'article 278-0-bis du code général des impôts est complété."], [("CGI", "278-0")], ["tva"]),  # C03
+    (["L'article 1391 B ter du code général des impôts est modifié."], [("CGI", "1391 B ter")], ["taxe_fonciere"]),  # C04
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197-foo est abrogé."], [], []),  # C05
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197-1x est abrogé."], [], []),  # C06
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197AZ est abrogé."], [], []),  # C07
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197-a de la loi n° 2020-1 est modifié."], [], []),  # C08
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197-II-b du code du travail est modifié."], [], []),  # C09
+    (["L'article 197-a est modifié."], [], []),  # C10
+    (["I. – Le code général des impôts est ainsi modifié :", "Les articles 197 et 198 sont modifiés."], [("CGI", "197"), ("CGI", "198")], ["impot_revenu"]),  # C11
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197 a du code général des impôts est modifié."], [("CGI", "197")], ["impot_revenu"]),  # C12
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197-a est modifié à due concurrence."], [], []),  # C13
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197 de la loi est modifié."], [], []),  # C14
+    (["L'article L. 136-8 du code de la sécurité sociale est modifié."], [("CSS", "L. 136-8")], ["csg"]),  # C15
+    (["I. – Le code général des impôts est ainsi modifié :", "L'article 197¹ de la loi n° 2020-1 est modifié."], [], []),  # C16
+    (["L'article 204 AB du code général des impôts est modifié."], [("CGI", "204 AB")], ["impot_revenu"]),  # C17
+])
+def test_point_final_minuscule_apres_tiret(alineas, attendu, impots):
+    assert Q.citations(alineas) == attendu
+    assert Q.citations_modifiees(alineas) == attendu
+    assert sorted(Q.impots_cites(Q.citations(alineas))) == sorted(impots)
