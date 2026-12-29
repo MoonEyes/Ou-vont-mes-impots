@@ -421,6 +421,22 @@ def test_licence_version_grammaire_fermee(brut, attendu):
     assert D.normaliser_licence(brut) == attendu
 
 
+@pytest.mark.parametrize("alias", ["Licence Ouverte", "Open Licence", "Etalab", "fr-lo"])
+@pytest.mark.parametrize("separateur", [" ", ":", "=", "-", "_", "/"])
+@pytest.mark.parametrize("version,attendu", [
+    ("1.0", "etalab-1.0"),
+    ("1,0", "etalab-1.0"),
+    ("1-0", "etalab-1.0"),
+    ("1_0", "etalab-1.0"),
+    ("v1.0", "etalab-1.0"),
+    ("version 1.0", "etalab-1.0"),
+    ("2.0", "etalab-2.0"),
+    ("version 2.0", "etalab-2.0"),
+])
+def test_format_de_version_declaree(alias, separateur, version, attendu):
+    assert D.normaliser_licence(f"{alias}{separateur}{version}") == attendu
+
+
 @pytest.mark.parametrize("brut,attendu", [
     ("Licence Ouverte 1.0 -> 2.0", "non-precisee"),
     ("Licence Ouverte 2.0 -> 1.0", "non-precisee"),

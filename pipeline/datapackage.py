@@ -127,7 +127,7 @@ _MARQUEUR_BRUT_LO = re.compile(r"\bv(?:ersion)?\s*\d")
 _JETON_LO = re.compile(r"(?<![^\W_])(?:(v(?:ersion)?[.\s:=_]*)([+-]?))?(\d+(?:[._-]\d+)*(?:[a-z][\w.+-]*|[-+_][a-z0-9][\w.+-]*)?)")
 _QUALIFICATIF_VERSION = re.compile(r"\s+(?:alpha|beta|rc|dev|preview|pre(?:release)?)(?:[ -]?\d+)?\b")
 _MOT_SUIVANT = re.compile(r"\s+([^\W\d_]+)\b")
-_FORMAT_LO = re.compile(r"[\s()\[\]{}/,:;_\-]*")
+_FORMAT_LO = re.compile(r"[\s()\[\]{}/,:;=_\-]*")
 # Les opérateurs appartiennent à une liste de versions, pas à une liste de noms de métadonnées.
 # Le texte libre interrompt cette grammaire.
 # Représentations typographiques du même opérateur de transition. Ni signe SQL,
