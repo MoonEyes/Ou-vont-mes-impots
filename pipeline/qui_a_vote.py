@@ -249,7 +249,11 @@ _ALPHA = (r"(?-i:[A-Z])(?![\w-])|"
 # aucune suite inconnue n'est tronquée arbitrairement au milieu du numéro.
 _LATIN_ALPHA = r"(?i:" + SUFFIXES + r")(?-i:[A-Z])?"
 _COMPACT = _LATIN_ALPHA + r"|(?-i:[A-Z])(?!['’])"
-_APPENDICE = r"(?i:-(?:" + SUFFIXES + r"|[IVXLCDM]+)(?:-\d+)*|[⁰¹²³⁴⁵⁶⁷⁸⁹]+|(?<=\b1)er)"
+# Un point minuscule final après tiret prolonge la subdivision, pas le numéro
+# canonique. Exiger une borne de token : ne jamais accepter « -foo » ou « -1x ».
+_POINT_FINAL = r"-(?-i:[a-z])(?![\w-])"
+_APPENDICE = (r"(?i:-(?:" + SUFFIXES + r"|[IVXLCDM]+)(?:-\d+)*(?:" + _POINT_FINAL + r")?|"
+              + _POINT_FINAL + r"|[⁰¹²³⁴⁵⁶⁷⁸⁹]+|(?<=\b1)er)")
 # Une série minuscule ambiguë peut se trouver avant la source ou dans une
 # liste. La consommer pour attribuer le bon code, mais ne jamais en faire
 # un suffixe canonique. ET/OU restent des séparateurs, pas des étiquettes.
