@@ -34,6 +34,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from collections import Counter, defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -87,8 +88,198 @@ PORTAILS_LIBELLE = {"economie": "data.economie.gouv.fr", "datagouv": "data.gouv.
                     "esr": "data.enseignementsup-recherche.gouv.fr", "eurostat": "Eurostat"}
 
 
+# Grammaire fermée des déclarations : alias réel puis version, éventuellement liste.
+# Une phrase libre n'est pas analysée comme une déclaration de licence.
+_LO = re.compile(r"(?<![^\W_])(?:licence[\s_-]+ouverte|open[\s_-]+licen[cs]e|fr[\s_-]+lo|[eé]talab|lov2)(?![^\W_])")
+_MOIS_LO = r"janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre"
+_DATE_LO = re.compile(
+    rf"(?<![^\W_])(?:\d{{4}}[-/](?:0?[1-9]|1[0-2])[-/](?:0?[1-9]|[12]\d|3[01])|"
+    rf"(?:0?[1-9]|[12]\d|3[01])([/.-])(?:0?[1-9]|1[0-2])\1\d{{4}}|(?:0?[1-9]|1[0-2])/\d{{4}}|\d{{4}}/(?:0?[1-9]|1[0-2])|"
+    rf"\d{{1,2}}(?:er|e|ème)?\s+(?:{_MOIS_LO})(?:\s+\d{{4}})?|"
+    rf"\d(?:er|e|ème)?\s+(?:trimestre|semestre)(?:\s+\d{{4}})?|"
+    rf"(?:d['’]\s*)?(?:{_MOIS_LO})\s+\d{{4}})(?![^\W_])"
+)
+# Une extension de document termine un nom de fichier ou un chemin, pas un numéro de version.
+# Aucun accès URL, ni liste d'hôtes. Ne pas tronquer p. ex. « 1.0.beta » ou « 2.0.pdf.local ».
+_EXTENSION_LO = re.compile(r"\.(?:pdf|html?|json|txt|docx?|odt|md|xml|rdf)(?=$|[\s?#)\]};,])")
+_ROLE_DOC_LO = r"(?:document|notice|fichier|file|[ée]dition)"
+_ROLE_HIST_LO = r"(?:ancienne|previous|old)"
+_NOTICE_LO = re.compile(rf"\(\s*(?:{_ROLE_HIST_LO}\b|(?:version\s+(?:du|de la)\s+)?{_ROLE_DOC_LO}\b)[^()]*\)")
+# Même rôle documentaire/historique à l'extérieur des parenthèses. Le rôle ne masque
+# que le jeton immédiatement lié, pas une déclaration de licence indépendante qui suit.
+_NOTICE_AVANT_LO = re.compile(rf"(?<![^\W_])(?:{_ROLE_HIST_LO}|{_ROLE_DOC_LO})(?![^\W_])[\s_:=(\[]*")
+_HIST_APRES_LO = re.compile(r"\s+(?:ancienne|pr[ée]c[ée]dente|previous|old)\b")
+# Un complément nominal explicite peut attribuer une version à la licence ou à un autre objet.
+# Ne le lire que lorsqu'il fait partie d'une déclaration fermée, jamais pour glaner les nombres de la prose.
+_RELATION_LO = r"(?:de\s+la|de\s+l['’]|du|des|d['’]|de|of(?:\s+the)?)"
+_NOM_LO = r"(?!(?:v(?:ersion)?)[.\s:=_]*[+-]?\d)(?!(?:v|version)(?![^\W_]))[^\W\d_]+(?:[’'\-][^\W\d_]+)*"
+_COMPLEMENT_LO = rf"{_RELATION_LO}\s*(?P<role>{_NOM_LO}(?:[\s_]+{_NOM_LO})*)"
+# Deux noms d'éditeur attestés dans les sources du dépôt. Ce suffixe de provenance ne
+# déplace pas une version déjà attachée ; aucun nom propre arbitraire n'est interprété.
+_EMETTEUR_LO = re.compile(r"^(?:(?:mission\s+)?[eé]talab|dila)(?![^\W_])")
+_TETE_LICENCE_LO = re.compile(r"^(?:licen[cs]e|[eé]talab|lo|lov2|fr[\s_-]+lo|open[\s_-]+licen[cs]e)(?![^\W_])")
+_ATTRIBUTION_AVANT_LO = re.compile(rf"(?<![^\W_])version\s+{_COMPLEMENT_LO}[\s:=]*(?=(?:v(?:ersion)?[.\s:=_]*[+-]?)?\d)")
+_ATTRIBUTION_APRES_LO = re.compile(rf"\s+{_COMPLEMENT_LO}")
+# Un localisateur URL ne déclare pas les versions de son hôte, requête ou fragment.
+_URL_LO = re.compile(r"https?://[^/\s?#)\]}]+(?P<chemin>/[^?#\s)\]}]*)?(?:[?#][^\s)\]}]*)?")
+_MARQUEUR_BRUT_LO = re.compile(r"\bv(?:ersion)?\s*\d")
+# Le numéro complet est indivisible. Les suffixes inconnus restent des versions inconnues.
+_JETON_LO = re.compile(r"(?<![^\W_])(?:(v(?:ersion)?[.\s:=_]*)([+-]?))?(\d+(?:[._-]\d+)*(?:[a-z][\w.+-]*|[-+_][a-z0-9][\w.+-]*)?)")
+_QUALIFICATIF_VERSION = re.compile(r"\s+(?:alpha|beta|rc|dev|preview|pre(?:release)?)(?:[ -]?\d+)?\b")
+_MOT_SUIVANT = re.compile(r"\s+([^\W\d_]+)\b")
+_FORMAT_LO = re.compile(r"[\s()\[\]{}/,:;=_\-]*")
+# Les opérateurs appartiennent à une liste de versions, pas à une liste de noms de métadonnées.
+# Le texte libre interrompt cette grammaire.
+# Représentations typographiques du même opérateur de transition. Ni signe SQL,
+# ni comparaison numérique : uniquement une flèche entière ASCII ou Unicode.
+_FLECHE_LO = re.compile(r"(?<![<>=-])<?(?:-+|=+)>(?![<>=-])|[→⇒↔⇔]")
+_OPERATEUR_LO = re.compile(
+    r"[\s()\[\]{},;.:]*(?:(?:et|ou|puis|and|or|à)\b|"
+    r"remplac[ée]e?(?:\s+ensuite)?\s+par|remplace(?:nt)?\b(?:\s+ensuite)?|mis(?:e)?\s+à\s+jour\s+en)"
+    r"[\s()\[\]{},;.:]*(?:(?:la|le|une|un)\s+)?"
+)
+_SEPARATEUR_LISTE_LO = re.compile(r"[\s()\[\]{}.:]*[&,;|/+→-]+[\s()\[\]{},;.:]*")
+_DEBUT_OPERATEUR_LO = re.compile(r"(?:et|ou|puis|and|or|à|remplac[ée]e?|mis(?:e)?)(?![^\W_])")
+_BORNE_DECLARATION_LO = re.compile(r"(?:^|[([{,;:/|&_+-])\s*(?:(?:la|le|une|un)\s+)?$")
+_REPRISE_NOM_LO = re.compile(r"(?<![^\W_])(?:et|ou|puis|and|or|à)\s+(?:(?:la|le|une|un)\s+)?$")
+_FIN_COMPATIBILITE_LO = re.compile(r"\s+(?:compatible|compatibilit[ée]|compatibility)(?![^\W_])")
+
+
+def _masquer_lo(texte: str, motif: re.Pattern) -> str:
+    # Conservation des frontières/positions : une date ou une notice ne colle pas deux jetons.
+    return motif.sub(lambda m: " " * len(m.group(0)), texte)
+
+
+def _chemin_url_lo(m: re.Match) -> str:
+    """Ne lire que le nom de fichier terminal ; ni dossier API ni paramètres URL."""
+    chemin = m.group("chemin")
+    if not chemin:
+        return " " * len(m.group(0))
+    nom = chemin.rsplit("/", 1)[-1]
+    debut = m.end("chemin") - len(nom)
+    return " " * (debut - m.start()) + nom + " " * (m.end() - m.end("chemin"))
+
+
+def _borne_declaration_lo(texte: str, pos: int) -> bool:
+    # Un nom au milieu d'une phrase libre peut être un éditeur ou un objet cité.
+    # Seul le début d'une déclaration ou une coordination reconnue peut le réintroduire.
+    avant = texte[:pos]
+    return bool(_BORNE_DECLARATION_LO.search(avant) or _REPRISE_NOM_LO.search(avant))
+
+
+def _versions_licence_ouverte(brut: str) -> tuple[set[str], bool]:
+    """Lire les déclarations fermées de version, jamais les nombres d'une phrase libre.
+
+    Une preuve commence par un alias et un jeton directement attaché, ou une attribution
+    explicite à la licence. Une liste continue uniquement par des opérateurs reconnus.
+    Les autres compléments ne fournissent aucune version ; le repli demeure historique.
+    """
+    texte = unicodedata.normalize("NFKC", brut).casefold()
+    texte = "".join("-" if unicodedata.category(c) == "Pd" or c == "−" else c for c in texte)
+    texte = re.sub(r"(?<=\d),(?=\d)", ".", texte)
+    texte = re.sub(r"\s+", " ", texte)
+    texte = _URL_LO.sub(_chemin_url_lo, texte)
+    texte = _FLECHE_LO.sub("→", texte)
+    texte = _masquer_lo(_masquer_lo(texte, _DATE_LO), _EXTENSION_LO)
+    aliases = list(_LO.finditer(texte))
+    if not aliases:
+        return set(), False
+    noms = [n for n in aliases if _borne_declaration_lo(texte, n.start())]
+    notices = [m.span() for m in _NOTICE_LO.finditer(texte)]
+    attributions = {m.end(): (bool(_TETE_LICENCE_LO.match(m.group("role"))), m.start(), bool(_LO.match(m.group("role")))) for m in _ATTRIBUTION_AVANT_LO.finditer(texte)}
+    positions_notice = {m.end() for m in _NOTICE_AVANT_LO.finditer(texte)}
+    versions: set[str] = {"2.0"} if any(n.group(0) == "lov2" for n in noms) else set()
+    reserve = False
+    indice_nom = -1
+    indice_notice = 0
+    fin_liste: int | None = None
+    for jeton in _JETON_LO.finditer(texte):
+        marqueur, signe, numero = jeton.groups()
+        if signe:
+            numero = signe + numero
+        debut, fin = jeton.span()
+        while indice_nom + 1 < len(noms) and noms[indice_nom + 1].start() <= debut:
+            indice_nom += 1
+        if indice_nom >= 0 and debut < noms[indice_nom].end():
+            continue
+        while indice_notice < len(notices) and notices[indice_notice][1] <= debut:
+            indice_notice += 1
+        dans_notice = indice_notice < len(notices) and notices[indice_notice][0] <= debut < notices[indice_notice][1]
+        ancien = bool(marqueur and _HIST_APRES_LO.match(texte, fin))
+        attribution = attributions.get(debut)
+        avant = attribution[0] if attribution else None
+        apres = _ATTRIBUTION_APRES_LO.match(texte, fin) if marqueur or avant is not None else None
+        apres_licence = None
+        alias_explicite = bool(attribution and avant is True and attribution[2])
+        if apres:
+            role = apres.group("role")
+            if _TETE_LICENCE_LO.match(role):
+                apres_licence = True
+                alias_explicite = alias_explicite or bool(_LO.match(role))
+            elif not _EMETTEUR_LO.match(role):
+                apres_licence = False
+        origine = attribution[1] if attribution else debut
+        gap_origine = texte[fin_liste:origine] if fin_liste is not None and fin_liste <= origine else ""
+        rattache = indice_nom >= 0 and bool(_FORMAT_LO.fullmatch(texte[noms[indice_nom].end():origine]))
+        explicite = (avant is True or apres_licence is True) and (
+            alias_explicite or rattache or _borne_declaration_lo(texte, origine)
+            or bool(gap_origine and _OPERATEUR_LO.fullmatch(gap_origine))
+        )
+        # Deux attributions explicites opposées dans la déclaration restent
+        # contradictoires, même si l'une désigne une notice.
+        if explicite and (avant is False or apres_licence is False):
+            versions.add("attribution-contradictoire")
+            continue
+        if dans_notice or debut in positions_notice or ancien:
+            if indice_nom >= 0 and marqueur and _MARQUEUR_BRUT_LO.match(texte, debut):
+                reserve = True
+            continue
+        # Un numéro ne peut être retenu que dans une déclaration syntaxiquement
+        # rattachée : alias, attribution explicite ou opérateur de liste.
+        attache = indice_nom >= 0 and bool(_FORMAT_LO.fullmatch(texte[noms[indice_nom].end():debut]))
+        gap = texte[fin_liste:debut] if fin_liste is not None and fin_liste <= debut else ""
+        operateur = bool(gap and _OPERATEUR_LO.fullmatch(gap))
+        separateur = bool(gap and _SEPARATEUR_LISTE_LO.fullmatch(gap))
+        if avant is False or apres_licence is False:
+            continue
+        if not (attache or operateur or separateur or explicite):
+            continue
+        if indice_nom < 0 and not explicite:
+            continue
+        qual = _QUALIFICATIF_VERSION.match(texte, fin)
+        if qual:
+            numero += qual.group(0)
+            fin = qual.end()
+        # Un entier nu ou une décimale ambiguë suivie d'un nom/mesure n'est pas
+        # une version déclarée, sauf marqueur ou opérateur explicite de liste.
+        brut_num = numero.replace("_", ".").replace("-", ".") if re.fullmatch(r"\d+(?:[._-]\d+)+", numero) else numero
+        entier = re.fullmatch(r"\d+", numero) is not None
+        decimal_simple = re.fullmatch(r"\d+(?:[._-]\d+)+", numero) is not None
+        mot = _MOT_SUIVANT.match(texte, fin)
+        mot_prose = bool(mot and not _DEBUT_OPERATEUR_LO.match(texte, mot.start(1)) and not _LO.match(texte, mot.start(1)))
+        if not marqueur and not explicite and not operateur:
+            if entier and len(numero) >= 3:
+                continue
+            provenance = _ATTRIBUTION_APRES_LO.match(texte, fin)
+            provenance_explicite = bool(provenance and (_TETE_LICENCE_LO.match(provenance.group("role")) or _EMETTEUR_LO.match(provenance.group("role"))))
+            if (entier or decimal_simple) and mot_prose and not (provenance_explicite or _FIN_COMPATIBILITE_LO.match(texte, fin)):
+                continue
+        # Aucun préfixe de jeton malformé (2.0_ / 1.0..1 / 1.0.beta).
+        suite = texte[fin:]
+        if suite and (suite[0] in "+_" or (suite[0] == "." and len(suite) > 1 and (suite[1].isalnum() or suite[1] in ".+-_"))
+                      or (suite[0] == "-" and (len(suite) == 1 or not suite[1].isspace()))):
+            brut_num += suite[0]
+        versions.add({"1": "1.0", "2": "2.0"}.get(brut_num, brut_num))
+        fin_liste = apres.end() if apres and (apres_licence is True or _EMETTEUR_LO.match(apres.group("role"))) else fin
+    return versions, reserve
+
+
 def normaliser_licence(brut: str | None) -> str:
-    t = (brut or "").lower()
+    t = (brut or "").strip().lower()
+    # Les identifiants normalisés doivent se relire sans changement de version.
+    canonique = next((code for code in LIBELLES_LICENCE if t == code.lower()), None)
+    if canonique is not None:
+        return canonique
     if "odbl" in t or "open database" in t:
         return "ODbL-1.0"
     if "eurostat" in t:
@@ -97,9 +288,20 @@ def normaliser_licence(brut: str | None) -> str:
         return "ue-2011-833"
     if "cc0" in t or "other-pd" in t or "domaine public" in t:
         return "CC0-1.0"
-    if "v1.0" in t and ("ouverte" in t or "open license" in t):
-        return "etalab-1.0"
+    versions, marqueur_non_attribue = _versions_licence_ouverte(t)
+    if versions:
+        if versions == {"1.0"}:
+            return "etalab-1.0"
+        if versions == {"2.0"}:
+            return "etalab-2.0"
+        return "non-precisee"
     if any(k in t for k in ("ouverte", "fr-lo", "lov2", "open license", "etalab")):
+        # Un marqueur dans une autre partie du libellé ne déclare pas la version de cette licence.
+        if marqueur_non_attribue:
+            return "non-precisee"
+        # Aucun jeton déclaré : repli historique exact, sans inférer de vérité juridique.
+        if "v1.0" in t and ("ouverte" in t or "open license" in t):
+            return "etalab-1.0"
         return "etalab-2.0"
     if "document" in t and "administratif" in t:
         return "document-administratif"
